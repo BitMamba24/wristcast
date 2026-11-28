@@ -143,6 +143,8 @@ export interface StaffFrame {
   turn: number;
   /** Camera-space point the orb should sit at (webcam hand), or null for the rest pose. */
   orbTarget: THREE.Vector3 | null;
+  /** Size of the staff when it follows the hand (it is held nearer the eye than at rest). */
+  followScale?: number;
 }
 
 export class Staff {
@@ -346,11 +348,15 @@ export class Staff {
     // Charging pulls the staff back and up; a cast kicks the head up and back.
     this.group.quaternion.setFromUnitVectors(UP, this.axis);
     this.group.quaternion.multiply(_q.setFromEuler(_e.set(-k * 0.12 + this.kickX * 0.45 - this.flourish * 0.2, 0, this.lag * 0.04 + Math.sin(f.time * 1.6) * 0.008 + f.sway * 0.02)));
-    _v.set(0, ORB_Y, 0).applyQuaternion(this.group.quaternion);
+    // In front of the tracked hand the staff is nearer the eye, and scaled down to look the
+    // same size; so the fingers never hide the orb.
+    const scale = 1 + ((f.followScale ?? 1) - 1) * this.follow;
+    this.group.scale.setScalar(scale);
+    _v.set(0, ORB_Y * scale, 0).applyQuaternion(this.group.quaternion);
     this.group.position.set(
-      this.orbPos.x - _v.x + (Math.random() - 0.5) * shake - this.lag * 0.014,
-      this.orbPos.y - _v.y + (Math.random() - 0.5) * shake + k * 0.035 - this.kickX * 0.05,
-      this.orbPos.z - _v.z + k * 0.06 + this.kickX * 0.12,
+      this.orbPos.x - _v.x + ((Math.random() - 0.5) * shake - this.lag * 0.014) * scale,
+      this.orbPos.y - _v.y + ((Math.random() - 0.5) * shake + k * 0.035 - this.kickX * 0.05) * scale,
+      this.orbPos.z - _v.z + (k * 0.06 + this.kickX * 0.12) * scale,
     );
 
     // Orb, rings and glow.

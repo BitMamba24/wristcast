@@ -493,11 +493,12 @@ export class Game implements SpellContext {
     // The staff: at rest by the right hip with the mouse, floating at the hand's aim point.
     let orbTarget: THREE.Vector3 | null = null;
     if (this.handAiming) {
-      const d = 1.0, th = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
-      orbTarget = new THREE.Vector3(this.aimNdc.x * d * th * this.camera.aspect, (this.aimNdc.y - 0.14) * d * th, -d);
+      // Nearer than the hand can be (0.45 m), so the orb is drawn over the fingers.
+      const d = 0.4, th = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
+      orbTarget = new THREE.Vector3(this.aimNdc.x * d * th * this.camera.aspect, (this.aimNdc.y - 0.1) * d * th, -d);
     }
     this.staff.visible = !pl.dead;
-    this.staff.update(dt, { time: this.time, charge: this.charging ? this.charge : 0, sway: pl.sway, speed: pl.speed, turn: this.turnRate, orbTarget }, this.fx);
+    this.staff.update(dt, { time: this.time, charge: this.charging ? this.charge : 0, sway: pl.sway, speed: pl.speed, turn: this.turnRate, orbTarget, followScale: 0.4 }, this.fx);
 
     // Area spells show where they will land.
     const radius = spell.areaRadius?.(this.charging ? this.charge : 0.35);

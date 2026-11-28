@@ -135,15 +135,17 @@ export class Particles {
       transparent: true,
       depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-      uniforms: { uScale: { value: 500 }, uMap: { value: map } },
+      uniforms: { uScale: { value: 500 }, uMax: { value: 400 }, uMap: { value: map } },
       vertexShader: /* glsl */ `
         attribute vec3 aColor; attribute float aSize; attribute float aAlpha;
-        uniform float uScale;
+        uniform float uScale, uMax;
         varying vec3 vColor; varying float vAlpha;
         void main() {
           vColor = aColor; vAlpha = aAlpha;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = aSize * uScale / max(-mv.z, 0.1);
+          // Capped: a puff right in front of the eye would otherwise fill the screen many
+          // times over, and that overdraw is what makes a fight stutter.
+          gl_PointSize = min(aSize * uScale / max(-mv.z, 0.1), uMax);
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: /* glsl */ `
@@ -162,6 +164,7 @@ export class Particles {
 
   setScale(viewportHeight: number, fov: number) {
     this.material.uniforms.uScale.value = viewportHeight / (2 * Math.tan(THREE.MathUtils.degToRad(fov) / 2));
+    this.material.uniforms.uMax.value = viewportHeight * 0.38;
   }
 
   emit(o: EmitOptions) {

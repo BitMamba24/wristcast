@@ -27,7 +27,7 @@ const DISC_FRAG = /* glsl */ `
     float s1 = n(vec2(cos(a + w), sin(a + w)) * 3.0 + r * 6.0) * 0.6 + n(vec2(cos(a + w * 1.3), sin(a + w * 1.3)) * 7.0 + r * 13.0) * 0.4;
     float bands = 0.6 + 0.4 * sin(r * 34.0 + s1 * 5.0 + p.x * 0.0);
     float body = smoothstep(0.0, 0.07, r) * smoothstep(1.0, 0.35, r);
-    vec3 hot = vec3(6.0, 4.6, 2.6), mid = vec3(3.6, 1.2, 0.25), cool = vec3(0.9, 0.25, 1.5);
+    vec3 hot = vec3(2.6, 1.9, 1.0), mid = vec3(1.7, 0.55, 0.1), cool = vec3(0.45, 0.12, 0.85);
     vec3 col = mix(hot, mid, smoothstep(0.0, 0.4, r));
     col = mix(col, cool, smoothstep(0.35, 1.0, r));
     float v = body * (0.25 + s1 * 0.95) * bands;
@@ -70,7 +70,7 @@ export class Singularity implements Spell {
       new THREE.ShaderMaterial({
         fog: false,
         vertexShader: /* glsl */ `varying vec3 vN; varying vec3 vV; void main() { vN = normalize(normalMatrix * normal); vec4 mv = modelViewMatrix * vec4(position, 1.0); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
-        fragmentShader: /* glsl */ `varying vec3 vN; varying vec3 vV; void main() { float rim = pow(1.0 - max(dot(normalize(vN), normalize(vV)), 0.0), 7.0); gl_FragColor = vec4(vec3(5.0, 3.4, 2.0) * rim, 1.0); }`,
+        fragmentShader: /* glsl */ `varying vec3 vN; varying vec3 vV; void main() { float rim = pow(1.0 - max(dot(normalize(vN), normalize(vV)), 0.0), 7.0); gl_FragColor = vec4(vec3(3.0, 2.0, 1.1) * rim, 1.0); }`,
       }),
     );
     const mat = () =>
@@ -137,7 +137,7 @@ export class Singularity implements Spell {
       for (const m of [h.disc, h.halo]) {
         const u = (m.material as THREE.ShaderMaterial).uniforms;
         u.uTime.value = h.t;
-        u.uFade.value = m === h.halo ? 0.55 : 1;
+        u.uFade.value = m === h.halo ? 0.4 : 1;
       }
       h.disc.rotation.y += dt * 0.25;
       h.halo.quaternion.copy(ctx.camera.quaternion).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0)));
@@ -146,7 +146,7 @@ export class Singularity implements Spell {
       ctx.post.kick(dt * 0.6);
       ctx.flash.color.set('#b08cff');
       ctx.flash.position.copy(c);
-      ctx.flash.intensity = Math.max(ctx.flash.intensity, 14 * size);
+      ctx.flash.intensity = Math.max(ctx.flash.intensity, 9 * size);
       ctx.flash.distance = 34;
       const pull = forming * (1 + closing * 2);
 

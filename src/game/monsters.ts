@@ -128,8 +128,8 @@ interface Rig {
 
 const EYE_GREEN = glowMaterial(1.2, 4.2, 1.6);
 const CRYSTAL = glowMaterial(0.5, 2.4, 1.6);
-const WISP_CORE = glowMaterial(1.5, 0.75, 2.4);
-const WISP_SHARD = glowMaterial(0.55, 1.05, 1.9);
+const WISP_CORE = glowMaterial(1.15, 0.6, 1.8);
+const WISP_SHARD = glowMaterial(0.4, 0.7, 1.25);
 const HEX = glowMaterial(2.2, 4.4, 0.7);
 
 function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, shadow = true) {
@@ -369,8 +369,9 @@ export class Monster implements SpellTarget {
     const w = kind === 'golem' ? 2.2 : kind === 'shaman' ? 1.3 : 0.7;
     this.barBg = new THREE.Sprite(new THREE.SpriteMaterial({ color: '#1a1410', transparent: true, opacity: 0, depthWrite: false, fog: false }));
     this.barFill = new THREE.Sprite(new THREE.SpriteMaterial({ color: '#7fe26a', transparent: true, opacity: 0, depthWrite: false, fog: false }));
-    this.barBg.scale.set(w + 0.08, 0.17, 1);
-    this.barFill.scale.set(w, 0.1, 1);
+    const bh = kind === 'wisp' ? 0.06 : 0.1;
+    this.barBg.scale.set(w + 0.06, bh + 0.06, 1);
+    this.barFill.scale.set(w, bh, 1);
     this.barFill.userData.w = w;
     for (const b of [this.barBg, this.barFill]) {
       b.renderOrder = 12;

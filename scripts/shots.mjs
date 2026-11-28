@@ -115,19 +115,20 @@ if (only.includes('meteor')) {
 
 if (only.includes('hole')) {
   await scene(30, 26, -0.1, 0.08);
-  for (const [k, s] of [['golem', -3], ['shaman', 3], ['wisp', 0], ['wisp', 5], ['wisp', -6]]) await w('spawn', k, 26, s);
   await page.keyboard.press('Digit5');
   await w('lookAtBuilding', 'Blue cottage', 0.5);
+  // Monsters around the target, far enough that they are still on their way when it opens.
+  for (const [k, d, s] of [['golem', 34, -7], ['shaman', 38, 6], ['wisp', 36, 0], ['wisp', 40, 4], ['wisp', 38, -4]]) await w('spawn', k, d, s);
   await hold(1050);
-  await sleep(3300);
+  await sleep(2300);
   await shot('04-singularity');
 }
 
 if (only.includes('tornado')) {
   await scene(-40, 36, 0.35, 0.1);
-  for (const [k, s] of [['wisp', -2], ['wisp', 2], ['shaman', 0]]) await w('spawn', k, 30, s);
   await page.keyboard.press('Digit6');
   await w('lookAtBuilding', 'Green cottage', 0.2);
+  for (const [k, d, s] of [['shaman', 38, 3], ['golem', 44, -4]]) await w('spawn', k, d, s);
   await page.mouse.click(720, 450);
   await sleep(4200);
   await ev('window.__wristcast.game.player.view.pitch = 0.26');
@@ -149,21 +150,16 @@ if (only.includes('grass')) {
   await hold(500);
   await sleep(1500);
   await page.keyboard.press('Digit2');
-  for (const side of [-2, 9]) {
+  for (const side of [-4, 13]) {
     await aimAt(15, side);
     await page.mouse.click(720, 450);
     await sleep(900);
   }
   await page.keyboard.press('Digit7');
-  await aimAt(15, 10);
-  await hold(250);
-  await sleep(2400);
-  // A fresh burn so the embers still glow.
-  await page.keyboard.press('Digit2');
-  await aimAt(13, -1);
-  await page.mouse.click(720, 450);
-  await sleep(3600);
-  await w('lookAt', ...(await ev(`(() => { const g = window.__wristcast.game; const yaw = ${MEADOW[2]}; const x = ${MEADOW[0]} - Math.sin(yaw) * 13, z = ${MEADOW[1]} - Math.cos(yaw) * 13; return [x, g.groundHeight(x, z), z]; })()`)));
+  await aimAt(15, 14);
+  await hold(200);
+  await sleep(2600);
+  await w('lookAt', ...(await ev(`(() => { const g = window.__wristcast.game; const yaw = ${MEADOW[2]}; const x = ${MEADOW[0]} - Math.sin(yaw) * 13 + Math.cos(yaw) * 3, z = ${MEADOW[1]} - Math.cos(yaw) * 13 - Math.sin(yaw) * 3; return [x, g.groundHeight(x, z), z]; })()`)));
   await sleep(900);
   await shot('06-grass-frozen-burnt-regrown');
   console.log('grass areas (m2):', JSON.stringify((await w('state')).grassArea));
@@ -207,7 +203,7 @@ if (only.includes('hill')) {
   // A high spot with a clear line of sight down to the starting village.
   const top = await ev(`(() => { const g = window.__wristcast.game; let best = [0, 0, -1]; for (let x = -220; x <= 220; x += 6) for (let z = -220; z <= 220; z += 6) { const h = g.groundHeight(x, z); const d = Math.hypot(x, z + 10); if (d < 70 || d > 190 || h < 8) continue; const W = g.env.world; let wood = 0; for (const [ox, oz] of [[0, 0], [8, 0], [-8, 0], [0, 8], [0, -8]]) wood = Math.max(wood, W.sample(W.forest, x + ox - x * 0.1, z + oz - (z + 10) * 0.1)); if (wood > 0.05) continue; let clear = true; for (let t = 0.05; t < 0.95; t += 0.05) { if (g.groundHeight(x * (1 - t), z + (-10 - z) * t) > (h + 1.6) * (1 - t) + 3 * t - 0.5) { clear = false; break; } } if (clear && h > best[2]) best = [x, z, h]; } return best; })()`);
   await w('teleport', top[0], top[1], 0);
-  await w('lookAt', 0, 6, -10);
+  await w('lookAt', 0, -9, -10);
   await sleep(2500);
   await shot('11-world-from-a-hill');
   console.log('hill top:', JSON.stringify(top));
