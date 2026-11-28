@@ -1,0 +1,144 @@
+// Aiming math, kept free of rendering so it can be unit-tested: view angles, the ray
+// through a screen point, turning the view when the hand nears a screen edge, and the
+// mapping from the tracked hand to the aim reticle.
+
+export interface Vec3Like {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** Yaw 0 looks along -z; positive yaw turns left. Pitch is up-positive. Radians. */
+export interface ViewAngles {
+  yaw: number;
+  pitch: number;
+}
+
+export const PITCH_LIMIT = 1.45;
+
+export function forward(a: ViewAngles): Vec3Like {
+  const c = Math.cos(a.pitch);
+  return { x: -Math.sin(a.yaw) * c, y: Math.sin(a.pitch), z: -Math.cos(a.yaw) * c };
+}
+
+/**
+ * Unit direction of the ray from the eye through a screen point. `ndcX`, `ndcY` run -1..1
+ * (right and up positive); `fovY` is the vertical field of view in degrees.
+ */
+export function rayFromNdc(ndcX: number, ndcY: number, fovY: number, aspect: number, view: ViewAngles): Vec3Like {
+  const t = Math.tan((fovY * Math.PI) / 360);
+  // Camera space: x right, y up, looking down -z.
+  let x = ndcX * t * aspect, y = ndcY * t, z = -1;
+  const l = Math.hypot(x, y, z);
+  x /= l; y /= l; z /= l;
+  // Pitch about x, then yaw about y.
+  const cp = Math.cos(view.pitch), sp = Math.sin(view.pitch);
+  const y1 = y * cp - z * sp, z1 = y * sp + z * cp;
+  const cy = Math.cos(view.yaw), sy = Math.sin(view.yaw);
+  return { x: x * cy + z1 * sy, y: y1, z: -x * sy + z1 * cy };
+}
+
+/** View angles that look from one point at another. */
+export function anglesToward(from: Vec3Like, to: Vec3Like): ViewAngles {
+  const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+  return { yaw: Math.atan2(-dx, -dz), pitch: Math.atan2(dy, Math.hypot(dx, dz)) };
+}
+
+/** Mouse look: pixels moved -> new angles. Moving right turns right, moving up looks up. */
+export function applyLook(view: ViewAngles, dxPx: number, dyPx: number, sensitivity = 0.0023): ViewAngles {
+  return { yaw: wrapAngle(view.yaw - dxPx * sensitivity), pitch: clampPitch(view.pitch - dyPx * sensitivity) };
+}
+
+export function clampPitch(p: number) {
+  return Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, p));
+}
+
+export function wrapAngle(a: number) {
+  return a - Math.PI * 2 * Math.floor((a + Math.PI) / (Math.PI * 2));
+}
+
+/**
+ * Gentle view turning while the aiming hand is near a screen edge. Returns turn rates in
+ * radians per second (yaw positive = left). Nothing happens inside the dead zone; past it
+ * the rate eases in, so small aiming moves near the middle never move the view.
+ */
+export function edgeTurn(ndcX: number, ndcY: number, dead = 0.5, maxYaw = 1.7, maxPitch = 0.8): ViewAngles {
+  const ramp = (v: number) => {
+    const a = Math.abs(v);
+    if (a <= dead) return 0;
+    const t = Math.min(1, (a - dead) / (1 - dead));
+    return Math.sign(v) * t * t;
+  };
+  return { yaw: -ramp(ndcX) * maxYaw, pitch: ramp(ndcY) * maxPitch };
+}
+
+/**
+ * Maps a (non-mirrored) webcam image point to screen NDC: mirrored, with a little gain so
+ * the player can reach the screen edges without leaving the camera frame.
+ */
+export function imageToNdc(x: number, y: number) {
+  const gain = 1.35;
+  const clamp = (v: number) => Math.max(-1.2, Math.min(1.2, v));
+  return { x: clamp((1 - x - 0.5) * 2 * gain), y: clamp(-(y - 0.5) * 2 * gain + 0.15) };
+}
+
+/**
+ * Where the hand aims on screen: a point one palm length above the palm centre (where the
+ * staff's orb floats). It uses only the wrist and knuckles, so making a fist or pinching
+ * does not move the aim. `lm` are the 21 image landmarks.
+ */
+export function handAimNdc(lm: readonly Vec3Like[], aspect: number) {
+  let px = 0, py = 0;
+  for (const i of [0, 5, 9, 13, 17]) {
+    px += lm[i].x;
+    py += lm[i].y;
+  }
+  px /= 5;
+  py /= 5;
+  const palm = Math.hypot((lm[9].x - lm[0].x) * aspect, lm[9].y - lm[0].y);
+  const ndc = imageToNdc(px, py - palm * 1.05);
+  return { x: Math.max(-1, Math.min(1, ndc.x)), y: Math.max(-1, Math.min(1, ndc.y)) };
+}
+
+/** Exponential smoothing that lets big, fast moves through and holds still against jitter. */
+export class AimSmoother {
+  x = 0;
+  y = 0;
+  private has = false;
+  constructor(private slow = 9, private fast = 34, private fastAt = 0.25) {}
+  reset() {
+    this.has = false;
+  }
+  update(tx: number, ty: number, dt: number) {
+    if (!this.has) {
+      this.x = tx;
+      this.y = ty;
+      this.has = true;
+      return this;
+    }
+    const d = Math.hypot(tx - this.x, ty - this.y);
+    const rate = this.slow + (this.fast - this.slow) * Math.min(1, d / this.fastAt);
+    const k = 1 - Math.exp(-rate * dt);
+    this.x += (tx - this.x) * k;
+    this.y += (ty - this.y) * k;
+    return this;
+  }
+}
+
+/** First hit of a ray on a height function, by marching then bisecting. Null = no hit. */
+export function marchHeight(origin: Vec3Like, dir: Vec3Like, height: (x: number, z: number) => number, maxDist = 300): number | null {
+  let prev = 0;
+  for (let t = 0.5; t <= maxDist; t += Math.max(0.5, t * 0.04)) {
+    if (origin.y + dir.y * t < height(origin.x + dir.x * t, origin.z + dir.z * t)) {
+      let lo = prev, hi = t;
+      for (let i = 0; i < 12; i++) {
+        const mid = (lo + hi) / 2;
+        if (origin.y + dir.y * mid < height(origin.x + dir.x * mid, origin.z + dir.z * mid)) hi = mid;
+        else lo = mid;
+      }
+      return hi;
+    }
+    prev = t;
+  }
+  return null;
+}

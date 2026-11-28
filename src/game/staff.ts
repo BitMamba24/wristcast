@@ -1,0 +1,384 @@
+// The wizard's staff, modelled in code and held in first person: a twisted wooden shaft
+// with bronze bindings and a leather grip, three claws cradling a crystal orb, and two
+// rune rings turning around the orb. The orb's colour, glow and particles follow the
+// selected spell; it swells and shakes while charging and kicks back on a cast.
+//
+// With the mouse it rests at the lower right. With the webcam it floats beside the tracked
+// hand (the hand is busy making gestures, so it cannot grip): the orb sits at the aim point
+// just above the palm, so the staff follows wherever the hand goes.
+
+import * as THREE from 'three';
+import { glowTexture } from './effects';
+import { bandGeometry, runeBandMaterial } from './runes';
+import type { SpellId, SpellParticles } from './spells/types';
+
+const ORB_Y = 0.66;
+/** Rest pose with the mouse: orb at the lower right, shaft running down off the screen. */
+const REST_ORB = new THREE.Vector3(0.36, -0.15, -0.8);
+const REST_AXIS = new THREE.Vector3(-0.2, 1, -0.3).normalize();
+const UP = new THREE.Vector3(0, 1, 0);
+const _q = new THREE.Quaternion();
+const _e = new THREE.Euler();
+const _v = new THREE.Vector3();
+
+function twistedShaft(length: number, bottom: number) {
+  const N = 56, R = 10;
+  const pos: number[] = [];
+  const col: number[] = [];
+  const idx: number[] = [];
+  const wood = new THREE.Color('#6b452a'), dark = new THREE.Color('#2f1c10'), pale = new THREE.Color('#9a6f45');
+  const c = new THREE.Color();
+  for (let i = 0; i <= N; i++) {
+    const t = i / N;
+    const y = bottom + t * length;
+    // A gentle S-bend, knots, and a taper toward the top.
+    const cx = Math.sin(t * 5.2) * 0.012 + Math.sin(t * 13) * 0.003;
+    const cz = Math.cos(t * 3.4) * 0.01;
+    const knot = Math.pow(Math.max(0, Math.sin(t * 17 + 1)), 6) * 0.006;
+    const r = 0.024 - t * 0.007 + knot;
+    const twist = t * Math.PI * 5.5;
+    for (let j = 0; j < R; j++) {
+      const a = (j / R) * Math.PI * 2;
+      // Three-lobed cross-section, twisted along the length: reads as wound strands.
+      const lobes = 1 + 0.2 * Math.cos(3 * (a - twist));
+      pos.push(cx + Math.cos(a) * r * lobes, y, cz + Math.sin(a) * r * lobes);
+      const groove = 0.5 + 0.5 * Math.cos(3 * (a - twist));
+      c.copy(dark).lerp(wood, groove).lerp(pale, Math.pow(groove, 4) * 0.5);
+      col.push(c.r, c.g, c.b);
+    }
+    if (i < N) {
+      for (let j = 0; j < R; j++) {
+        const a = i * R + j, b = i * R + ((j + 1) % R);
+        idx.push(a, a + R, b, b, a + R, b + R);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** A tapered tube along a curve (claws, grip wrap). */
+function taperedTube(points: THREE.Vector3[], r0: number, r1: number, segs = 20, radial = 6) {
+  const curve = new THREE.CatmullRomCurve3(points);
+  const g = new THREE.TubeGeometry(curve, segs, 1, radial, false);
+  const p = g.getAttribute('position') as THREE.BufferAttribute;
+  const centre = new THREE.Vector3();
+  const v = new THREE.Vector3();
+  for (let i = 0; i <= segs; i++) {
+    curve.getPointAt(i / segs, centre);
+    const r = r0 + (r1 - r0) * (i / segs);
+    for (let j = 0; j <= radial; j++) {
+      const k = i * (radial + 1) + j;
+      v.fromBufferAttribute(p, k).sub(centre).multiplyScalar(r).add(centre);
+      p.setXYZ(k, v.x, v.y, v.z);
+    }
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+interface OrbStyle {
+  /** Which particle pool the orb sheds, and how. */
+  emit(fx: SpellParticles, pos: THREE.Vector3, k: number, time: number, c1: THREE.Color, c2: THREE.Color): void;
+}
+
+const STYLES: Record<SpellId, OrbStyle> = {
+  cleave: {
+    emit(fx, pos, k) {
+      fx.sparks.emit({ count: 1, pos, spread: 0.07, color: '#ffffff', color2: '#c9a8ff', intensity: 3, size: 0.018 + k * 0.012, life: 0.45, speed: 0.25 + k * 0.5 });
+    },
+  },
+  fireball: {
+    emit(fx, pos, k) {
+      fx.flames.emit({ count: 1, pos, spread: 0.05, color: '#ffe08a', color2: '#ff7a22', endColor: '#7a1a04', intensity: 1.6, size: 0.07 + k * 0.05, life: 0.4, speed: 0.12, gravity: -0.9, grow: 0.8 });
+      if (Math.random() < 0.5) fx.sparks.emit({ count: 1, pos, spread: 0.05, color: '#ffcf6b', color2: '#ff5a1a', intensity: 3.5, size: 0.014, life: 0.7, speed: 0.4, gravity: -0.6 });
+    },
+  },
+  freeze: {
+    emit(fx, pos, k) {
+      fx.ice.emit({ count: 1, pos, spread: 0.12 + k * 0.06, color: '#ffffff', color2: '#8fdcff', intensity: 2.4, size: 0.03 + k * 0.02, life: 0.7, speed: 0.08, gravity: 0.35 });
+    },
+  },
+  meteor: {
+    emit(fx, pos, k, time) {
+      const a = time * 7;
+      fx.sparks.emit({ count: 1, pos: new THREE.Vector3(pos.x + Math.cos(a) * 0.09, pos.y, pos.z + Math.sin(a) * 0.09), spread: 0.02, color: '#ffd27a', color2: '#ff4a12', intensity: 4, size: 0.022 + k * 0.015, life: 0.8, speed: 0.1, gravity: -1.3 });
+      if (Math.random() < 0.3) fx.smoke.emit({ count: 1, pos, spread: 0.05, color: '#3a2a22', size: 0.08, life: 0.7, speed: 0.1, gravity: -0.5, grow: 2 });
+    },
+  },
+  singularity: {
+    emit(fx, pos, k) {
+      // Motes fall inward: spawn on a shell, moving toward the orb.
+      const d = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+      const r = 0.2 + k * 0.1;
+      fx.dark.emit({ count: 1, pos: pos.clone().addScaledVector(d, r), spread: 0.01, vel: d.multiplyScalar(-r / 0.5), color: '#1a0b33', color2: '#000000', size: 0.035, life: 0.5, speed: 0, drag: 0 });
+      if (Math.random() < 0.5) fx.sparks.emit({ count: 1, pos: pos.clone().addScaledVector(d, -r), spread: 0.01, vel: d.multiplyScalar(0.6), color: '#b98cff', color2: '#ff9a4a', intensity: 3.5, size: 0.016, life: 0.5, speed: 0, drag: 0 });
+    },
+  },
+  tornado: {
+    emit(fx, pos, k, time) {
+      const a = time * 11;
+      const p = new THREE.Vector3(pos.x + Math.cos(a) * 0.07, pos.y - 0.03, pos.z + Math.sin(a) * 0.07);
+      fx.flames.emit({ count: 1, pos: p, spread: 0.02, vel: new THREE.Vector3(-Math.sin(a) * 0.5, 0.7, Math.cos(a) * 0.5), color: '#ffb347', color2: '#ff5a1a', endColor: '#5a1204', intensity: 1.7, size: 0.06 + k * 0.03, life: 0.45, speed: 0, grow: 0.6, drag: 1 });
+    },
+  },
+  growth: {
+    emit(fx, pos, k) {
+      fx.leaves.emit({ count: 1, pos, spread: 0.12, color: '#8ee66a', color2: '#d9ff9a', intensity: 1.6, size: 0.022 + k * 0.012, life: 1.1, speed: 0.12, gravity: -0.35, drag: 0.6 });
+    },
+  },
+};
+
+export interface StaffFrame {
+  time: number;
+  charge: number;
+  /** Walk sway, -1..1, and speed in m/s. */
+  sway: number;
+  speed: number;
+  /** How fast the view is turning (rad/s), for a little lag. */
+  turn: number;
+  /** Camera-space point the orb should sit at (webcam hand), or null for the rest pose. */
+  orbTarget: THREE.Vector3 | null;
+}
+
+export class Staff {
+  readonly group = new THREE.Group();
+  private head = new THREE.Group();
+  private orbCore: THREE.Mesh;
+  private orbShell: THREE.Mesh;
+  private ring1: THREE.Mesh;
+  private ring2: THREE.Mesh;
+  private glow: THREE.Sprite;
+  private flare: THREE.Sprite;
+  private orbMat: THREE.ShaderMaterial;
+  private ringColor = new THREE.Color();
+  private c1 = new THREE.Color('#c9a8ff');
+  private c2 = new THREE.Color('#ffffff');
+  private shownC1 = new THREE.Color('#c9a8ff');
+  private shownC2 = new THREE.Color('#ffffff');
+  private spell: SpellId = 'cleave';
+  // Recoil spring (position along the kick, and its speed) and spell-change flourish.
+  private kickX = 0;
+  private kickV = 0;
+  private flourish = 0;
+  private spin = 0;
+  private lag = 0;
+  private emitAcc = 0;
+  private orbPos = REST_ORB.clone();
+  private axis = REST_AXIS.clone();
+  private follow = 0;
+  visible = true;
+
+  constructor() {
+    const g = this.group;
+    const woodMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0 });
+    const bronze = new THREE.MeshStandardMaterial({ color: '#c08a3e', roughness: 0.34, metalness: 0.9 });
+    const leather = new THREE.MeshStandardMaterial({ color: '#3a2418', roughness: 0.9 });
+    const shaft = new THREE.Mesh(twistedShaft(1.42, -0.9), woodMat);
+    g.add(shaft);
+    // Bronze bindings, each a pair of rings with a narrow band between.
+    for (const y of [0.3, 0.43, -0.12]) {
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.0235, 0.0245, 0.03, 14, 1, true), bronze);
+      band.position.set(Math.sin(((y + 0.9) / 1.42) * 5.2) * 0.012, y, Math.cos(((y + 0.9) / 1.42) * 3.4) * 0.01);
+      g.add(band);
+      for (const dy of [-0.017, 0.017]) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0245, 0.0045, 6, 16), bronze);
+        ring.rotation.x = Math.PI / 2;
+        ring.position.copy(band.position).y += dy;
+        g.add(ring);
+      }
+    }
+    // Leather grip: a strap wound around the shaft.
+    const wrap: THREE.Vector3[] = [];
+    for (let i = 0; i <= 44; i++) {
+      const t = i / 44;
+      const y = -0.05 + t * 0.3;
+      const a = t * Math.PI * 2 * 9;
+      const sy = (y + 0.9) / 1.42;
+      wrap.push(new THREE.Vector3(Math.sin(sy * 5.2) * 0.012 + Math.cos(a) * 0.024, y, Math.cos(sy * 3.4) * 0.01 + Math.sin(a) * 0.024));
+    }
+    g.add(new THREE.Mesh(taperedTube(wrap, 0.007, 0.007, 180, 5), leather));
+    // A small charm hanging from the top binding: a bead on a cord.
+    const bead = new THREE.Mesh(new THREE.OctahedronGeometry(0.012, 0), bronze);
+    bead.position.set(0.04, 0.36, 0.01);
+    g.add(bead);
+
+    // Head: three claws growing out of the shaft, curling around the orb.
+    const head = this.head;
+    head.position.set(Math.sin(5.2) * 0.012, 0.52, Math.cos(3.4) * 0.01);
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 + 0.4;
+      const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+      const pts = [
+        new THREE.Vector3(0, -0.02, 0),
+        dir.clone().multiplyScalar(0.04).setY(0.03),
+        dir.clone().multiplyScalar(0.085).setY(0.1),
+        dir.clone().multiplyScalar(0.082).setY(0.17),
+        dir.clone().multiplyScalar(0.05).setY(0.225),
+      ];
+      const claw = new THREE.Mesh(taperedTube(pts, 0.014, 0.003, 18, 6), woodMat);
+      // Vertex colours: dark wood with a paler inside edge.
+      const n = claw.geometry.getAttribute('position').count;
+      const cols = new Float32Array(n * 3);
+      for (let k = 0; k < n; k++) cols.set(k % 7 < 3 ? [0.36, 0.23, 0.13] : [0.2, 0.12, 0.07], k * 3);
+      claw.geometry.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+      head.add(claw);
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.006, 0.03, 5), bronze);
+      tip.position.copy(pts[4]).add(new THREE.Vector3(-dir.x * 0.012, 0.012, -dir.z * 0.012));
+      tip.rotation.set(-dir.z * 0.9, 0, dir.x * 0.9);
+      head.add(tip);
+    }
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.02, 0.006, 6, 14), bronze);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.y = -0.015;
+    head.add(collar);
+
+    // Orb: a faceted crystal shell around a swirling core of light.
+    const orbY = ORB_Y - 0.52;
+    this.orbMat = new THREE.ShaderMaterial({
+      fog: false,
+      uniforms: { uC1: { value: this.shownC1 }, uC2: { value: this.shownC2 }, uTime: { value: 0 }, uPower: { value: 0 } },
+      vertexShader: /* glsl */ `varying vec3 vN; varying vec3 vP; varying vec3 vV;
+        void main() { vN = normalize(normalMatrix * normal); vP = position; vec4 mv = modelViewMatrix * vec4(position, 1.0); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uC1, uC2; uniform float uTime, uPower; varying vec3 vN; varying vec3 vP; varying vec3 vV;
+        float h(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+        float n3(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(mix(h(i), h(i + vec3(1,0,0)), f.x), mix(h(i + vec3(0,1,0)), h(i + vec3(1,1,0)), f.x), f.y),
+                     mix(mix(h(i + vec3(0,0,1)), h(i + vec3(1,0,1)), f.x), mix(h(i + vec3(0,1,1)), h(i + vec3(1,1,1)), f.x), f.y), f.z); }
+        void main() {
+          float ndv = max(dot(normalize(vN), normalize(vV)), 0.0);
+          vec3 p = vP * 26.0;
+          float a = uTime * 0.9;
+          p.xz = mat2(cos(a), -sin(a), sin(a), cos(a)) * p.xz;
+          float swirl = n3(p + vec3(0.0, uTime * 1.3, 0.0)) * 0.6 + n3(p * 2.1 - vec3(uTime, 0.0, uTime * 0.7)) * 0.4;
+          vec3 col = mix(uC1, uC2, smoothstep(0.35, 0.8, swirl));
+          float core = pow(ndv, 1.5);
+          float k = 1.5 + uPower * 2.6;
+          gl_FragColor = vec4(col * (0.5 + core * k + swirl * 0.9) + uC2 * pow(ndv, 9.0) * (1.2 + uPower * 2.0), 1.0);
+        }`,
+    });
+    this.orbCore = new THREE.Mesh(new THREE.IcosahedronGeometry(0.038, 3), this.orbMat);
+    this.orbCore.position.y = orbY;
+    this.orbShell = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.052, 1),
+      new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.05, metalness: 0, transparent: true, opacity: 0.22, flatShading: true, depthWrite: false, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.25 }),
+    );
+    this.orbShell.position.y = orbY;
+    head.add(this.orbCore, this.orbShell);
+    // Rune rings.
+    this.ring1 = new THREE.Mesh(bandGeometry(0.082, 0.108, 72), runeBandMaterial(this.ringColor, 16, 3));
+    this.ring2 = new THREE.Mesh(bandGeometry(0.064, 0.076, 56), runeBandMaterial(this.ringColor, 11, 21));
+    for (const r of [this.ring1, this.ring2]) {
+      r.position.y = orbY;
+      r.renderOrder = 32;
+      head.add(r);
+    }
+    this.glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true }));
+    this.glow.position.y = orbY;
+    this.flare = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true, opacity: 0 }));
+    this.flare.position.y = orbY;
+    head.add(this.glow, this.flare);
+    g.add(head);
+    g.traverse((o) => {
+      o.frustumCulled = false;
+      if ((o as THREE.Mesh).isMesh && !(o as THREE.Mesh).material) return;
+      o.renderOrder = Math.max(o.renderOrder, 29);
+    });
+  }
+
+  setSpell(id: SpellId, color: string, color2: string) {
+    if (id !== this.spell) this.flourish = 1;
+    this.spell = id;
+    this.c1.set(color);
+    this.c2.set(color2);
+  }
+
+  /** Recoil. 1 = a full cast. */
+  kick(strength = 1) {
+    this.kickV += 9 * strength;
+    this.flare.material.opacity = Math.min(1, strength);
+  }
+
+  /** World position of the orb (where spells leave the staff). */
+  orbWorld(out = new THREE.Vector3()) {
+    return this.orbCore.getWorldPosition(out);
+  }
+
+  update(dt: number, f: StaffFrame, fx: SpellParticles) {
+    this.group.visible = this.visible;
+    if (!this.visible) return;
+    const k = f.charge;
+    // Colours ease to the new spell's.
+    this.shownC1.lerp(this.c1, Math.min(1, dt * 8));
+    this.shownC2.lerp(this.c2, Math.min(1, dt * 8));
+    this.flourish = Math.max(0, this.flourish - dt * 2.4);
+    // Recoil: a damped spring.
+    this.kickV += (-this.kickX * 120 - this.kickV * 13) * dt;
+    this.kickX += this.kickV * dt;
+    this.lag += (THREE.MathUtils.clamp(f.turn, -3, 3) - this.lag) * Math.min(1, dt * 7);
+
+    // Where the orb sits and which way the staff leans.
+    const follow = f.orbTarget ? 1 : 0;
+    this.follow += (follow - this.follow) * Math.min(1, dt * 7);
+    const orb = new THREE.Vector3();
+    const axis = new THREE.Vector3();
+    if (f.orbTarget) {
+      // Floating by the hand: upright, leaning a little toward the middle of the view.
+      orb.copy(f.orbTarget);
+      axis.set(-f.orbTarget.x * 0.35, 1, -0.16).normalize();
+    } else {
+      orb.copy(REST_ORB);
+      orb.x += f.sway * 0.014;
+      orb.y += -Math.abs(f.sway) * 0.014 + Math.sin(f.time * 1.6) * 0.004;
+      axis.copy(REST_AXIS);
+    }
+    this.orbPos.lerp(orb, Math.min(1, dt * (f.orbTarget ? 16 : 9)));
+    this.axis.lerp(axis, Math.min(1, dt * 9)).normalize();
+    const shake = k > 0.05 ? k * 0.004 : 0;
+    // Charging pulls the staff back and up; a cast kicks the head up and back.
+    this.group.quaternion.setFromUnitVectors(UP, this.axis);
+    this.group.quaternion.multiply(_q.setFromEuler(_e.set(-k * 0.12 + this.kickX * 0.45 - this.flourish * 0.2, 0, this.lag * 0.04 + Math.sin(f.time * 1.6) * 0.008 + f.sway * 0.02)));
+    _v.set(0, ORB_Y, 0).applyQuaternion(this.group.quaternion);
+    this.group.position.set(
+      this.orbPos.x - _v.x + (Math.random() - 0.5) * shake - this.lag * 0.014,
+      this.orbPos.y - _v.y + (Math.random() - 0.5) * shake + k * 0.035 - this.kickX * 0.05,
+      this.orbPos.z - _v.z + k * 0.06 + this.kickX * 0.12,
+    );
+
+    // Orb, rings and glow.
+    const pulse = 1 + Math.sin(f.time * 3.1) * 0.04 + k * 0.55 + this.flourish * 0.5;
+    this.orbCore.scale.setScalar(pulse);
+    this.orbShell.scale.setScalar(1 + k * 0.4 + this.flourish * 0.25);
+    this.orbShell.rotation.y += dt * (0.6 + k * 3);
+    this.orbShell.rotation.x += dt * 0.35;
+    this.orbMat.uniforms.uTime.value = f.time;
+    this.orbMat.uniforms.uPower.value = k + this.flourish * 0.6 + this.flare.material.opacity;
+    (this.orbShell.material as THREE.MeshPhysicalMaterial).emissive.copy(this.shownC1);
+    this.spin += dt * (0.9 + k * 7 + this.flourish * 9);
+    const open = 1 + k * 0.32 + this.flourish * 0.3 + Math.max(0, this.kickX) * 2.2;
+    this.ring1.scale.setScalar(open);
+    this.ring2.scale.setScalar(open);
+    this.ring1.rotation.set(0.5 + Math.sin(f.time * 0.7) * 0.15, this.spin, 0.25);
+    this.ring2.rotation.set(-0.9 + this.flourish * 2, -this.spin * 1.6, 1.1 + Math.cos(f.time * 0.9) * 0.2);
+    this.ringColor.copy(this.shownC1).lerp(this.shownC2, 0.25).multiplyScalar(1.5 + k * 2.2);
+    this.glow.material.color.copy(this.shownC1).multiplyScalar(0.45 + k * 1.1);
+    this.glow.scale.setScalar(0.17 + k * 0.16 + Math.sin(f.time * 4.3) * 0.006);
+    this.flare.material.color.copy(this.shownC2).multiplyScalar(1.4);
+    this.flare.material.opacity = Math.max(0, this.flare.material.opacity - dt * 5);
+    this.flare.scale.setScalar(0.2 + (1 - this.flare.material.opacity) * 0.35);
+
+    // Particles from the orb, more of them while charging.
+    this.emitAcc += dt * (9 + k * 55);
+    if (this.emitAcc >= 1) {
+      const p = this.orbWorld();
+      const n = Math.min(4, Math.floor(this.emitAcc));
+      this.emitAcc -= n;
+      for (let i = 0; i < n; i++) STYLES[this.spell].emit(fx, p, k, f.time + i * 0.07, this.shownC1, this.shownC2);
+    }
+  }
+}

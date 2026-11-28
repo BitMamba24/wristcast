@@ -5,10 +5,14 @@ import * as THREE from 'three';
 import type { Destructibles } from './destructibles';
 import { boxPoints, conePoints, gablePoints, prismPoints, roofSlabPoints } from './hull';
 import { LAYER } from './materials';
+import { SITES } from './world/heightmap';
 
 type Pts = THREE.Vector3[];
 
-function place(points: Pts, x: number, z: number, rotY: number, y = 0): Pts {
+/** Ground height of the pad the current building stands on. */
+let baseY = 0;
+
+function place(points: Pts, x: number, z: number, rotY: number, y = baseY): Pts {
   const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotY);
   return points.map((p) => p.clone().applyQuaternion(q).add(new THREE.Vector3(x, y, z)));
 }
@@ -192,7 +196,90 @@ function ruins(d: Destructibles, x: number, z: number, rot: number, seed: number
   }
 }
 
+/** A ring of standing stones with a few lintels: where golems sleep and wisps gather. */
+function stoneCircle(d: Destructibles, x: number, z: number, seed: number, name: string) {
+  const b = d.addBuilding(name);
+  let s = seed;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const add = (pts: Pts, c: string, layer: number = LAYER.moss) => d.addStatic(place(pts, x, z, 0), c, '#7d766a', b, layer, 0.07);
+  const N = 7;
+  const tops: [number, number, number][] = [];
+  for (let i = 0; i < N; i++) {
+    const a = (i / N) * Math.PI * 2 + rnd() * 0.2;
+    const h = 2.6 + rnd() * 1.8;
+    const w = 1.0 + rnd() * 0.5;
+    const pts = boxPoints(w, h, 0.7, 0, h / 2, 0).map((p) => {
+      // Taper and lean a little, like stones raised by hand.
+      const k = 1 - (p.y / h) * 0.22;
+      return new THREE.Vector3(p.x * k, p.y, p.z * k).applyAxisAngle(new THREE.Vector3(0, 1, 0), -a + Math.PI / 2).add(new THREE.Vector3(Math.cos(a) * 6.2, 0, Math.sin(a) * 6.2));
+    });
+    add(pts, i % 2 ? '#b3ad9f' : '#a59f92');
+    tops.push([a, h, w]);
+  }
+  // Two lintels across neighbouring stones of similar height.
+  for (const i of [0, 3]) {
+    const [a0, h0] = tops[i];
+    const [a1, h1] = tops[i + 1];
+    const y = Math.min(h0, h1) + 0.02;
+    const p0 = new THREE.Vector3(Math.cos(a0) * 6.2, 0, Math.sin(a0) * 6.2);
+    const p1 = new THREE.Vector3(Math.cos(a1) * 6.2, 0, Math.sin(a1) * 6.2);
+    const mid = p0.clone().add(p1).multiplyScalar(0.5);
+    const ang = Math.atan2(p1.z - p0.z, p1.x - p0.x);
+    add(boxPoints(p0.distanceTo(p1) + 1.1, 0.6, 0.8, 0, y + 0.3, 0).map((p) => p.applyAxisAngle(new THREE.Vector3(0, 1, 0), -ang).add(mid)), '#bdb7a9', LAYER.stone);
+  }
+  // An altar slab in the middle.
+  add(boxPoints(2.4, 0.5, 1.4, 0, 0.25, 0), '#9d978a', LAYER.stone);
+}
+
+/** Hide tents and carved totem poles around a fire ring. */
+function camp(d: Destructibles, x: number, z: number, seed: number, name: string) {
+  const b = d.addBuilding(name);
+  let s = seed;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const add = (pts: Pts, c: string, inner: string, layer: number, bevel = 0.04) => d.addStatic(place(pts, x, z, 0), c, inner, b, layer, bevel);
+  const hides = ['#a8794f', '#8f6a48', '#b58a5c'];
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + 0.5;
+    const cx = Math.cos(a) * 5.6, cz = Math.sin(a) * 5.6;
+    const r = 1.9 + rnd() * 0.5;
+    // Two stacked frusta: a tent that can be cut and that falls apart in sensible pieces.
+    add(prismPoints(7, r, 0, 1.5, r * 0.55, a).map((p) => p.add(new THREE.Vector3(cx, 0, cz))), hides[i], '#5d432c', LAYER.wood);
+    add(conePoints(7, r * 0.55, 1.5, 1.7, a).map((p) => p.add(new THREE.Vector3(cx, 0, cz))), hides[(i + 1) % 3], '#5d432c', LAYER.wood);
+  }
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + 1.55;
+    const cx = Math.cos(a) * 3.4, cz = Math.sin(a) * 3.4;
+    let y = 0;
+    for (let k = 0; k < 4; k++) {
+      const h = 0.75 + rnd() * 0.2;
+      const r = 0.34 - k * 0.03 + (k === 2 ? 0.16 : 0);
+      add(prismPoints(6, r, y, y + h - 0.01, r * 0.9, rnd()).map((p) => p.add(new THREE.Vector3(cx, 0, cz))), k % 2 ? '#7a4a2c' : '#94603a', '#4d2e1b', LAYER.wood, 0.03);
+      y += h;
+    }
+  }
+  // Fire ring stones.
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    add(boxPoints(0.5, 0.32, 0.38, 0, 0.16, 0).map((p) => p.applyAxisAngle(new THREE.Vector3(0, 1, 0), -a).add(new THREE.Vector3(Math.cos(a) * 0.95, 0, Math.sin(a) * 0.95))), '#8f887c', '#5f5a52', LAYER.stone, 0.05);
+  }
+}
+
+/** A stone well for the hamlet square. */
+function well(d: Destructibles, x: number, z: number) {
+  const b = d.addBuilding('Well');
+  const add = (pts: Pts, c: string, layer: number) => d.addStatic(place(pts, x, z, 0), c, '#7d766a', b, layer, 0.04);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    add(boxPoints(1.0, 0.9, 0.36, 0, 0.45, 0).map((p) => p.applyAxisAngle(new THREE.Vector3(0, 1, 0), -a + Math.PI / 2).add(new THREE.Vector3(Math.cos(a) * 0.95, 0, Math.sin(a) * 0.95))), '#b3ad9f', LAYER.stone);
+  }
+  for (const sx of [1, -1]) add(boxPoints(0.16, 2.3, 0.16, sx * 1.25, 1.15, 0), '#6b4a2f', LAYER.wood);
+  add(boxPoints(2.9, 0.16, 0.2, 0, 2.38, 0), '#6b4a2f', LAYER.wood);
+  for (const side of [1, -1] as const) add(roofSlabPoints(3.2, 0.9, 0.6, 0.1, side, 2.47), '#566a8f', LAYER.roof);
+}
+
 export function buildVillage(d: Destructibles) {
+  const y = (name: string) => SITES.find((s) => s.name === name)?.y ?? 0;
+  baseY = 0;
   tower(d, -7, -12);
   house(d, 5, -6, -0.25, 6, 4.6, 3.2, STYLES[0], 'Cottage');
   house(d, 15, -15, -0.55, 5.4, 4.4, 3, STYLES[1], 'Blue cottage');
@@ -200,15 +287,22 @@ export function buildVillage(d: Destructibles) {
   house(d, 4, -22, 0.1, 6.4, 5, 3.4, STYLES[3], 'Long house');
   ruins(d, -20, -20, 0.35, 11);
   ruins(d, 20, -2, -0.9, 23);
+  baseY = y('Lakeside hamlet');
+  house(d, 142, -57, 0.5, 5.8, 4.4, 3.1, STYLES[1], 'Fisher house');
+  house(d, 159, -69, -0.7, 5.4, 4.4, 3, STYLES[3], 'Lake house');
+  house(d, 153, -46, 2.2, 5.6, 4.4, 3, STYLES[2], 'Reed house');
+  well(d, 140, -74);
+  baseY = y('Golem quarry');
+  stoneCircle(d, -118, -92, 31, 'Quarry stones');
+  baseY = y('Shaman camp');
+  camp(d, 92, -158, 47, 'Shaman camp');
+  baseY = y('Wisp hollow');
+  stoneCircle(d, -62, 112, 59, 'Hollow stones');
+  baseY = y('Hill ruins');
+  ruins(d, 64, 86, 0.8, 71);
+  baseY = y('West ruins');
+  ruins(d, -196, -18, 2.1, 83);
+  baseY = y('Watch ruins');
+  ruins(d, 236, -92, -0.4, 97);
+  baseY = 0;
 }
-
-/** Footprints (x, z, radius) to keep grass and trees out of. */
-export const FOOTPRINTS: [number, number, number][] = [
-  [-7, -12, 4],
-  [5, -6, 4.5],
-  [15, -15, 4.2],
-  [-18, -3, 4.3],
-  [4, -22, 4.8],
-  [-20, -20, 7.5],
-  [20, -2, 7.5],
-];

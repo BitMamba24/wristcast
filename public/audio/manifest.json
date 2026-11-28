@@ -1,0 +1,502 @@
+{
+  "files": {
+    "fire_whoosh": {
+      "file": "fire_whoosh.m4a",
+      "duration": 1.05,
+      "loop": false,
+      "channels": 1
+    },
+    "fire_loop": {
+      "file": "fire_loop.m4a",
+      "duration": 10.0,
+      "loop": true,
+      "channels": 1
+    },
+    "fire_crackle_loop": {
+      "file": "fire_crackle_loop.m4a",
+      "duration": 10.0,
+      "loop": true,
+      "channels": 1
+    },
+    "explosion_1": {
+      "file": "explosion_1.m4a",
+      "duration": 2.83,
+      "loop": false,
+      "channels": 1
+    },
+    "explosion_2": {
+      "file": "explosion_2.m4a",
+      "duration": 2.92,
+      "loop": false,
+      "channels": 1
+    },
+    "explosion_3": {
+      "file": "explosion_3.m4a",
+      "duration": 3.187,
+      "loop": false,
+      "channels": 1
+    },
+    "explosion_sub": {
+      "file": "explosion_sub.m4a",
+      "duration": 2.0,
+      "loop": false,
+      "channels": 1
+    },
+    "explosion_big": {
+      "file": "explosion_big.m4a",
+      "duration": 8.0,
+      "loop": false,
+      "channels": 1
+    },
+    "ice_shimmer": {
+      "file": "ice_shimmer.m4a",
+      "duration": 3.82,
+      "loop": false,
+      "channels": 1
+    },
+    "ice_crack_1": {
+      "file": "ice_crack_1.m4a",
+      "duration": 1.098,
+      "loop": false,
+      "channels": 1
+    },
+    "ice_crack_2": {
+      "file": "ice_crack_2.m4a",
+      "duration": 0.699,
+      "loop": false,
+      "channels": 1
+    },
+    "ice_shatter_1": {
+      "file": "ice_shatter_1.m4a",
+      "duration": 0.74,
+      "loop": false,
+      "channels": 1
+    },
+    "ice_shatter_2": {
+      "file": "ice_shatter_2.m4a",
+      "duration": 0.57,
+      "loop": false,
+      "channels": 1
+    },
+    "ice_shatter_3": {
+      "file": "ice_shatter_3.m4a",
+      "duration": 1.5,
+      "loop": false,
+      "channels": 1
+    },
+    "frost_wind": {
+      "file": "frost_wind.m4a",
+      "duration": 10.0,
+      "loop": true,
+      "channels": 1
+    },
+    "slash_1": {
+      "file": "slash_1.m4a",
+      "duration": 0.426,
+      "loop": false,
+      "channels": 1
+    },
+    "slash_2": {
+      "file": "slash_2.m4a",
+      "duration": 0.66,
+      "loop": false,
+      "channels": 1
+    },
+    "slash_3": {
+      "file": "slash_3.m4a",
+      "duration": 0.557,
+      "loop": false,
+      "channels": 1
+    },
+    "blade_ring": {
+      "file": "blade_ring.m4a",
+      "duration": 1.54,
+      "loop": false,
+      "channels": 1
+    },
+    "drone_low": {
+      "file": "drone_low.m4a",
+      "duration": 10.0,
+      "loop": true,
+      "channels": 1
+    },
+    "suction": {
+      "file": "suction.m4a",
+      "duration": 3.412,
+      "loop": false,
+      "channels": 1
+    },
+    "suction_2": {
+      "file": "suction_2.m4a",
+      "duration": 2.487,
+      "loop": false,
+      "channels": 1
+    },
+    "thump_deep": {
+      "file": "thump_deep.m4a",
+      "duration": 3.31,
+      "loop": false,
+      "channels": 1
+    },
+    "choir_drone": {
+      "file": "choir_drone.m4a",
+      "duration": 8.0,
+      "loop": false,
+      "channels": 1
+    },
+    "choir_drone_2": {
+      "file": "choir_drone_2.m4a",
+      "duration": 8.0,
+      "loop": false,
+      "channels": 1
+    },
+    "rune_chime_1": {
+      "file": "rune_chime_1.m4a",
+      "duration": 4.0,
+      "loop": false,
+      "channels": 1
+    },
+    "rune_chime_2": {
+      "file": "rune_chime_2.m4a",
+      "duration": 1.02,
+      "loop": false,
+      "channels": 1
+    },
+    "rune_chime_3": {
+      "file": "rune_chime_3.m4a",
+      "duration": 1.48,
+      "loop": false,
+      "channels": 1
+    },
+    "rock_impact_1": {
+      "file": "rock_impact_1.m4a",
+      "duration": 1.276,
+      "loop": false,
+      "channels": 1
+    },
+    "rock_impact_2": {
+      "file": "rock_impact_2.m4a",
+      "duration": 1.82,
+      "loop": false,
+      "channels": 1
+    },
+    "meteor_whoosh": {
+      "file": "meteor_whoosh.m4a",
+      "duration": 4.0,
+      "loop": false,
+      "channels": 1
+    },
+    "meteor_whistle": {
+      "file": "meteor_whistle.m4a",
+      "duration": 2.916,
+      "loop": false,
+      "channels": 1
+    },
+    "wind_howl_loop": {
+      "file": "wind_howl_loop.m4a",
+      "duration": 12.0,
+      "loop": true,
+      "channels": 1
+    },
+    "heal_sparkle": {
+      "file": "heal_sparkle.m4a",
+      "duration": 1.23,
+      "loop": false,
+      "channels": 1
+    },
+    "leaves_rustle": {
+      "file": "leaves_rustle.m4a",
+      "duration": 1.348,
+      "loop": false,
+      "channels": 1
+    },
+    "leaves_rustle_2": {
+      "file": "leaves_rustle_2.m4a",
+      "duration": 2.915,
+      "loop": false,
+      "channels": 1
+    },
+    "magic_charge": {
+      "file": "magic_charge.m4a",
+      "duration": 4.0,
+      "loop": false,
+      "channels": 1
+    },
+    "magic_whoosh_1": {
+      "file": "magic_whoosh_1.m4a",
+      "duration": 0.868,
+      "loop": false,
+      "channels": 1
+    },
+    "magic_whoosh_2": {
+      "file": "magic_whoosh_2.m4a",
+      "duration": 1.829,
+      "loop": false,
+      "channels": 1
+    },
+    "magic_whoosh_3": {
+      "file": "magic_whoosh_3.m4a",
+      "duration": 1.627,
+      "loop": false,
+      "channels": 1
+    },
+    "ui_select": {
+      "file": "ui_select.m4a",
+      "duration": 0.28,
+      "loop": false,
+      "channels": 1
+    },
+    "stone_crumble_1": {
+      "file": "stone_crumble_1.m4a",
+      "duration": 2.66,
+      "loop": false,
+      "channels": 1
+    },
+    "stone_crumble_2": {
+      "file": "stone_crumble_2.m4a",
+      "duration": 2.25,
+      "loop": false,
+      "channels": 1
+    },
+    "stone_crumble_3": {
+      "file": "stone_crumble_3.m4a",
+      "duration": 3.0,
+      "loop": false,
+      "channels": 1
+    },
+    "rock_hit_1": {
+      "file": "rock_hit_1.m4a",
+      "duration": 1.08,
+      "loop": false,
+      "channels": 1
+    },
+    "rock_hit_2": {
+      "file": "rock_hit_2.m4a",
+      "duration": 0.71,
+      "loop": false,
+      "channels": 1
+    },
+    "rock_hit_3": {
+      "file": "rock_hit_3.m4a",
+      "duration": 0.51,
+      "loop": false,
+      "channels": 1
+    },
+    "rock_hit_4": {
+      "file": "rock_hit_4.m4a",
+      "duration": 0.54,
+      "loop": false,
+      "channels": 1
+    },
+    "rock_hit_5": {
+      "file": "rock_hit_5.m4a",
+      "duration": 0.94,
+      "loop": false,
+      "channels": 1
+    },
+    "wood_creak_1": {
+      "file": "wood_creak_1.m4a",
+      "duration": 0.611,
+      "loop": false,
+      "channels": 1
+    },
+    "wood_creak_2": {
+      "file": "wood_creak_2.m4a",
+      "duration": 0.83,
+      "loop": false,
+      "channels": 1
+    },
+    "wood_break_1": {
+      "file": "wood_break_1.m4a",
+      "duration": 1.83,
+      "loop": false,
+      "channels": 1
+    },
+    "wood_break_2": {
+      "file": "wood_break_2.m4a",
+      "duration": 3.696,
+      "loop": false,
+      "channels": 1
+    },
+    "wood_break_3": {
+      "file": "wood_break_3.m4a",
+      "duration": 0.979,
+      "loop": false,
+      "channels": 1
+    },
+    "debris_rattle_1": {
+      "file": "debris_rattle_1.m4a",
+      "duration": 3.393,
+      "loop": false,
+      "channels": 1
+    },
+    "debris_rattle_2": {
+      "file": "debris_rattle_2.m4a",
+      "duration": 3.149,
+      "loop": false,
+      "channels": 1
+    },
+    "stomp_1": {
+      "file": "stomp_1.m4a",
+      "duration": 1.46,
+      "loop": false,
+      "channels": 1
+    },
+    "stomp_2": {
+      "file": "stomp_2.m4a",
+      "duration": 1.48,
+      "loop": false,
+      "channels": 1
+    },
+    "stomp_3": {
+      "file": "stomp_3.m4a",
+      "duration": 1.75,
+      "loop": false,
+      "channels": 1
+    },
+    "growl_1": {
+      "file": "growl_1.m4a",
+      "duration": 1.464,
+      "loop": false,
+      "channels": 1
+    },
+    "growl_2": {
+      "file": "growl_2.m4a",
+      "duration": 2.587,
+      "loop": false,
+      "channels": 1
+    },
+    "growl_3": {
+      "file": "growl_3.m4a",
+      "duration": 1.969,
+      "loop": false,
+      "channels": 1
+    },
+    "wisp_1": {
+      "file": "wisp_1.m4a",
+      "duration": 0.611,
+      "loop": false,
+      "channels": 1
+    },
+    "wisp_2": {
+      "file": "wisp_2.m4a",
+      "duration": 1.463,
+      "loop": false,
+      "channels": 1
+    },
+    "hit_1": {
+      "file": "hit_1.m4a",
+      "duration": 0.61,
+      "loop": false,
+      "channels": 1
+    },
+    "hit_2": {
+      "file": "hit_2.m4a",
+      "duration": 0.52,
+      "loop": false,
+      "channels": 1
+    },
+    "hit_3": {
+      "file": "hit_3.m4a",
+      "duration": 0.34,
+      "loop": false,
+      "channels": 1
+    },
+    "monster_death_1": {
+      "file": "monster_death_1.m4a",
+      "duration": 1.85,
+      "loop": false,
+      "channels": 1
+    },
+    "monster_death_2": {
+      "file": "monster_death_2.m4a",
+      "duration": 0.886,
+      "loop": false,
+      "channels": 1
+    },
+    "bolt_shot": {
+      "file": "bolt_shot.m4a",
+      "duration": 0.432,
+      "loop": false,
+      "channels": 1
+    },
+    "bolt_shot_2": {
+      "file": "bolt_shot_2.m4a",
+      "duration": 0.813,
+      "loop": false,
+      "channels": 1
+    },
+    "step_grass_1": {
+      "file": "step_grass_1.m4a",
+      "duration": 0.775,
+      "loop": false,
+      "channels": 1
+    },
+    "step_grass_2": {
+      "file": "step_grass_2.m4a",
+      "duration": 0.671,
+      "loop": false,
+      "channels": 1
+    },
+    "step_grass_3": {
+      "file": "step_grass_3.m4a",
+      "duration": 0.69,
+      "loop": false,
+      "channels": 1
+    },
+    "step_grass_4": {
+      "file": "step_grass_4.m4a",
+      "duration": 0.666,
+      "loop": false,
+      "channels": 1
+    },
+    "step_grass_5": {
+      "file": "step_grass_5.m4a",
+      "duration": 0.587,
+      "loop": false,
+      "channels": 1
+    },
+    "jump": {
+      "file": "jump.m4a",
+      "duration": 0.641,
+      "loop": false,
+      "channels": 1
+    },
+    "land": {
+      "file": "land.m4a",
+      "duration": 0.569,
+      "loop": false,
+      "channels": 1
+    },
+    "hurt_1": {
+      "file": "hurt_1.m4a",
+      "duration": 0.32,
+      "loop": false,
+      "channels": 1
+    },
+    "hurt_2": {
+      "file": "hurt_2.m4a",
+      "duration": 0.383,
+      "loop": false,
+      "channels": 1
+    },
+    "amb_wind_loop": {
+      "file": "amb_wind_loop.m4a",
+      "duration": 14.0,
+      "loop": true,
+      "channels": 2
+    },
+    "amb_birds_loop": {
+      "file": "amb_birds_loop.m4a",
+      "duration": 14.0,
+      "loop": true,
+      "channels": 2
+    },
+    "amb_water_loop": {
+      "file": "amb_water_loop.m4a",
+      "duration": 14.0,
+      "loop": true,
+      "channels": 2
+    }
+  }
+}

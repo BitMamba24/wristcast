@@ -3,9 +3,12 @@ import * as THREE from 'three';
 import { Game } from './game/game';
 import { spellForKey, type SpellId } from './game/spells';
 import type { HandTracker } from './tracking/tracker';
-import { GESTURE_NAMES, type GestureLabel } from './tracking/gestures';
+import { GESTURE_NAMES } from './tracking/gestures';
 import { synthHand, toImageSpace, POSES, type PoseName } from './tracking/synth';
 import { sharedUniforms } from './game/materials';
+import type { MonsterKind } from './game/monsterAI';
+
+declare const __BUILD__: string;
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
@@ -18,43 +21,66 @@ const pipHint = $<HTMLDivElement>('#pip-hint');
 const pipGesture = $<HTMLDivElement>('#pip-gesture');
 const gestureName = $<HTMLSpanElement>('#gesture-name');
 const centerHint = $<HTMLDivElement>('#center-hint');
+const lookHint = $<HTMLDivElement>('#look-hint');
 const chargeEl = $<HTMLDivElement>('#charge');
 const chargeFill = chargeEl.querySelector('.fill') as HTMLDivElement;
+const chargeLabel = $<HTMLSpanElement>('#charge-label');
+const reticle = $<HTMLDivElement>('#reticle');
+const hurtEl = $<HTMLDivElement>('#hurt');
+const hpFill = $<HTMLDivElement>('#hp-fill');
+const hpText = $<HTMLSpanElement>('#hp-text');
+const hpEl = $<HTMLDivElement>('#hp');
 const video = $<HTMLVideoElement>('#video');
 const skeleton = $<HTMLCanvasElement>('#skeleton');
 const sk = skeleton.getContext('2d')!;
 const soundBtn = $<HTMLButtonElement>('#sound');
+const volume = $<HTMLInputElement>('#volume');
 const qualityBtn = $<HTMLButtonElement>('#quality');
+const spellbar = $<HTMLDivElement>('#spellbar');
 const QUALITY_LABEL = { high: 'High', medium: 'Medium', low: 'Low' } as const;
 
-let mode: 'none' | 'camera' | 'mouse' = 'none';
+/** Spell bar icons, drawn for this game (48 x 48, currentColor). */
+const ICONS: Record<SpellId, string> = {
+  cleave: '<path d="M12 36 L36 12" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/><path d="M30 10 L38 18 L36 12 Z" fill="currentColor"/><path d="M8 26 Q14 40 28 42" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.6"/>',
+  fireball: '<circle cx="28" cy="20" r="9" fill="currentColor"/><path d="M21 26 Q12 32 6 42 Q16 38 24 30" fill="currentColor" opacity="0.65"/><path d="M24 16 Q14 18 10 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.5"/>',
+  freeze: '<g stroke="currentColor" stroke-width="2.6" stroke-linecap="round" fill="none"><path d="M24 6 V42"/><path d="M8.4 15 L39.6 33"/><path d="M8.4 33 L39.6 15"/><path d="M19 10 L24 14 L29 10"/><path d="M19 38 L24 34 L29 38"/></g>',
+  meteor: '<ellipse cx="24" cy="10" rx="17" ry="5" fill="none" stroke="currentColor" stroke-width="2" opacity="0.7"/><ellipse cx="24" cy="10" rx="9" ry="2.6" fill="none" stroke="currentColor" stroke-width="1.4" opacity="0.5"/><path d="M27 14 L22 30" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" opacity="0.6"/><path d="M32 16 L26 31" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" opacity="0.4"/><circle cx="21" cy="36" r="7" fill="currentColor"/>',
+  singularity: '<ellipse cx="24" cy="25" rx="20" ry="7" fill="none" stroke="currentColor" stroke-width="2.6" transform="rotate(-18 24 25)"/><circle cx="24" cy="25" r="9.5" fill="#120a24" stroke="currentColor" stroke-width="2"/><path d="M5.5 31 Q24 40 43 19" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>',
+  tornado: '<g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M8 9 Q24 4 40 9"/><path d="M11 17 Q25 12 37 17"/><path d="M15 25 Q25 21 33 26"/><path d="M19 33 Q25 30 29 34"/><path d="M22 41 Q24 39 26 41"/></g>',
+  growth: '<path d="M24 43 V22" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M24 26 Q10 26 8 11 Q22 11 24 26 Z" fill="currentColor"/><path d="M24 20 Q38 19 41 6 Q27 6 24 20 Z" fill="currentColor" opacity="0.7"/><path d="M16 43 H32" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" opacity="0.6"/>',
+};
+
 let calibrated = false;
 let calibrateSince = 0;
 let hintTimer = 0;
 
 const game = new Game(canvas, {
   onSpell(s) {
+    const sp = game.current;
     document.querySelectorAll<HTMLButtonElement>('.spell').forEach((b) => b.classList.toggle('active', b.dataset.spell === s));
-    if (mode === 'mouse') showHint(mouseHint(s), 1800);
+    reticle.style.setProperty('--c', sp.color);
+    chargeEl.style.setProperty('--c', sp.color);
+    if (game.mode === 'mouse') showHint(`${sp.name}: ${sp.hint.mouse}`, 2000);
+    else if (game.mode === 'camera') showHint(sp.name, 1100);
   },
   onGesture(state, action) {
     const label = state.label;
     gestureName.textContent = label === 'open' ? 'Open palm: ready' : GESTURE_NAMES[label];
     pipGesture.classList.toggle('live', label !== 'none' && !state.lost);
     pipGesture.classList.toggle('lost', state.lost);
-    if (mode !== 'camera') return;
+    if (game.mode !== 'camera') return;
     if (!calibrated) {
       if (label === 'open') {
         if (!calibrateSince) calibrateSince = performance.now();
         if (performance.now() - calibrateSince > 500) {
           calibrated = true;
-          showHint('Ready. Point to draw your blade.', 2600);
+          showHint('Ready. Move your hand to aim; W A S D to walk.', 3000);
         }
       } else calibrateSince = 0;
       pipHint.textContent = label === 'none' ? 'Hold your hand up, palm toward the screen' : 'Open your hand fully';
       return;
     }
-    pipHint.textContent = label === 'none' ? 'Hand lost: hold it up in view' : state.lost ? 'Looking for your hand...' : action || hintFor(game.spell, label);
+    pipHint.textContent = label === 'none' ? 'Hand lost: hold it up in view' : state.lost ? 'Looking for your hand...' : action || game.current.hint.ready;
   },
   onDwell(spell, progress) {
     document.querySelectorAll<HTMLButtonElement>('.spell').forEach((b) => b.style.setProperty('--p', b.dataset.spell === spell ? String(progress) : '0'));
@@ -62,15 +88,30 @@ const game = new Game(canvas, {
   onCharge(level) {
     chargeEl.classList.toggle('on', level > 0);
     chargeFill.style.width = `${Math.round(level * 100)}%`;
+    chargeLabel.textContent = `Charging ${game.current.name}`;
+    reticle.style.setProperty('--p', String(level));
+  },
+  onMessage(text, ms) {
+    showHint(text, ms);
   },
 });
 
-function hintFor(_spell: SpellId, _label: GestureLabel) {
-  return game.current.hint.ready;
-}
-function mouseHint(_s: SpellId) {
-  return game.current.hint.mouse;
-}
+// The spell bar is built from the spell list, so a new spell module shows up by itself.
+game.spells.forEach((sp, i) => {
+  const b = document.createElement('button');
+  b.className = 'spell';
+  b.dataset.spell = sp.id;
+  b.style.setProperty('--c', sp.color);
+  b.title = `${sp.name} (key ${i + 1}, or hold the "${GESTURE_NAMES[sp.gesture]}" gesture)`;
+  b.innerHTML = `<span class="ring"></span><svg viewBox="0 0 48 48" aria-hidden="true">${ICONS[sp.id]}</svg><span class="key">${i + 1}</span><span class="name">${sp.name}</span>`;
+  b.addEventListener('click', () => {
+    game.sfx.unlock();
+    game.setSpell(sp.id);
+    b.blur(); // or Space (jump) would press the focused button again
+    syncSound();
+  });
+  spellbar.appendChild(b);
+});
 
 function showHint(text: string, ms: number) {
   centerHint.textContent = text;
@@ -79,66 +120,129 @@ function showHint(text: string, ms: number) {
   hintTimer = window.setTimeout(() => centerHint.classList.remove('on'), ms);
 }
 
-// ---------------------------------------------------------------- input
+// ---------------------------------------------------------------- mouse look and casting
 
-function toNdc(e: PointerEvent) {
-  const r = canvas.getBoundingClientRect();
-  return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+/** True once the browser refused pointer lock: the mouse still looks, without the lock. */
+let freeLook = new URLSearchParams(location.search).has('nolock');
+
+function syncLook() {
+  canvas.classList.toggle('looking', game.looking);
+  lookHint.classList.toggle('on', game.mode === 'mouse' && !game.looking);
+  reticle.classList.toggle('off', game.mode === 'mouse' && !game.looking);
 }
-let dragging = false;
-canvas.addEventListener('pointerdown', (e) => {
-  if (mode === 'none' || e.button !== 0) return;
-  dragging = true;
-  canvas.setPointerCapture(e.pointerId);
-  game.pointerDown(toNdc(e));
-  syncSound();
+function fallbackLook() {
+  freeLook = true;
+  if (game.mode === 'mouse') game.looking = true;
+  syncLook();
+}
+function engageLook() {
+  if (game.mode !== 'mouse' || game.looking) return;
+  if (freeLook) {
+    game.looking = true;
+    syncLook();
+    return;
+  }
+  try {
+    // Chrome returns a promise and rejects it when it will not lock (for example right
+    // after Esc); older browsers return nothing and fire pointerlockerror.
+    const r = canvas.requestPointerLock() as unknown as Promise<void> | undefined;
+    r?.catch?.(() => fallbackLook());
+  } catch {
+    fallbackLook();
+  }
+}
+document.addEventListener('pointerlockchange', () => {
+  if (freeLook) return;
+  game.looking = document.pointerLockElement === canvas;
+  if (!game.looking) {
+    game.pointerUp();
+    releaseKeys();
+  }
+  syncLook();
 });
-canvas.addEventListener('pointermove', (e) => {
-  if (dragging) game.pointerMove(toNdc(e));
-});
-const endDrag = (e: PointerEvent) => {
-  if (!dragging) return;
-  dragging = false;
-  game.pointerUp(toNdc(e));
-};
-canvas.addEventListener('pointerup', endDrag);
-canvas.addEventListener('pointercancel', endDrag);
-
-window.addEventListener('keydown', (e) => {
-  if (mode === 'none') return;
+document.addEventListener('pointerlockerror', () => fallbackLook());
+canvas.addEventListener('mousedown', (e) => {
+  if (game.mode !== 'mouse' || e.button !== 0) return;
   game.sfx.unlock();
-  const k = e.key.toLowerCase();
+  syncSound();
+  // The click that takes the mouse never casts.
+  if (!game.looking) engageLook();
+  else game.pointerDown();
+});
+window.addEventListener('mouseup', (e) => {
+  if (e.button === 0 && game.mode === 'mouse') game.pointerUp();
+});
+document.addEventListener('mousemove', (e) => {
+  if (game.mode === 'mouse' && game.looking) game.look(e.movementX, e.movementY);
+});
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// ---------------------------------------------------------------- keys
+
+const down = new Set<string>();
+const MOVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'Space', 'KeyQ', 'KeyE'];
+function syncMove() {
+  const k = (c: string) => (down.has(c) ? 1 : 0);
+  game.input.forward = Math.max(k('KeyW'), k('ArrowUp')) - Math.max(k('KeyS'), k('ArrowDown'));
+  game.input.right = Math.max(k('KeyD'), k('ArrowRight')) - Math.max(k('KeyA'), k('ArrowLeft'));
+  game.input.sprint = down.has('ShiftLeft') || down.has('ShiftRight');
+  game.input.turn = k('KeyQ') - k('KeyE');
+}
+function releaseKeys() {
+  down.clear();
+  syncMove();
+}
+window.addEventListener('keydown', (e) => {
+  if (game.mode === 'none' || e.metaKey || e.ctrlKey || e.altKey) return;
+  game.sfx.unlock();
+  // Physical keys (e.code): Shift+1 must still be "1" while sprinting.
+  if (MOVE_KEYS.includes(e.code)) {
+    e.preventDefault();
+    if (e.code === 'Space' && !e.repeat) game.input.jump = true;
+    down.add(e.code);
+    syncMove();
+    return;
+  }
+  if (e.repeat) return;
   const picked = spellForKey(e.code);
   if (picked) game.setSpell(picked);
-  else if (k === 'r') {
+  else if (e.code === 'KeyR') {
     game.reset();
-    showHint('The village is rebuilt', 1200);
-  } else if (k === 'm') game.sfx.setMuted(!game.sfx.muted);
-  else if (k === 'h') pip.classList.toggle('hidden-preview');
-  else if (k === 'a' || k === 'arrowleft') game.turn(1);
-  else if (k === 'd' || k === 'arrowright') game.turn(-1);
+    showHint('The valley is as it was', 1400);
+  } else if (e.code === 'KeyM') game.sfx.setMuted(!game.sfx.muted);
+  else if (e.code === 'KeyH') pip.classList.toggle('hidden-preview');
+  else if (e.code === 'Escape' && freeLook && game.looking) {
+    game.looking = false;
+    game.pointerUp();
+    syncLook();
+  }
   syncSound();
 });
 window.addEventListener('keyup', (e) => {
-  const k = e.key.toLowerCase();
-  if (['a', 'd', 'arrowleft', 'arrowright'].includes(k)) game.turn(0);
+  down.delete(e.code);
+  syncMove();
 });
-document.querySelectorAll<HTMLButtonElement>('.spell').forEach((b) =>
-  b.addEventListener('click', () => {
-    game.sfx.unlock();
-    game.setSpell(b.dataset.spell as SpellId);
-    syncSound();
-  }),
-);
+window.addEventListener('blur', releaseKeys);
+document.addEventListener('visibilitychange', () => document.hidden && releaseKeys());
+
 soundBtn.addEventListener('click', () => {
   if (!game.sfx.ready) game.sfx.unlock();
   else game.sfx.setMuted(!game.sfx.muted);
+  soundBtn.blur();
   syncSound();
 });
+volume.addEventListener('input', () => {
+  game.sfx.unlock();
+  game.sfx.setVolume(Number(volume.value) / 100);
+  if (game.sfx.muted && Number(volume.value) > 0) game.sfx.setMuted(false);
+  syncSound();
+});
+volume.addEventListener('change', () => volume.blur());
 qualityBtn.addEventListener('click', () => {
   const order = ['high', 'medium', 'low'] as const;
   const next = order[(order.indexOf(game.quality) + 1) % order.length];
   game.setQuality(next);
+  qualityBtn.blur();
   syncQuality();
   showHint(`Quality: ${QUALITY_LABEL[next]}`, 1000);
 });
@@ -147,6 +251,7 @@ function syncQuality() {
 }
 function syncSound() {
   soundBtn.textContent = game.sfx.ready && !game.sfx.muted ? 'Sound on' : 'Sound off';
+  volume.value = String(Math.round(game.sfx.volume * 100));
 }
 
 // ---------------------------------------------------------------- skeleton preview
@@ -193,7 +298,7 @@ async function boot() {
 const booted = boot();
 
 function enterGame(m: 'camera' | 'mouse') {
-  mode = m;
+  game.mode = m;
   start.hidden = true;
   hud.hidden = false;
   pip.classList.toggle('mouse-mode', m === 'mouse');
@@ -202,7 +307,8 @@ function enterGame(m: 'camera' | 'mouse') {
   syncSound();
   game.beginAutoQuality();
   syncQuality();
-  if (m === 'mouse') showHint(mouseHint(game.spell), 2600);
+  syncLook();
+  if (m === 'mouse') showHint('Click to look around. W A S D to walk.', 3200);
   else {
     pipHint.textContent = 'Hold your hand up, palm toward the screen';
     showHint('Hold your hand up', 2600);
@@ -255,37 +361,75 @@ $('#btn-camera').addEventListener('click', async () => {
   }
 });
 
-// ---------------------------------------------------------------- HUD refresh + test hook
+// ---------------------------------------------------------------- HUD refresh
+
+function hudFrame() {
+  requestAnimationFrame(hudFrame);
+  if (game.mode === 'none' || !game.player) return;
+  const pl = game.player;
+  // The reticle sits where the aim ray leaves the screen.
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  reticle.style.transform = `translate(${((game.aimNdc.x * w) / 2).toFixed(1)}px, ${((-game.aimNdc.y * h) / 2).toFixed(1)}px)`;
+  reticle.classList.toggle('target', !!game.aimTarget);
+  const low = pl.hp < 30 && !pl.dead ? 0.25 + 0.15 * Math.sin(performance.now() / 180) : 0;
+  hurtEl.style.opacity = String(pl.dead ? 1 : Math.max(pl.hurtFlash * 0.9, low));
+  hurtEl.classList.toggle('dead', pl.dead);
+}
+requestAnimationFrame(hudFrame);
 
 setInterval(() => {
-  if (mode === 'none') return;
+  if (game.mode === 'none' || !game.player) return;
+  const pl = game.player;
   const d = game.destructibles;
-  ($('#destruction') as HTMLElement).textContent = String(Math.round(d.destruction() * 100));
-  ($('#counts') as HTMLElement).textContent = `${d.pieces.size} pieces · ${d.frozenCount} frozen`;
+  hpFill.style.width = `${Math.max(0, (pl.hp / pl.maxHp) * 100)}%`;
+  hpText.textContent = String(Math.ceil(pl.hp));
+  hpEl.setAttribute('aria-valuenow', String(Math.ceil(pl.hp)));
+  ($('#kills') as HTMLElement).textContent = String(pl.kills);
+  const c = game.monsterMgr.counts();
+  ($('#counts') as HTMLElement).textContent = `${c.chasing ? `${c.chasing} hunting you · ` : ''}${c.total} in the valley · ${Math.round(d.destruction() * 100)}% of buildings wrecked`;
   const det = tracker ? ` · track ${tracker.detectMs.toFixed(1)} ms` : '';
   syncQuality();
   ($('#fps') as HTMLElement).textContent = `${Math.round(game.fps)} fps${det}`;
 }, 250);
+
+// ---------------------------------------------------------------- test hook
 
 declare global {
   interface Window {
     __wristcast: unknown;
   }
 }
+const round = (v: number, p = 100) => Math.round(v * p) / p;
 window.__wristcast = {
   game,
   ready: () => booted.then(() => true),
   state: () => ({
-    mode,
+    build: __BUILD__,
+    mode: game.mode,
+    looking: game.looking,
     fps: Math.round(game.fps),
-    cpuMs: Math.round(game.cpuMs * 10) / 10,
+    cpuMs: round(game.cpuMs, 10),
     pieces: game.destructibles.pieces.size,
     frozen: game.destructibles.frozenCount,
     destruction: Math.round(game.destructibles.destruction() * 1000) / 10,
     spell: game.spell,
+    spells: game.spells.map((s) => s.id),
     gesture: game.gesture?.label ?? 'none',
     action: game.action,
     ...game.stats,
+    player: {
+      x: round(game.player.pos.x), y: round(game.player.pos.y), z: round(game.player.pos.z),
+      yaw: round(game.player.view.yaw, 1000), pitch: round(game.player.view.pitch, 1000),
+      hp: round(game.player.hp, 10), dead: game.player.dead, kills: game.player.kills, deaths: game.player.deaths,
+      walked: round(game.player.walked), grounded: game.player.grounded,
+    },
+    aim: { x: round(game.aimNdc.x, 1000), y: round(game.aimNdc.y, 1000), ground: [round(game.aim.ground.x), round(game.aim.ground.y), round(game.aim.ground.z)], target: game.aimTarget?.kind ?? null },
+    monsters: game.monsterMgr.counts(),
+    wave: game.monsterMgr.wave,
+    grassArea: game.env.grassState.areas(),
+    debris: game.debris.active,
+    lod: game.env.lodCounts(),
+    trees: game.env.treeCount,
     errors: game.errors.slice(),
     renderer: game.rendererInfo(),
     quality: game.quality,
@@ -296,6 +440,7 @@ window.__wristcast = {
     handRigged: game.hand.rigged,
     handLoadError: game.hand.loadError,
     textures: sharedUniforms.uTexOn.value === 1,
+    audio: { ready: game.sfx.ready, loaded: game.sfx.loaded, total: game.sfx.total, muted: game.sfx.muted, volume: game.sfx.volume },
     tracker: tracker ? { frames: tracker.frames, delegate: tracker.delegate, detectMs: tracker.detectMs, hand: !!tracker.latest } : null,
   }),
   /** Feed a synthetic hand pose into the real gesture pipeline (cx, cy: image coords 0..1). */
@@ -312,7 +457,48 @@ window.__wristcast = {
     game.injectHand(null, null);
     drawSkeleton(null);
   },
-  building: (name: string) => game.buildingScreen(name),
+  teleport: (x: number, z: number, yaw = 0) => game.teleport(x, z, yaw),
+  lookAt: (x: number, y: number, z: number) => game.lookAt(x, y, z),
+  /** Turns the view to a building; returns its centre on screen and its world box. */
+  lookAtBuilding: (name: string, heightShare = 0.5) => {
+    const box = game.buildingBox(name);
+    if (!box) return null;
+    const c = box.getCenter(new THREE.Vector3());
+    game.lookAt(c.x, box.min.y + (box.max.y - box.min.y) * heightShare, c.z);
+    return { x: round(c.x), y: round(c.y), z: round(c.z), height: round(box.max.y - box.min.y) };
+  },
+  spawn: (kind: MonsterKind, dist = 14, side = 0, alerted = false) => game.spawnMonster(kind, dist, side, alerted).id,
+  monster: (id: number) => {
+    const m = game.monsterMgr.list.find((x) => x.id === id);
+    return m ? { alive: m.alive, hp: round(m.hp, 10), state: m.state, frozen: m.frozen > 0, x: round(m.pos.x), y: round(m.pos.y), z: round(m.pos.z), dist: round(Math.hypot(m.pos.x - game.player.pos.x, m.pos.z - game.player.pos.z)) } : null;
+  },
+  /** Turns the view to a monster. Returns false when it is gone. */
+  aimAtMonster: (id: number) => {
+    const m = game.monsterMgr.list.find((x) => x.id === id && x.alive);
+    if (!m) return false;
+    game.lookAt(m.pos.x, m.pos.y, m.pos.z);
+    return true;
+  },
+  /** Removes every monster and stops camps and waves (tests spawn their own). */
+  clearMonsters: () => {
+    const mm = game.monsterMgr;
+    mm.wavesEnabled = false;
+    mm.campsEnabled = false;
+    mm.reset();
+  },
+  waves: (on: boolean) => {
+    game.monsterMgr.wavesEnabled = on;
+    game.monsterMgr.campsEnabled = on;
+  },
+  setHp: (hp: number) => {
+    game.player.hp = hp;
+  },
+  grassAt: (x: number, z: number) => game.env.grassState.at(x, z),
+  groundError: () => {
+    // Physics ground vs the heightmap at the player's feet (should be ~0 when standing).
+    const p = game.player.pos;
+    return round(p.y - game.groundHeight(p.x, p.z), 1000);
+  },
   /** Cut pieces: cut faces must use the broken layer (4), outer faces keep the parent's. */
   cutFaces: () => {
     let cut = 0;

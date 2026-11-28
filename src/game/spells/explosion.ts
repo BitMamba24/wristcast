@@ -18,6 +18,8 @@ export interface BlastOptions {
   /** Rock chunks thrown out. */
   ejecta?: number;
   kind?: 'fire' | 'arcane';
+  /** False when the caller plays its own impact sound. */
+  sound?: boolean;
 }
 
 const shockwaves: Shockwave[] = [];
@@ -32,7 +34,7 @@ export function blast(ctx: SpellContext, at: THREE.Vector3, o: BlastOptions = {}
   const force = o.force ?? 16;
   const arcane = o.kind === 'arcane';
   ctx.stats.explosions++;
-  ctx.sfx.explosion();
+  if (o.sound !== false) ctx.sfx.explosion(at, scale);
   ctx.addShake(0.55 * Math.min(1.6, scale));
   ctx.flash.color.set(arcane ? '#b08cff' : '#ffaa55');
   ctx.flash.position.copy(at).add(new THREE.Vector3(0, 1, 0));

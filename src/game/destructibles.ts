@@ -37,6 +37,8 @@ export interface Piece {
   curQuat: THREE.Quaternion;
   /** Decorations (windows, trims) hang on a wall piece and stay fixed until it moves. */
   supportId: number | null;
+  /** Speed after the last physics step (to notice hard landings). */
+  speed: number;
 }
 
 export interface BuildingDef {
@@ -45,7 +47,8 @@ export interface BuildingDef {
   active: boolean;
 }
 
-const MAX_PIECES = 760;
+/** Each piece is a draw call and a physics body; the open world starts with about 700. */
+const MAX_PIECES = 1250;
 const MIN_VOLUME = 0.004;
 
 export class Destructibles {
@@ -53,6 +56,7 @@ export class Destructibles {
   readonly pieces = new Map<number, Piece>();
   readonly buildings: BuildingDef[] = [];
   world!: RAPIER.World;
+  terrainCollider: RAPIER.Collider | null = null;
   private nextId = 1;
   readonly material: THREE.MeshStandardMaterial;
   readonly frozenMaterial: THREE.MeshStandardMaterial;
@@ -65,6 +69,8 @@ export class Destructibles {
   private buildingRemoved: number[] = [];
   /** Called for each piece that gets removed (for dust effects). */
   onRemove?: (p: Piece) => void;
+  /** Called when a flying piece lands hard (for impact sounds). `drop` is the speed lost. */
+  onImpact?: (p: Piece, drop: number) => void;
 
   constructor() {
     this.material = makeSurfaceMaterial(false);
@@ -74,8 +80,16 @@ export class Destructibles {
   initPhysics() {
     this.world = new RAPIER.World({ x: 0, y: -12, z: 0 });
     this.world.timestep = 1 / 60;
-    const ground = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -1, 0));
-    this.world.createCollider(RAPIER.ColliderDesc.cuboid(300, 1, 300).setFriction(0.9), ground);
+  }
+
+  /** The terrain as a heightfield, plus tree trunks and boulders as simple fixed shapes. */
+  addTerrain(heights: Float32Array, cells: number, size: number, obstacles: { x: number; y: number; z: number; r: number; h: number; kind: string }[]) {
+    const ground = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    this.terrainCollider = this.world.createCollider(RAPIER.ColliderDesc.heightfield(cells, cells, heights, { x: size, y: 1, z: size }).setFriction(0.9), ground);
+    for (const o of obstacles) {
+      const desc = o.kind === 'tree' ? RAPIER.ColliderDesc.cylinder(o.h / 2, o.r).setTranslation(o.x, o.y + o.h / 2, o.z) : RAPIER.ColliderDesc.ball(o.r).setTranslation(o.x, o.y, o.z);
+      this.world.createCollider(desc.setFriction(0.8), ground);
+    }
   }
 
   addBuilding(name: string): number {
@@ -162,6 +176,7 @@ export class Destructibles {
       spawnPos: pos.clone(), spawnQuat: quat.clone(), dynamic, layer, rest,
       prevPos: pos.clone(), prevQuat: quat.clone(), curPos: pos.clone(), curQuat: quat.clone(),
       supportId: null,
+      speed: 0,
     };
     this.pieces.set(id, piece);
     return piece;
@@ -333,7 +348,13 @@ export class Destructibles {
         p.curQuat.set(r.x, r.y, r.z, r.w);
         p.mesh.position.copy(p.curPos);
         p.mesh.quaternion.copy(p.curQuat);
-        if (t.y < -30) this.removePiece(p);
+        if (this.onImpact) {
+          const v = p.body.linvel();
+          const sp = Math.hypot(v.x, v.y, v.z);
+          if (p.speed - sp > 3.5 && p.volume > 0.03) this.onImpact(p, p.speed - sp);
+          p.speed = sp;
+        }
+        if (t.y < -60) this.removePiece(p);
       }
       if (p.dieAt < Infinity) {
         const left = p.dieAt - this.time;

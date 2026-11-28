@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Wristcast</title>
-    <meta name="description" content="A wizard game you play with your real hand through the webcam. Cut, burn and freeze a little village." />
+    <meta name="description" content="An open-world wizard game you play with your real hand through the webcam: walk the valley, fight monsters, and cast seven spells." />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%2321183a'/%3E%3Cpath d='M9 23 L23 9' stroke='%23c9a8ff' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -14,45 +14,20 @@
     <canvas id="scene"></canvas>
 
     <div id="hud" hidden>
-      <div id="spellbar" role="toolbar" aria-label="Spells">
-        <button class="spell" data-spell="cleave" title="Cleave (1, or point)">
-          <span class="ring"></span>
-          <svg viewBox="0 0 48 48" aria-hidden="true">
-            <path d="M12 36 L36 12" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" />
-            <path d="M30 10 L38 18 L36 12 Z" fill="currentColor" />
-            <path d="M8 26 Q14 40 28 42" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.6" />
-          </svg>
-          <span class="key">1</span><span class="name">Cleave</span>
-        </button>
-        <button class="spell" data-spell="fireball" title="Fireball (2, or hold two fingers)">
-          <span class="ring"></span>
-          <svg viewBox="0 0 48 48" aria-hidden="true">
-            <circle cx="28" cy="20" r="9" fill="currentColor" />
-            <path d="M21 26 Q12 32 6 42 Q16 38 24 30" fill="currentColor" opacity="0.65" />
-            <path d="M24 16 Q14 18 10 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.5" />
-          </svg>
-          <span class="key">2</span><span class="name">Fireball</span>
-        </button>
-        <button class="spell" data-spell="freeze" title="Frost (3, or hold three fingers)">
-          <span class="ring"></span>
-          <svg viewBox="0 0 48 48" aria-hidden="true">
-            <g stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
-              <path d="M24 6 V42" /><path d="M8.4 15 L39.6 33" /><path d="M8.4 33 L39.6 15" />
-              <path d="M19 10 L24 14 L29 10" fill="none" /><path d="M19 38 L24 34 L29 38" fill="none" />
-            </g>
-          </svg>
-          <span class="key">3</span><span class="name">Frost</span>
-        </button>
-      </div>
+      <div id="hurt" aria-hidden="true"></div>
+      <div id="reticle" aria-hidden="true"><i></i></div>
 
       <div id="stats">
-        <div class="big"><span id="destruction">0</span><small>%</small></div>
-        <div class="label">village destroyed</div>
+        <div class="hp" role="meter" aria-label="Health" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="hp"><div class="fill" id="hp-fill"></div><span id="hp-text">100</span></div>
+        <div class="row"><div class="big"><span id="kills">0</span></div><div class="label">monsters<br />slain</div></div>
         <div class="sub" id="counts"></div>
       </div>
 
-      <div id="charge" aria-hidden="true"><div class="fill"></div><span>Frost charge</span></div>
+      <div id="charge" aria-hidden="true"><div class="fill"></div><span id="charge-label">Charging</span></div>
       <div id="center-hint"></div>
+      <div id="look-hint">Click to look around and aim · Esc frees the mouse</div>
+
+      <div id="spellbar" role="toolbar" aria-label="Spells"></div>
 
       <div id="pip">
         <div id="pip-hint"></div>
@@ -60,40 +35,45 @@
           <video id="video" playsinline muted></video>
           <canvas id="skeleton" width="320" height="240"></canvas>
           <div id="mouse-card">
-            <strong>Mouse mode</strong>
-            <span>Cleave: drag across a building</span>
-            <span>Fireball: click</span>
-            <span>Frost: hold, then let go</span>
+            <strong>Mouse and keys</strong>
+            <span>Mouse: look and aim at the crosshair</span>
+            <span>Click: cast · Hold: charge · Cleave: hold and drag</span>
+            <span>W A S D: walk · Shift: sprint · Space: jump</span>
           </div>
         </div>
         <div id="pip-gesture"><span class="dot"></span><span id="gesture-name">No hand</span></div>
       </div>
 
-      <div id="keys">1 2 3 spells · R reset · A D turn · M sound · H preview</div>
+      <div id="keys">W A S D walk · Shift sprint · Space jump · Q E turn · 1-7 spells · R reset · M sound · H preview</div>
       <div id="fps"></div>
-      <button id="sound" title="Sound (M)">Sound off</button>
       <button id="quality" title="Graphics quality">Quality: High</button>
+      <div id="audio">
+        <button id="sound" title="Sound (M)">Sound off</button>
+        <input id="volume" type="range" min="0" max="100" value="80" aria-label="Volume" title="Volume" />
+      </div>
     </div>
 
     <div id="start">
       <div class="card">
         <h1>Wristcast</h1>
-        <p class="lede">Cast spells with your bare hand. Your webcam tracks one hand and turns it into a wizard's hand in the meadow.</p>
+        <p class="lede">You are a wizard with a staff in an open valley of meadows, forests, ruins and camps. Walk it, and cast seven spells with your bare hand in front of the webcam, or with the mouse.</p>
         <ul class="moves">
-          <li><b>Hold your hand up</b><span>to get ready</span></li>
-          <li><b>Point</b><span>to draw the blade</span></li>
-          <li><b>Pinch and drag</b><span>to mark a cut, let go to slice</span></li>
-          <li><b>Push an open palm</b><span>toward the screen to throw fire</span></li>
-          <li><b>Make a fist, then open</b><span>to release a frost wave</span></li>
-          <li><b>Hold 1, 2 or 3 fingers</b><span>to pick Cleave, Fireball or Frost</span></li>
+          <li><b>Move your hand</b><span>to aim; near a screen edge it turns your view</span></li>
+          <li><b>W A S D, Shift, Space</b><span>walk, sprint and jump (arrows work too)</span></li>
+          <li><b>Hold up 1, 2 or 3 fingers</b><span>Cleave, Fireball, Frost</span></li>
+          <li><b>Horns, pinky, hand sideways, hand down</b><span>Meteor, Singularity, Fire Tornado, Growth</span></li>
+          <li><b>Push an open palm</b><span>to throw Fireball and Fire Tornado</span></li>
+          <li><b>Make a fist, then open</b><span>to charge and release the other spells</span></li>
+          <li><b>Point, pinch and drag</b><span>to mark a Cleave cut, let go to slice</span></li>
+          <li><b>With the mouse</b><span>click to look around, click to cast, hold to charge</span></li>
         </ul>
         <p class="privacy">The camera picture stays on this computer. Hand tracking runs in your browser and nothing is uploaded.</p>
         <div class="actions">
           <button id="btn-camera" class="primary">Use my webcam</button>
-          <button id="btn-mouse">Play with the mouse</button>
+          <button id="btn-mouse">Play with mouse and keys</button>
         </div>
         <p id="start-status" role="status"></p>
-        <p class="credits">Hand model: WebXR Input Profiles generic hand (MIT, Amazon). Textures: Poly Haven (CC0). Hand tracking: Google MediaPipe (Apache 2.0).</p>
+        <p class="credits">Hand model: WebXR Input Profiles generic hand (MIT, Amazon). Textures: Poly Haven (CC0). Sounds: Freesound and Kenney contributors (CC0). Hand tracking: Google MediaPipe (Apache 2.0).</p>
       </div>
     </div>
 

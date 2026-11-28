@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import type { Vec3 } from '../tracking/gestures';
 import { FingerTrail, glowTexture } from './effects';
+import { imageToNdc } from './aim';
 import { BONE_NAMES, boneIndex, isRightHand, makeSolution, solveHand, type BindPose } from './handRig';
 
 const BONES: [number, number, number][] = [
@@ -387,12 +388,4 @@ export function palmCenter(lm: Vec3[]): Vec3 {
   return { x: x / 5, y: y / 5, z: z / 5 };
 }
 
-/** Maps a (non-mirrored) image point to screen NDC, mirrored, with a little gain so the
- * player can reach the screen edges without leaving the camera frame. */
-export function imageToNdc(x: number, y: number) {
-  const gain = 1.35;
-  return {
-    x: THREE.MathUtils.clamp((1 - x - 0.5) * 2 * gain, -1.2, 1.2),
-    y: THREE.MathUtils.clamp(-(y - 0.5) * 2 * gain + 0.15, -1.2, 1.2),
-  };
-}
+export { imageToNdc };

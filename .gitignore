@@ -4,3 +4,9 @@ public/mediapipe
 .DS_Store
 e2e-out
 *.log
+
+# Audio originals stay on disk (11 MB); the repo keeps SOURCES.json, the licences and the converted files in public/audio.
+assets-src/audio/**/*.mp3
+assets-src/audio/**/*.ogg
+assets-src/audio/**/*.wav
+assets-src/audio/**/*.zip

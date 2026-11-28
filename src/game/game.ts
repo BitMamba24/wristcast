@@ -1,29 +1,98 @@
-// Game core: scene, loop, spells, and the mapping from gestures (or mouse) to spells.
+// Game core: scene, loop, the player in the open world, aiming, and the mapping from
+// gestures (or mouse and keys) to spells. Spells live in ./spells, monsters in ./monsters.
 
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Destructibles, type Piece } from './destructibles';
 import { buildVillage } from './village';
-import { buildEnvironment, groundHeight, type Environment } from './environment';
+import { buildEnvironment, type Environment } from './environment';
 import { Particles } from './effects';
 import { createSpells, DwellSelector, type Aim, type Spell, type SpellContext, type SpellId, type SpellTarget } from './spells';
 import { clearBlasts, updateBlasts } from './spells/explosion';
 import { PostFX } from './post';
-import { loadMaterialTextures, patchHeightFog, sharedUniforms } from './materials';
+import { LAYER, loadMaterialTextures, patchHeightFog, sharedUniforms } from './materials';
 import { AutoQuality, loadQuality, lower, saveQuality, settingsFor, type Quality, type QualitySettings } from './quality';
-import { Hand3D, imageToNdc } from './hand3d';
-import { Sfx } from './audio';
+import { Hand3D } from './hand3d';
+import { Staff } from './staff';
+import { Sfx, type LoopHandle } from './audio';
+import { Player, type MoveInput } from './player';
+import { Debris, DEBRIS_MAX } from './debris';
+import { Monster, Monsters, type MonsterDeps } from './monsters';
+import type { MonsterKind } from './monsterAI';
+import { AimSmoother, anglesToward, applyLook, clampPitch, edgeTurn, forward, handAimNdc, rayFromNdc } from './aim';
+import { GRID, lakeDistance, rapierHeights, riverDistance, smooth, WORLD_SIZE } from './world/heightmap';
 import { GestureRecognizer, PushDetector, type RecognizerState, type Vec3 } from '../tracking/gestures';
 import { OneEuroPoints } from '../tracking/oneEuro';
 import type { HandFrame } from '../tracking/tracker';
-
 
 export interface GameEvents {
   onSpell(s: SpellId): void;
   onGesture(state: RecognizerState, action: string): void;
   onDwell(spell: SpellId | null, progress: number): void;
   onCharge(level: number): void;
+  /** Short messages for the middle of the screen (waves, death, respawn). */
+  onMessage(text: string, ms: number): void;
 }
+
+/** A glowing ring on the ground that hugs the terrain: where an area spell will land. */
+class GroundMarker {
+  readonly mesh: THREE.Mesh;
+  private mat: THREE.ShaderMaterial;
+  private N = 72;
+  private show = 0;
+  constructor() {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((this.N + 1) * 6), 3).setUsage(THREE.DynamicDrawUsage));
+    const uv = new Float32Array((this.N + 1) * 4);
+    const idx: number[] = [];
+    for (let i = 0; i <= this.N; i++) {
+      uv.set([i / this.N, 0, i / this.N, 1], i * 4);
+      if (i < this.N) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 2, i * 2 + 1, i * 2 + 3);
+    }
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    this.mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+      polygonOffset: true, polygonOffsetFactor: -6,
+      uniforms: { uColor: { value: new THREE.Color() }, uTime: { value: 0 }, uFade: { value: 0 }, uCharge: { value: 0 } },
+      vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor; uniform float uTime, uFade, uCharge; varying vec2 vUv;
+        void main() {
+          float rim = smoothstep(0.55, 1.0, vUv.y) * smoothstep(1.0, 0.9, vUv.y);
+          float dash = 0.55 + 0.45 * step(0.5, fract(vUv.x * 24.0 - uTime * 0.4));
+          float inner = smoothstep(0.0, 1.0, vUv.y) * 0.12;
+          gl_FragColor = vec4(uColor * (1.2 + uCharge * 2.0), (rim * dash + inner) * uFade);
+        }`,
+    });
+    this.mesh = new THREE.Mesh(geo, this.mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 5;
+    this.mesh.visible = false;
+  }
+  update(dt: number, time: number, at: THREE.Vector3 | null, radius: number, color: string, charge: number, height: (x: number, z: number) => number) {
+    this.show += ((at ? 1 : 0) - this.show) * Math.min(1, dt * 12);
+    this.mesh.visible = this.show > 0.02;
+    if (!at || !this.mesh.visible) return;
+    const pos = this.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const inner = radius * 0.72;
+    for (let i = 0; i <= this.N; i++) {
+      const a = (i / this.N) * Math.PI * 2;
+      const c = Math.cos(a), s = Math.sin(a);
+      const x0 = at.x + c * inner, z0 = at.z + s * inner, x1 = at.x + c * radius, z1 = at.z + s * radius;
+      pos.setXYZ(i * 2, x0, height(x0, z0) + 0.12, z0);
+      pos.setXYZ(i * 2 + 1, x1, height(x1, z1) + 0.12, z1);
+    }
+    pos.needsUpdate = true;
+    const u = this.mat.uniforms;
+    (u.uColor.value as THREE.Color).set(color);
+    u.uTime.value = time;
+    u.uFade.value = this.show * 0.8;
+    u.uCharge.value = charge;
+  }
+}
+
+const STAT_KEYS = ['slices', 'cuts', 'explosions', 'freezes', 'shatters', 'fireballs', 'casts', 'meteors', 'singularities', 'tornadoes', 'growths', 'consumed', 'kills', 'kills_golem', 'kills_wisp', 'kills_shaman', 'damageDealt', 'damageTaken', 'monstersFrozen'];
 
 export class Game implements SpellContext {
   readonly renderer: THREE.WebGLRenderer;
@@ -32,48 +101,65 @@ export class Game implements SpellContext {
   readonly destructibles = new Destructibles();
   readonly sfx = new Sfx();
   readonly hand = new Hand3D();
-  private env!: Environment;
+  readonly staff = new Staff();
+  env!: Environment;
   readonly fx = {
-    sparks: new Particles(3000, true),
-    flames: new Particles(900, true, 'puff'),
-    smoke: new Particles(700, false, 'puff', 0.8),
+    sparks: new Particles(3600, true),
+    flames: new Particles(1400, true, 'puff'),
+    smoke: new Particles(800, false, 'puff', 0.8),
     dust: new Particles(900, false, 'puff', 0.7),
     mist: new Particles(500, false, 'puff', 0.3),
-    ice: new Particles(900, true, 'star'),
-    leaves: new Particles(600, false, 'glow'),
-    dark: new Particles(900, false, 'glow'),
+    ice: new Particles(1000, true, 'star'),
+    leaves: new Particles(700, true, 'glow'),
+    dark: new Particles(700, false, 'glow', 0.85),
   };
   readonly spells: Spell[] = createSpells();
   post!: PostFX;
-  // SpellContext parts that later phases fill in.
-  monsters: SpellTarget[] = [];
-  debris = { spawn() {}, forEach() {} };
-  grass = { burn() {}, freeze() {}, grow() {} };
-  player = { pos: new THREE.Vector3(0, 3.1, 24), heal() {}, hurt() {} };
+  player!: Player;
+  monsterMgr!: Monsters;
+  debris!: Debris;
+  grass = {
+    burn: (x: number, z: number, r: number, amount?: number) => this.env.grassState.burn(x, z, r, amount),
+    freeze: (x: number, z: number, r: number, amount?: number) => this.env.grassState.freeze(x, z, r, amount),
+    grow: (x: number, z: number, r: number) => this.env.grassState.grow(x, z, r),
+  };
   /** Counters for the HUD and the tests. */
-  stats: Record<string, number> = { slices: 0, cuts: 0, explosions: 0, freezes: 0, shatters: 0, fireballs: 0, casts: 0 };
+  stats: Record<string, number> = Object.fromEntries(STAT_KEYS.map((k) => [k, 0]));
   quality: Quality;
   qualitySettings: QualitySettings;
   /** True while the first-run auto pick is still measuring. */
   autoQuality = false;
   private auto = new AutoQuality();
   readonly flash = new THREE.PointLight('#ffaa55', 0, 30, 1.6);
+  private marker = new GroundMarker();
   private strokeSource: 'hand' | 'mouse' | null = null;
   private selector = new DwellSelector();
-  private raycaster = new THREE.Raycaster();
   private timer = new THREE.Timer();
   time = 0;
   private accumulator = 0;
   private shake = 0;
-  private yaw = 0;
-  private yawInput = 0;
-  private baseCam = new THREE.Vector3(0, 3.1, 24);
-  private lookAt = new THREE.Vector3(0, 3.2, -8);
+
+  /** How the game is being played: 'camera' = webcam hand, 'mouse' = mouse and keys. */
+  mode: 'none' | 'camera' | 'mouse' = 'none';
+  /** Mouse look is engaged (pointer locked, or free look where locking is unavailable). */
+  looking = false;
+  readonly input: MoveInput = { forward: 0, right: 0, sprint: false, jump: false, turn: 0 };
+  /** Where the reticle is on screen (NDC). The crosshair with the mouse, the hand with the webcam. */
+  readonly aimNdc = new THREE.Vector2();
+  aim: Aim = { eye: new THREE.Vector3(), dir: new THREE.Vector3(0, 0, -1), origin: new THREE.Vector3(), point: new THREE.Vector3(), ground: new THREE.Vector3() };
+  /** Monster under the reticle, if any (the reticle lights up). */
+  aimTarget: Monster | null = null;
+  private aimSmooth = new AimSmoother();
+  private handAiming = false;
+  private strokeCursor = new THREE.Vector2();
+  private lastYaw = 0;
+  private turnRate = 0;
+  private deadTilt = 0;
 
   spell: SpellId = 'cleave';
-  // freeze charge (both hand and mouse)
   private charge = 0;
   private charging: 'hand' | 'mouse' | null = null;
+  private chargeSound: LoopHandle | null = null;
 
   // hand pipeline
   private recognizer = new GestureRecognizer();
@@ -94,6 +180,7 @@ export class Game implements SpellContext {
   private frameTimes: number[] = [];
   cpuMs = 0;
   errors: string[] = [];
+  frameNo = 0;
 
   constructor(private canvas: HTMLCanvasElement, private events: GameEvents) {
     const stored = loadQuality();
@@ -107,11 +194,14 @@ export class Game implements SpellContext {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
-    this.camera = new THREE.PerspectiveCamera(60, 1, 0.03, 1200);
-    this.camera.position.copy(this.baseCam);
-    this.camera.lookAt(this.lookAt);
+    this.camera = new THREE.PerspectiveCamera(62, 1, 0.03, 1600);
+    this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
-    this.camera.add(this.hand.group);
+    this.camera.add(this.hand.group, this.staff.group);
+  }
+
+  get monsters(): SpellTarget[] {
+    return this.monsterMgr.list;
   }
 
   async init() {
@@ -123,35 +213,83 @@ export class Game implements SpellContext {
     void this.hand.load(`${base}assets/hand-right.glb`);
     await RAPIER.init();
     this.destructibles.initPhysics();
-    this.env = buildEnvironment(this.scene);
-    this.scene.add(this.destructibles.group, ...this.particleSystems().map((p) => p.points), this.flash);
+    this.env = buildEnvironment(this.scene, this.renderer);
+    this.destructibles.addTerrain(rapierHeights(this.env.world), GRID - 1, WORLD_SIZE, this.env.obstacles);
+    this.debris = new Debris(this.destructibles.world);
+    this.player = new Player(this.destructibles.world, (x, z) => this.env.world.height(x, z));
+    this.scene.add(this.destructibles.group, this.debris.mesh, ...this.particleSystems().map((p) => p.points), this.flash, this.marker.mesh);
     this.post = new PostFX(this.renderer, this.scene, this.camera, this.qualitySettings);
     if (new URLSearchParams(location.search).has('dof')) void this.post.enableDof(30);
-    this.applyQuality();
     this.destructibles.onRemove = (p) => {
       if (p.dieAt === Infinity && p.volume > 0.05) this.fx.dust.emit({ count: 3, pos: p.mesh.position, spread: p.radius, color: '#c9bba3', color2: '#a89a84', size: 1.4, life: 1.6, speed: 0.5, drag: 1, grow: 1.5 });
     };
+    this.destructibles.onImpact = (p, drop) => this.sfx.rubble(p.mesh.position, p.layer === LAYER.wood, Math.min(1.5, (drop / 8) * Math.min(1, p.volume * 2 + 0.3)));
     buildVillage(this.destructibles);
+    this.monsterMgr = new Monsters(this.monsterDeps());
+    this.monsterMgr.onWave = (n) => {
+      this.events.onMessage(`Wave ${n}: something is coming`, 2600);
+      this.sfx.wave();
+    };
+    const pl = this.player;
+    pl.onStep = () => this.sfx.step(pl.inWater);
+    pl.onJump = () => this.sfx.jump();
+    pl.onLand = (v) => this.sfx.land(v);
+    pl.onHurt = (n) => {
+      this.stats.damageTaken += n;
+      this.sfx.hurt();
+      this.addShake(0.25 + n / 60);
+      this.post.flashColor(0.22, 0.0, 0.0);
+      this.post.kick(0.3);
+    };
+    pl.onDeath = () => {
+      this.sfx.death();
+      this.stopCharge();
+      this.cancelStroke();
+      this.monsterMgr.calm();
+      this.events.onMessage('You fell. Returning to the meadow...', 2600);
+    };
+    pl.onRespawn = () => this.events.onMessage('Back on your feet', 1600);
+    this.applyQuality();
     this.resize();
     window.addEventListener('resize', () => this.resize());
+    this.placeCamera(0);
     this.warmUp();
   }
 
-  /** Compiles every shader the spells use up front, so the first cast does not hitch. */
+  private monsterDeps(): MonsterDeps {
+    return {
+      scene: this.scene, physics: this.destructibles.world, terrainCollider: this.destructibles.terrainCollider,
+      groundHeight: (x, z) => this.groundHeight(x, z), fx: this.fx, debris: this.debris, grass: this.grass, player: this.player, sfx: this.sfx,
+      addShake: (a) => this.addShake(a), stats: this.stats, camera: this.camera,
+    };
+  }
+
+  /** Compiles every shader the game uses up front, so the first cast or monster does not hitch. */
   private warmUp() {
     const tmp: THREE.Object3D[] = this.spells.flatMap((sp) => sp.warmUp?.(this) ?? []);
+    const beasts = Monsters.warmUp(this.monsterDeps());
+    for (const b of beasts) tmp.push(b.rig.group);
+    const at = this.camera.position.clone().add(new THREE.Vector3(0, 0, -10));
     for (const o of tmp) {
-      o.position.set(0, 3, 10);
+      o.position.copy(at);
       this.scene.add(o);
     }
+    beasts[0].rig.u.uDissolve.value = 0.5;
+    this.marker.update(1, 0, at, 4, '#ffffff', 0, (x, z) => this.groundHeight(x, z));
     const frozen = this.destructibles.pieces.values().next().value;
     const keep = frozen?.mesh.material;
     if (frozen) frozen.mesh.material = this.destructibles.frozenMaterial;
+    this.debris.spawn(at, new THREE.Vector3(), 0.3, '#888888', 0.1);
+    this.debris.render(1);
     this.renderer.compile(this.scene, this.camera);
     this.post.render(0, 0);
     if (frozen && keep) frozen.mesh.material = keep;
     for (const o of tmp) this.scene.remove(o);
+    for (const b of beasts) b.dispose();
     for (const sp of this.spells) sp.reset(this);
+    this.debris.clear();
+    this.marker.mesh.visible = false;
+    for (const k of STAT_KEYS) this.stats[k] = 0;
   }
 
   resize() {
@@ -189,6 +327,7 @@ export class Game implements SpellContext {
     this.post.apply(s);
     this.env.setQuality(s);
     for (const ps of this.particleSystems()) ps.budget = s.particles;
+    this.debris.limit = Math.round(DEBRIS_MAX * (s.particles >= 1 ? 1 : s.particles >= 0.8 ? 0.7 : 0.45));
     this.resize();
   }
 
@@ -226,6 +365,8 @@ export class Game implements SpellContext {
     return this.env.sun.shadow.mapSize.x;
   }
 
+  // ---------------------------------------------------------------- spells
+
   get current(): Spell {
     return this.spells.find((sp) => sp.id === this.spell) ?? this.spells[0];
   }
@@ -233,32 +374,35 @@ export class Game implements SpellContext {
   setSpell(s: SpellId) {
     if (s === this.spell || !this.spells.some((sp) => sp.id === s)) return;
     this.cancelStroke();
+    this.stopCharge();
     this.spell = s;
-    this.charge = 0;
-    this.charging = null;
-    this.hand.spellColor.set(this.current.color);
-    this.events.onSpell(s);
-    this.events.onCharge(0);
+    this.announceSpell();
     this.sfx.select();
   }
 
   announceSpell() {
-    this.hand.spellColor.set(this.current.color);
+    const sp = this.current;
+    this.hand.spellColor.set(sp.color);
+    this.staff.setSpell(sp.id, sp.color, sp.color2);
     this.events.onSpell(this.spell);
   }
 
+  /** R: rebuild the world as it was, with full health and a clean score. */
   reset() {
+    this.cancelStroke();
+    this.stopCharge();
     this.destructibles.clear();
     buildVillage(this.destructibles);
-    this.cancelStroke();
     for (const sp of this.spells) sp.reset(this);
     clearBlasts(this);
     for (const ps of this.particleSystems()) ps.clear();
-    for (const k of Object.keys(this.stats)) this.stats[k] = 0;
-  }
-
-  turn(dir: number) {
-    this.yawInput = dir;
+    this.debris.clear();
+    this.env.grassState.clear();
+    this.monsterMgr.reset();
+    this.player.kills = 0;
+    this.player.deaths = 0;
+    this.player.respawn();
+    for (const k of STAT_KEYS) this.stats[k] = 0;
   }
 
   // ---------------------------------------------------------------- loop
@@ -278,7 +422,22 @@ export class Game implements SpellContext {
     requestAnimationFrame(loop);
   }
 
-  frameNo = 0;
+  private placeCamera(dt: number) {
+    const pl = this.player;
+    pl.eye(this.camera.position);
+    // Fallen: the view sinks and rolls to the side.
+    this.deadTilt += ((pl.dead ? 1 : 0) - this.deadTilt) * Math.min(1, dt * 3);
+    this.camera.position.y -= this.deadTilt * 1.1;
+    this.camera.rotation.set(pl.view.pitch, pl.view.yaw, this.deadTilt * 0.6);
+    if (this.shake > 0) {
+      this.shake = Math.max(0, this.shake - dt * 1.8);
+      const s = this.shake * this.shake * 0.25;
+      this.camera.position.x += (Math.random() - 0.5) * s;
+      this.camera.position.y += (Math.random() - 0.5) * s;
+      this.camera.rotation.z += (Math.random() - 0.5) * s * 0.06;
+    }
+    this.camera.updateMatrixWorld();
+  }
 
   private frame() {
     this.frameNo++;
@@ -288,55 +447,77 @@ export class Game implements SpellContext {
     this.frameTimes.push(dt);
     if (this.frameTimes.length > 60) this.frameTimes.shift();
     this.fps = this.frameTimes.length / this.frameTimes.reduce((a, b) => a + b, 0);
+    const pl = this.player;
 
-    // Camera: gentle breathing sway, optional turn, shake.
-    this.yaw = THREE.MathUtils.clamp(this.yaw + this.yawInput * dt * 0.8, -0.7, 0.7);
-    const sway = new THREE.Vector3(Math.sin(this.time * 0.5) * 0.04, Math.sin(this.time * 0.8) * 0.03, 0);
-    this.camera.position.copy(this.baseCam).add(sway);
-    const look = this.lookAt.clone().sub(this.baseCam).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw).add(this.baseCam);
-    this.camera.lookAt(look);
-    if (this.shake > 0) {
-      this.shake = Math.max(0, this.shake - dt * 1.8);
-      const s = this.shake * this.shake * 0.25;
-      this.camera.position.add(new THREE.Vector3((Math.random() - 0.5) * s, (Math.random() - 0.5) * s, 0));
+    // The hand near a screen edge turns the view (webcam play).
+    if (this.handAiming && !pl.dead) {
+      const turn = edgeTurn(this.aimNdc.x, this.aimNdc.y);
+      pl.view.yaw += turn.yaw * dt;
+      pl.view.pitch = clampPitch(pl.view.pitch + turn.pitch * dt);
     }
-    this.camera.updateMatrixWorld();
+    pl.step(dt, this.mode === 'none' ? { forward: 0, right: 0, sprint: false, jump: false, turn: 0 } : this.input);
+    this.input.jump = false;
+    if (dt > 0) this.turnRate = (pl.view.yaw - this.lastYaw) / dt;
+    this.lastYaw = pl.view.yaw;
+    this.placeCamera(dt);
     // Game logic reads mesh poses: put moving pieces back on their real physics pose.
     this.destructibles.snap();
 
     this.updateHand(dt);
+    this.updateAim();
 
     // Fixed-step physics
     this.accumulator += dt;
     let steps = 0;
     while (this.accumulator >= 1 / 60 && steps < 3) {
       this.destructibles.step(1 / 60);
+      this.debris.step(1 / 60);
       this.accumulator -= 1 / 60;
       steps++;
     }
     if (steps === 3) this.accumulator = 0;
 
+    this.monsterMgr.update(dt, this.time);
     for (const sp of this.spells) sp.update(this, dt);
     updateBlasts(this, dt);
+    const spell = this.current;
     if (this.charging) {
-      const before = this.charge;
-      this.charge = Math.min(1, this.charge + dt / (this.current.chargeTime ?? 1.1));
-      if (Math.floor(before * 4) !== Math.floor(this.charge * 4) && this.charge < 1) this.sfx.freezeCharge();
+      this.charge = Math.min(1, this.charge + dt / (spell.chargeTime ?? 1.1));
+      this.chargeSound?.setRate(0.75 + this.charge * 0.9, 0.05);
       this.events.onCharge(this.charge);
-      if (Math.random() < 0.5) {
-        const p = this.charging === 'hand' ? this.hand.palmPoint().applyMatrix4(this.camera.matrixWorld) : this.camera.position.clone().add(this.rayDir(new THREE.Vector2(0.35, -0.45)).multiplyScalar(1.2));
-        this.fx.ice.emit({ count: 2, pos: p, spread: 0.1, color: this.current.color, color2: '#ffffff', intensity: 2.2, size: 0.04 + this.charge * 0.04, life: 0.45, speed: 0.25 });
-      }
     }
     this.hand.charge = this.charging === 'hand' ? this.charge : 0;
     this.hand.casting = this.strokeSource === 'hand' ? 1 : 0;
     this.hand.update(dt);
+
+    // The staff: at rest by the right hip with the mouse, floating at the hand's aim point.
+    let orbTarget: THREE.Vector3 | null = null;
+    if (this.handAiming) {
+      const d = 0.8, th = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
+      orbTarget = new THREE.Vector3(this.aimNdc.x * d * th * this.camera.aspect, (this.aimNdc.y - 0.14) * d * th, -d);
+    }
+    this.staff.visible = !pl.dead;
+    this.staff.update(dt, { time: this.time, charge: this.charging ? this.charge : 0, sway: pl.sway, speed: pl.speed, turn: this.turnRate, orbTarget }, this.fx);
+
+    // Area spells show where they will land.
+    const radius = spell.areaRadius?.(this.charging ? this.charge : 0.35);
+    const showMarker = radius !== undefined && !pl.dead && this.mode !== 'none' && (this.mode === 'camera' ? this.handAiming : true);
+    this.marker.update(dt, this.time, showMarker ? this.aim.ground : null, radius ?? 1, spell.color, this.charging ? this.charge : 0, (x, z) => this.groundHeight(x, z));
+
     for (const ps of this.particleSystems()) ps.update(dt);
     this.flash.intensity = Math.max(0, this.flash.intensity - dt * 220);
-    this.env.update(this.time, this.camera);
+    const f = forward(pl.view);
+    this.env.update(this.time, dt, this.camera, new THREE.Vector3(pl.pos.x + f.x * 16, pl.pos.y, pl.pos.z + f.z * 16));
     sharedUniforms.uTime.value = this.time;
+    this.sfx.setListener(this.camera.position, new THREE.Vector3(f.x, f.y, f.z));
+    if (this.frameNo % 20 === 0) {
+      const water = 1 - smooth(3, 45, Math.min(riverDistance(pl.pos.x, pl.pos.z), lakeDistance(pl.pos.x, pl.pos.z)));
+      this.sfx.setAmbience(water, pl.speed, pl.pos.y);
+    }
     // Render-only: blend moving pieces between the last two physics steps.
-    this.destructibles.interpolate(Math.min(1, this.accumulator * 60));
+    const alpha = Math.min(1, this.accumulator * 60);
+    this.destructibles.interpolate(alpha);
+    this.debris.render(alpha);
     this.post.render(dt, this.time);
     this.stepAutoQuality(dt);
   }
@@ -347,7 +528,10 @@ export class Game implements SpellContext {
     const frame = this.injected ?? this.handSource?.() ?? null;
     const now = performance.now();
     const fresh = frame && frame.time !== this.lastHandTime;
-    if (!this.injected && this.handSource === null && (!this.gesture || this.gesture.label === 'none')) return;
+    if (!this.injected && this.handSource === null && (!this.gesture || this.gesture.label === 'none')) {
+      this.handAiming = false;
+      return;
+    }
     if (frame && !fresh && !this.injected) {
       // No new detection this render frame: keep the hand where it is.
       return;
@@ -361,6 +545,11 @@ export class Game implements SpellContext {
       const world = this.worldFilter.filter(frame.world, fdt);
       state = this.recognizer.update(world, now);
       this.hand.setLandmarks(img, world, this.camera, this.videoAspect, frame.handedness);
+      // The reticle follows the hand.
+      const target = handAimNdc(img, this.videoAspect);
+      this.aimSmooth.update(target.x, target.y, fdt);
+      this.aimNdc.set(this.aimSmooth.x, this.aimSmooth.y);
+      this.handAiming = true;
       this.applyGesture(state, img, now);
     } else {
       this.lastHandTime = now;
@@ -368,8 +557,10 @@ export class Game implements SpellContext {
       if (!state.lost) {
         this.imgFilter.reset();
         this.worldFilter.reset();
+        this.aimSmooth.reset();
         this.hand.hide();
         this.push.reset();
+        this.handAiming = false;
       }
       this.applyGesture(state, null, now);
     }
@@ -378,9 +569,19 @@ export class Game implements SpellContext {
     void dt;
   }
 
+  private startCharge(source: 'hand' | 'mouse') {
+    if (this.charging === source) return;
+    this.charging = source;
+    this.charge = 0;
+    this.chargeSound?.stop(0.1);
+    this.chargeSound = this.sfx.chargeLoop();
+  }
+
   private stopCharge() {
     this.charging = null;
     this.charge = 0;
+    this.chargeSound?.stop(0.15);
+    this.chargeSound = null;
     this.events.onCharge(0);
   }
 
@@ -397,7 +598,7 @@ export class Game implements SpellContext {
       this.events.onDwell(null, 0);
       return;
     }
-    if (s.lost) return; // inside the grace period: hold state, do nothing new
+    if (s.lost || this.player.dead) return; // inside the grace period: hold state, do nothing new
 
     // Spell selection by dwell (never in the middle of a cast).
     const busy = this.charging !== null || this.strokeSource !== null;
@@ -418,27 +619,24 @@ export class Game implements SpellContext {
         this.action = 'Drawing the cut';
       } else if (this.strokeSource === 'hand') {
         this.strokeSource = null;
-        spell.strokeEnd?.(this);
+        if (spell.strokeEnd?.(this)) this.afterCast(0.6);
       } else this.action = label === 'point' ? spell.hint.hand : label === 'open' ? spell.hint.ready : '';
     } else if (spell.style === 'instant') {
       // An open palm pushed toward the screen.
       const isOpen = label === 'open';
       const size = img ? Math.hypot((img[9].x - img[0].x) * this.videoAspect, img[9].y - img[0].y) : 0;
       if (this.push.update(isOpen, size, now)) {
-        this.castNow(this.handAim(), 1);
+        this.castNow(1);
         this.action = `${spell.name}!`;
       } else this.action = isOpen ? spell.hint.hand : spell.hint.ready;
     } else {
       // A fist charges, opening the hand releases.
       if (label === 'fist') {
-        if (this.charging !== 'hand') {
-          this.charging = 'hand';
-          this.charge = 0;
-        }
-        this.action = `Charging ${spell.name.toLowerCase()}`;
+        this.startCharge('hand');
+        this.action = `Charging ${spell.name.toLowerCase()}: open your hand to release`;
       } else if (this.charging === 'hand') {
         if (openish && this.charge > 0.2) {
-          this.castNow(this.handAim(), this.charge);
+          this.castNow(this.charge);
           this.action = `${spell.name}!`;
         }
         // 'unknown' is the hand half way between fist and open: keep the charge.
@@ -460,43 +658,62 @@ export class Game implements SpellContext {
   // ---------------------------------------------------------------- aim + cast
 
   rayDir(ndc: THREE.Vector2) {
-    return new THREE.Vector3(ndc.x, ndc.y, 0.5).unproject(this.camera).sub(this.camera.position).normalize();
+    const d = rayFromNdc(ndc.x, ndc.y, this.camera.fov, this.camera.aspect, this.player.view);
+    return new THREE.Vector3(d.x, d.y, d.z);
   }
 
-  /** Builds the aim for a cast: where the ray from the eye through `ndc` lands. */
-  aimFrom(ndc: THREE.Vector2, origin: THREE.Vector3): Aim {
-    const eye = this.camera.position.clone();
-    const dir = this.rayDir(ndc);
-    this.raycaster.set(eye, dir);
-    this.raycaster.far = 260;
-    const hits = this.raycaster.intersectObjects(this.destructibles.meshes(), false);
-    let dist = hits.length ? hits[0].distance : 260;
-    // March the terrain.
-    for (let t = 1; t < dist; t += Math.max(0.5, t * 0.04)) {
-      const x = eye.x + dir.x * t, y = eye.y + dir.y * t, z = eye.z + dir.z * t;
-      if (y < this.groundHeight(x, z)) {
-        dist = t;
-        break;
+  /** Where the ray from the eye through the reticle lands: terrain, buildings, trees or a monster. */
+  private updateAim() {
+    if (this.mode !== 'camera' || !this.handAiming) {
+      if (this.strokeSource !== 'mouse') this.aimNdc.set(0, 0);
+    }
+    const a = this.aim;
+    a.eye.copy(this.camera.position);
+    a.dir.copy(this.rayDir(this.strokeSource === 'mouse' ? new THREE.Vector2(0, 0) : this.aimNdc));
+    const FAR = 140;
+    let dist = FAR;
+    const hit = this.destructibles.world.castRay(new RAPIER.Ray(a.eye, a.dir), 400, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, this.player.collider);
+    let solid = false;
+    if (hit) {
+      dist = hit.timeOfImpact;
+      solid = true;
+    }
+    this.aimTarget = null;
+    for (const m of this.monsterMgr.list) {
+      if (!m.alive) continue;
+      const rel = m.pos.clone().sub(a.eye);
+      const along = rel.dot(a.dir);
+      if (along < 0 || along > dist) continue;
+      const off = rel.addScaledVector(a.dir, -along).length();
+      // A little generous: aiming near a monster counts.
+      if (off < m.radius + 0.35) {
+        dist = Math.max(0.5, along - m.radius * 0.6);
+        this.aimTarget = m;
+        solid = true;
       }
     }
-    const point = eye.clone().addScaledVector(dir, dist);
-    const ground = new THREE.Vector3(point.x, this.groundHeight(point.x, point.z), point.z);
-    return { eye, dir, origin, point, ground };
+    a.point.copy(a.eye).addScaledVector(a.dir, dist);
+    if (!solid) {
+      // Aimed at the sky: area spells land where the level ray would, out at a fair range.
+      const flat = Math.hypot(a.dir.x, a.dir.z) || 1;
+      a.ground.set(a.eye.x + (a.dir.x / flat) * 45, 0, a.eye.z + (a.dir.z / flat) * 45);
+    } else a.ground.set(a.point.x, 0, a.point.z);
+    a.ground.y = this.groundHeight(a.ground.x, a.ground.z);
+    this.staff.orbWorld(a.origin);
   }
 
-  private handAim(): Aim {
-    const pc = this.hand.palmPoint().project(this.camera);
-    return this.aimFrom(new THREE.Vector2(pc.x, pc.y), this.hand.palmPoint().applyMatrix4(this.camera.matrixWorld));
-  }
-
-  private mouseAim(ndc: THREE.Vector2): Aim {
-    return this.aimFrom(ndc, this.camera.position.clone().add(this.rayDir(new THREE.Vector2(0.45, -0.55)).multiplyScalar(1.0)));
-  }
-
-  private castNow(aim: Aim, power: number) {
+  private castNow(power: number) {
+    if (this.player.dead) return;
     this.destructibles.snap();
-    this.current.cast?.(this, aim, power);
+    this.updateAim();
+    this.current.cast?.(this, { eye: this.aim.eye.clone(), dir: this.aim.dir.clone(), origin: this.aim.origin.clone(), point: this.aim.point.clone(), ground: this.aim.ground.clone() }, power);
+    this.afterCast(0.6 + power * 0.6);
+  }
+
+  private afterCast(kick: number) {
     this.stats.casts++;
+    this.staff.kick(kick);
+    this.sfx.cast(this.aim.origin);
   }
 
   private cancelStroke() {
@@ -504,34 +721,45 @@ export class Game implements SpellContext {
     this.current.strokeCancel?.(this);
   }
 
-  // ---------------------------------------------------------------- mouse
+  // ---------------------------------------------------------------- mouse and keys
 
-  pointerDown(ndc: THREE.Vector2) {
+  /** Mouse moved by (dx, dy) pixels while looking. */
+  look(dx: number, dy: number) {
+    if (this.player.dead) return;
+    if (this.strokeSource === 'mouse') {
+      // Drawing a cut: the mouse moves the blade, not the view.
+      const h = this.canvas.clientHeight || 800;
+      this.strokeCursor.x = THREE.MathUtils.clamp(this.strokeCursor.x + (dx / h) * 2 / this.camera.aspect, -0.95, 0.95);
+      this.strokeCursor.y = THREE.MathUtils.clamp(this.strokeCursor.y - (dy / h) * 2, -0.95, 0.95);
+      this.aimNdc.copy(this.strokeCursor);
+      this.current.strokeMove?.(this, this.strokeCursor);
+      return;
+    }
+    this.player.view = applyLook(this.player.view, dx, dy);
+  }
+
+  /** Left button down: cast at the crosshair, start a charge, or start drawing a cut. */
+  pointerDown() {
+    if (this.player.dead || this.mode === 'none') return;
     this.destructibles.snap(); // input arrives between frames, on interpolated poses
-    this.sfx.unlock();
     const spell = this.current;
     if (spell.style === 'stroke') {
       this.strokeSource = 'mouse';
-      spell.strokeBegin?.(this, ndc);
-    } else if (spell.style === 'instant') this.castNow(this.mouseAim(ndc), 1);
-    else {
-      this.charging = 'mouse';
-      this.charge = 0;
-    }
+      this.strokeCursor.set(0, 0);
+      spell.strokeBegin?.(this, this.strokeCursor);
+    } else if (spell.style === 'instant') this.castNow(1);
+    else this.startCharge('mouse');
   }
 
-  pointerMove(ndc: THREE.Vector2) {
-    if (this.strokeSource === 'mouse') this.current.strokeMove?.(this, ndc);
-  }
-
-  pointerUp(ndc: THREE.Vector2) {
+  pointerUp() {
     this.destructibles.snap();
     if (this.strokeSource === 'mouse') {
       this.strokeSource = null;
-      this.current.strokeEnd?.(this);
+      if (this.current.strokeEnd?.(this)) this.afterCast(0.6);
+      this.aimNdc.set(0, 0);
     }
     if (this.charging === 'mouse') {
-      this.castNow(this.mouseAim(ndc), Math.max(0.35, this.charge));
+      this.castNow(Math.max(0.3, this.charge));
       this.stopCharge();
     }
   }
@@ -543,7 +771,7 @@ export class Game implements SpellContext {
   }
 
   groundHeight(x: number, z: number) {
-    return groundHeight(x, z);
+    return this.env.world.height(x, z);
   }
 
   private shatterFxFrame = -1;
@@ -564,31 +792,47 @@ export class Game implements SpellContext {
       if (Math.random() < 0.25) ice.emit({ count: 3, pos, spread: p.radius, color: '#ffffff', color2: '#cfefff', intensity: 3, size: 0.25, life: 0.6, speed: 2, gravity: 2 });
       return;
     }
-    this.sfx.shatter();
+    this.sfx.shatter(pos);
     sparks.emit({ count: 26, pos, spread: p.radius, color: '#ffffff', color2: '#8fdcff', intensity: 3, size: 0.16, life: 0.9, speed: 4.5, gravity: 7 });
     ice.emit({ count: 10, pos, spread: p.radius * 1.4, color: '#ffffff', color2: '#cfefff', intensity: 3, size: 0.3, life: 0.7, speed: 2.5, gravity: 2 });
     mist.emit({ count: 3, pos, spread: p.radius, color: '#e6f6ff', size: p.radius * 2.2, life: 1.8, speed: 0.6, grow: 1.6 });
     this.post.kick(0.22);
   }
 
-  // ---------------------------------------------------------------- debug
+  // ---------------------------------------------------------------- debug and test hooks
 
-  /** Screen position (CSS px) of a building's centre, for automated tests. */
-  buildingScreen(name: string): { x: number; y: number; top: number; bottom: number } | null {
+  /** Turns the view to look at a world point. */
+  lookAt(x: number, y: number, z: number) {
+    this.player.view = anglesToward(this.camera.position, { x, y, z });
+    this.placeCamera(0);
+  }
+
+  teleport(x: number, z: number, yaw = 0) {
+    this.player.teleport(x, z, yaw);
+    this.placeCamera(0);
+  }
+
+  /** Spawns a monster `dist` metres ahead of the player, `side` metres to the right. */
+  spawnMonster(kind: MonsterKind, dist = 14, side = 0, alerted = false) {
+    const f = forward({ yaw: this.player.view.yaw, pitch: 0 });
+    return this.monsterMgr.spawn(kind, this.player.pos.x + f.x * dist - f.z * side, this.player.pos.z + f.z * dist + f.x * side, alerted);
+  }
+
+  /** Screen position (CSS px) of a world point, or null when it is behind the camera. */
+  screenOf(v: THREE.Vector3) {
+    const s = v.clone().project(this.camera);
+    if (s.z > 1) return null;
+    const rect = this.canvas.getBoundingClientRect();
+    return { x: rect.left + ((s.x + 1) / 2) * rect.width, y: rect.top + ((1 - s.y) / 2) * rect.height };
+  }
+
+  /** World-space box of a building, for automated tests. */
+  buildingBox(name: string): THREE.Box3 | null {
     const def = this.destructibles.buildings.find((b) => b.name === name);
     if (!def) return null;
     const box = new THREE.Box3();
     for (const p of this.destructibles.pieces.values()) if (p.building === def.id) box.expandByObject(p.mesh);
-    if (box.isEmpty()) return null;
-    const rect = this.canvas.getBoundingClientRect();
-    const toPx = (v: THREE.Vector3) => {
-      const s = v.clone().project(this.camera);
-      return { x: rect.left + ((s.x + 1) / 2) * rect.width, y: rect.top + ((1 - s.y) / 2) * rect.height };
-    };
-    const c = toPx(box.getCenter(new THREE.Vector3()));
-    const top = toPx(new THREE.Vector3((box.min.x + box.max.x) / 2, box.max.y, (box.min.z + box.max.z) / 2));
-    const bottom = toPx(new THREE.Vector3((box.min.x + box.max.x) / 2, box.min.y, (box.min.z + box.max.z) / 2));
-    return { x: c.x, y: c.y, top: top.y, bottom: bottom.y };
+    return box.isEmpty() ? null : box;
   }
 
   rendererInfo() {
@@ -597,5 +841,3 @@ export class Game implements SpellContext {
     return ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : String(gl.getParameter(gl.RENDERER));
   }
 }
-
-export { imageToNdc };
