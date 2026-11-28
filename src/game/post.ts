@@ -41,7 +41,7 @@ const GradeShader = {
       // Gentle S-curve and warm, saturated stylized grade (display space).
       col = mix(col, col * col * (3.0 - 2.0 * col), 0.28);
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(l), col, 1.14);
+      col = mix(vec3(l), col, 1.1);
       col *= vec3(1.03, 1.0, 0.95);
       col += vec3(0.012, 0.006, 0.0) * (1.0 - l); // lifted, warm shadows
       col += uFlash;
@@ -107,7 +107,7 @@ export class PostFX {
     // AO at half resolution: it is soft anyway, and this quarters the extra scene render.
     const gtaoSetSize = this.gtao.setSize.bind(this.gtao);
     this.gtao.setSize = (w: number, h: number) => gtaoSetSize(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.55, 0.92);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.38, 0.95);
     this.output = new OutputPass();
     this.grade = new ShaderPass(GradeShader);
     this.composer.addPass(this.renderPass);

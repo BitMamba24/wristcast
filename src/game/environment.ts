@@ -352,7 +352,7 @@ function foliageMaterial(kind: 'grass' | 'flower') {
         kind === 'grass'
           ? `#include <color_fragment>
             // Root in shade, tips sunlit and yellower; gusts brighten the field like real grass.
-            vec3 tipTint = vec3(1.16, 1.12, 0.78);
+            vec3 tipTint = vec3(1.06, 1.05, 0.8);
             diffuseColor.rgb *= mix(vec3(0.34, 0.42, 0.3), tipTint, smoothstep(0.0, 1.0, vT));
             diffuseColor.rgb *= 0.92 + vGust * 0.22;`
           : `#include <color_fragment>
@@ -669,7 +669,7 @@ function makeTrees(): THREE.Object3D[] {
     const z = 20 - rnd() * 90;
     // Keep the view to the village open: no trees in a wedge in front of the camera.
     const inView = Math.abs(x) < 26 && z > -27 && z < 22;
-    if (inView && rnd() > 0.1) continue;
+    if (inView && (Math.abs(x) < 14 || rnd() > 0.1)) continue;
     if (blocked(x, z, 2.4)) continue;
     if (spots.some(([sx, sz]) => Math.hypot(sx - x, sz - z) < 3.4)) continue;
     if (Math.hypot(x, z - 24) < 10) continue;
@@ -758,8 +758,8 @@ function makeMountains() {
   const geos: THREE.BufferGeometry[] = [];
   let seed = 17;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const rock = new THREE.Color('#6d7c96');
-  const rock2 = new THREE.Color('#8a8f9e');
+  const rock = new THREE.Color('#4f5d7a');
+  const rock2 = new THREE.Color('#6c7388');
   const snow = new THREE.Color('#f3f5fa');
   for (let i = 0; i < 30; i++) {
     const a = (i / 30) * Math.PI * 2 + rnd() * 0.2;

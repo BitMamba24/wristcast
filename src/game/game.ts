@@ -297,7 +297,10 @@ export class Game {
     requestAnimationFrame(loop);
   }
 
+  private frameNo = 0;
+
   private frame() {
+    this.frameNo++;
     this.timer.update();
     const dt = Math.min(this.timer.getDelta(), 0.1);
     this.time += dt;
@@ -717,12 +720,12 @@ export class Game {
     this.sfx.explosion();
     this.shake = Math.min(1, this.shake + 0.55);
     this.flash.position.copy(at).add(new THREE.Vector3(0, 1, 0));
-    this.flash.intensity = 40;
+    this.flash.intensity = 30;
     this.post.kick(0.4);
     this.post.flashColor(0.07, 0.04, 0.01);
     // Fire burst, hot core, embers, smoke column, ground shockwave.
-    this.flames.emit({ count: 34, pos: at, spread: 1.0, color: '#fff6c8', color2: '#ffc04a', endColor: '#8a1c06', intensity: 1.7, size: 1.6, life: 0.65, speed: 6.5, drag: 3.5, grow: 1.4 });
-    this.sparks.emit({ count: 50, pos: at, spread: 0.6, color: '#fff1a8', color2: '#ff6a1a', intensity: 2.2, size: 0.4, life: 0.45, speed: 10, drag: 4 });
+    this.flames.emit({ count: 30, pos: at, spread: 1.2, color: '#ffc867', color2: '#ff7a22', endColor: '#5a1204', intensity: 1.25, size: 1.5, life: 0.65, speed: 6.5, drag: 3.5, grow: 1.4 });
+    this.sparks.emit({ count: 50, pos: at, spread: 0.6, color: '#ffe08a', color2: '#ff6a1a', intensity: 1.8, size: 0.3, life: 0.4, speed: 10, drag: 4 });
     this.sparks.emit({ count: 70, pos: at, spread: 0.5, color: '#ffcf6b', color2: '#ff3d00', intensity: 3, size: 0.1, life: 1.8, speed: 13, gravity: 9, drag: 0.6 });
     this.smoke.emit({ count: 20, pos: at.clone().add(new THREE.Vector3(0, 0.6, 0)), spread: 1.6, color: '#3a332e', color2: '#6d645b', size: 2.4, life: 3.2, speed: 2.2, gravity: -0.9, drag: 1.4, grow: 2.6 });
     this.dust.emit({ count: 20, pos: at, spread: 2.2, color: '#9a8c7c', color2: '#c4b59c', size: 1.8, life: 2.0, speed: 3.5, gravity: 1.5, drag: 1.8, grow: 1.8 });
@@ -782,11 +785,12 @@ export class Game {
       const { origin, dir, angle, range } = w.wave;
       const front = w.wave.mesh.position;
       const r = Math.tan(angle) * d;
-      for (let i = 0; i < 6; i++) {
+      // Nothing right in front of the eye: puffs there would fill the screen.
+      for (let i = 0; i < (d > 4 ? 4 : 0); i++) {
         const off = new THREE.Vector3((Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2).multiplyScalar(r * 0.7);
-        this.ice.emit({ count: 1, pos: front.clone().add(off), spread: 0.2, color: '#dff6ff', color2: '#7fd0ff', intensity: 2.5, size: 0.3 + d * 0.012, life: 0.8, speed: 0.4, gravity: 0.5 });
+        this.ice.emit({ count: 1, pos: front.clone().add(off), spread: 0.2, color: '#dff6ff', color2: '#7fd0ff', intensity: 1.6, size: 0.26 + d * 0.01, life: 0.8, speed: 0.4, gravity: 0.5 });
       }
-      if (Math.random() < 0.6) this.mist.emit({ count: 2, pos: front, spread: r, color: '#d8f0ff', color2: '#a9d8f5', size: 1.2 + d * 0.04, life: 1.6, speed: 0.5, grow: 1.8, drag: 2 });
+      if (d > 12 && Math.random() < 0.6) this.mist.emit({ count: 2, pos: front, spread: r, color: '#d8f0ff', color2: '#a9d8f5', size: 1.0 + d * 0.03, life: 1.6, speed: 0.5, grow: 1.6, drag: 2 });
       for (const p of this.destructibles.pieces.values()) {
         if (p.frozen || w.frozen.has(p.id) || p.dieAt < Infinity) continue;
         const rel = p.mesh.position.clone().sub(origin);
@@ -808,14 +812,27 @@ export class Game {
     }
   }
 
+  private shatterFxFrame = -1;
+  private shatterFxCount = 0;
+
   private shatterPiece(p: Piece, from: THREE.Vector3) {
     const pos = p.mesh.position.clone();
     this.destructibles.shatter(p, from, 7);
     this.shatters++;
+    // One blast can shatter dozens of frozen pieces in a frame; full effects for the first
+    // few only, or the overlapping glints and mist white out the screen.
+    if (this.shatterFxFrame !== this.frameNo) {
+      this.shatterFxFrame = this.frameNo;
+      this.shatterFxCount = 0;
+    }
+    if (++this.shatterFxCount > 6) {
+      if (Math.random() < 0.25) this.ice.emit({ count: 3, pos, spread: p.radius, color: '#ffffff', color2: '#cfefff', intensity: 3, size: 0.25, life: 0.6, speed: 2, gravity: 2 });
+      return;
+    }
     this.sfx.shatter();
     this.sparks.emit({ count: 26, pos, spread: p.radius, color: '#ffffff', color2: '#8fdcff', intensity: 3, size: 0.16, life: 0.9, speed: 4.5, gravity: 7 });
-    this.ice.emit({ count: 14, pos, spread: p.radius * 1.4, color: '#ffffff', color2: '#cfefff', intensity: 4, size: 0.35, life: 0.7, speed: 2.5, gravity: 2 });
-    this.mist.emit({ count: 4, pos, spread: p.radius, color: '#e6f6ff', size: p.radius * 2.2, life: 1.8, speed: 0.6, grow: 1.6 });
+    this.ice.emit({ count: 10, pos, spread: p.radius * 1.4, color: '#ffffff', color2: '#cfefff', intensity: 3, size: 0.3, life: 0.7, speed: 2.5, gravity: 2 });
+    this.mist.emit({ count: 3, pos, spread: p.radius, color: '#e6f6ff', size: p.radius * 2.2, life: 1.8, speed: 0.6, grow: 1.6 });
     this.post.kick(0.22);
   }
 

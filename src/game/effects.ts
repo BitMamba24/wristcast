@@ -396,9 +396,9 @@ export class FrostWave {
           float a = atan(c.y, c.x);
           float spikes = 0.82 + 0.12 * h(floor(a * 9.0 + 40.0)) + 0.05 * sin(a * 31.0 + uTime * 4.0);
           float ring = smoothstep(spikes - 0.22, spikes, r) * smoothstep(spikes + 0.05, spikes, r);
-          float inner = smoothstep(spikes, 0.0, r) * 0.12;
-          vec3 col = mix(vec3(0.6, 1.4, 2.6), vec3(2.6, 3.2, 3.6), ring);
-          gl_FragColor = vec4(col, (ring + inner) * uFade);
+          float inner = smoothstep(spikes, 0.2, r) * 0.035;
+          vec3 col = mix(vec3(0.4, 0.9, 1.6), vec3(1.4, 1.9, 2.3), ring);
+          gl_FragColor = vec4(col, (ring * 0.75 + inner) * uFade);
         }`,
     });
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.mat);
@@ -412,7 +412,7 @@ export class FrostWave {
     this.mesh.position.copy(this.origin).addScaledVector(this.dir, d);
     const r = Math.max(0.3, Math.tan(this.angle) * d);
     this.mesh.scale.setScalar(r);
-    this.mat.uniforms.uFade.value = Math.max(0, 1 - d / this.range);
+    this.mat.uniforms.uFade.value = Math.max(0, 1 - d / this.range) * THREE.MathUtils.smoothstep(d, 1.5, 7);
     this.mat.uniforms.uTime.value = this.age;
     return d;
   }
