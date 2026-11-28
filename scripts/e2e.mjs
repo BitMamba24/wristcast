@@ -546,10 +546,12 @@ check(s.spell === 'meteor' && s.meteors === n0 + 1, `the same fist-and-open cast
 // Instant spells: an open palm pushed toward the screen.
 await hold('two', 1100);
 n0 = (await state()).fireballs;
-await hold('open', 400, 0.5, 0.6, 0.13);
-for (let i = 0; i < 8; i++) {
-  await inject('open', 0.5, 0.6, 0.13 + i * 0.016, 50 + i);
-  await sleep(30);
+await hold('open', 500, 0.5, 0.6, 0.13);
+// The palm grows in the picture over about half a second. Slow enough that a headless run at
+// 15 fps still sees several samples inside the detector's window.
+for (let i = 0; i < 12; i++) {
+  await inject('open', 0.5, 0.6, 0.13 + i * 0.011, 50 + i);
+  await sleep(40);
 }
 await hold('open', 500, 0.5, 0.6, 0.25);
 s = await state();
