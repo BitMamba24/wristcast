@@ -14,7 +14,7 @@ export interface Vec3 {
   z: number;
 }
 
-export type GestureLabel = 'none' | 'open' | 'fist' | 'point' | 'pinch' | 'two' | 'three' | 'unknown';
+export type GestureLabel = 'none' | 'open' | 'fist' | 'point' | 'pinch' | 'two' | 'three' | 'rock' | 'pinky' | 'side' | 'down' | 'unknown';
 
 export const GESTURE_NAMES: Record<GestureLabel, string> = {
   none: 'No hand',
@@ -24,6 +24,10 @@ export const GESTURE_NAMES: Record<GestureLabel, string> = {
   pinch: 'Pinch',
   two: 'Two fingers',
   three: 'Three fingers',
+  rock: 'Horns (index and pinky)',
+  pinky: 'Pinky up',
+  side: 'Open hand sideways',
+  down: 'Open hand pointing down',
   unknown: '...',
 };
 
@@ -49,6 +53,11 @@ export interface HandMetrics {
   pinch: number;
   /** index tip to wrist distance divided by palm size. */
   indexReach: number;
+  /**
+   * Which way the hand points in the camera picture: angle in radians between "up" and the
+   * wrist-to-middle-knuckle line (0 = fingers up, PI/2 = sideways, PI = fingers down).
+   */
+  tilt: number;
 }
 
 export interface Classification {
@@ -93,8 +102,20 @@ export function computeMetrics(lm: readonly Vec3[]): HandMetrics {
     straight: straight as HandMetrics['straight'],
     pinch: dist(lm[THUMB[3]], lm[INDEX[3]]) / palm,
     indexReach: dist(lm[INDEX[3]], wrist) / palm,
+    tilt: handTilt(lm),
   };
 }
+
+/** MediaPipe has y pointing down. A hand pointing at the camera counts as upright. */
+function handTilt(lm: readonly Vec3[]): number {
+  const v = sub(lm[MIDDLE[0]], lm[WRIST]);
+  const flat = Math.hypot(v.x, v.y);
+  if (flat < len(v) * 0.5) return 0;
+  return Math.atan2(Math.abs(v.x), -v.y);
+}
+
+export const TILT_SIDE = Math.PI / 4;
+export const TILT_DOWN = (Math.PI * 3) / 4;
 
 export function labelFromMetrics(m: HandMetrics, pinchThreshold = PINCH_ENTER): GestureLabel {
   // A pinch needs the thumb and index tips together while the index still reaches out
@@ -102,10 +123,12 @@ export function labelFromMetrics(m: HandMetrics, pinchThreshold = PINCH_ENTER): 
   if (m.pinch < pinchThreshold && m.indexReach > 1.05) return 'pinch';
   const [, i, mi, r, p] = m.extended;
   const count = Number(i) + Number(mi) + Number(r) + Number(p);
-  if (count === 4) return 'open';
+  if (count === 4) return m.tilt > TILT_DOWN ? 'down' : m.tilt > TILT_SIDE ? 'side' : 'open';
   if (count === 0) return 'fist';
   if (i && count === 1) return 'point';
+  if (p && count === 1) return 'pinky';
   if (i && mi && count === 2) return 'two';
+  if (i && p && count === 2) return 'rock';
   if (i && mi && r && !p) return 'three';
   return 'unknown';
 }

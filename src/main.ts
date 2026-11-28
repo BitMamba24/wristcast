@@ -1,6 +1,7 @@
 import './style.css';
 import * as THREE from 'three';
-import { Game, SPELLS, SPELL_COLORS, type Spell } from './game/game';
+import { Game } from './game/game';
+import { spellForKey, type SpellId } from './game/spells';
 import type { HandTracker } from './tracking/tracker';
 import { GESTURE_NAMES, type GestureLabel } from './tracking/gestures';
 import { synthHand, toImageSpace, POSES, type PoseName } from './tracking/synth';
@@ -64,13 +65,11 @@ const game = new Game(canvas, {
   },
 });
 
-function hintFor(spell: Spell, label: GestureLabel) {
-  if (spell === 'cleave') return label === 'point' ? 'Pinch and drag to mark a cut' : 'Point to draw the blade';
-  if (spell === 'fireball') return label === 'open' ? 'Push your palm toward the screen' : 'Open your hand';
-  return label === 'fist' ? 'Open your hand to release' : 'Make a fist to charge frost';
+function hintFor(_spell: SpellId, _label: GestureLabel) {
+  return game.current.hint.ready;
 }
-function mouseHint(s: Spell) {
-  return s === 'cleave' ? 'Drag across a building to cut it' : s === 'fireball' ? 'Click to throw a fireball' : 'Hold the mouse, then let go';
+function mouseHint(_s: SpellId) {
+  return game.current.hint.mouse;
 }
 
 function showHint(text: string, ms: number) {
@@ -109,7 +108,8 @@ window.addEventListener('keydown', (e) => {
   if (mode === 'none') return;
   game.sfx.unlock();
   const k = e.key.toLowerCase();
-  if (k >= '1' && k <= '3') game.setSpell(SPELLS[Number(k) - 1]);
+  const picked = spellForKey(e.code);
+  if (picked) game.setSpell(picked);
   else if (k === 'r') {
     game.reset();
     showHint('The village is rebuilt', 1200);
@@ -126,7 +126,7 @@ window.addEventListener('keyup', (e) => {
 document.querySelectorAll<HTMLButtonElement>('.spell').forEach((b) =>
   b.addEventListener('click', () => {
     game.sfx.unlock();
-    game.setSpell(b.dataset.spell as Spell);
+    game.setSpell(b.dataset.spell as SpellId);
     syncSound();
   }),
 );
@@ -159,7 +159,7 @@ function drawSkeleton(lm: { x: number; y: number }[] | null) {
   const w = skeleton.width, h = skeleton.height;
   sk.clearRect(0, 0, w, h);
   if (!lm) return;
-  const color = SPELL_COLORS[game.spell];
+  const color = game.current.color;
   sk.lineWidth = 3;
   sk.strokeStyle = color;
   sk.shadowColor = color;
@@ -285,11 +285,7 @@ window.__wristcast = {
     spell: game.spell,
     gesture: game.gesture?.label ?? 'none',
     action: game.action,
-    slices: game.slices,
-    cuts: game.cuts,
-    explosions: game.explosions,
-    freezes: game.freezes,
-    shatters: game.shatters,
+    ...game.stats,
     errors: game.errors.slice(),
     renderer: game.rendererInfo(),
     quality: game.quality,

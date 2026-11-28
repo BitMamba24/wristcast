@@ -10,6 +10,8 @@ export interface PoseSpec {
   thumb: ThumbState;
   /** index, middle, ring, pinky */
   fingers: [FingerState, FingerState, FingerState, FingerState];
+  /** Turns the whole hand in the picture plane (radians): PI/2 = sideways, PI = down. */
+  roll?: number;
 }
 
 export const POSES = {
@@ -19,6 +21,10 @@ export const POSES = {
   two: { thumb: 'in', fingers: ['ext', 'ext', 'curl', 'curl'] },
   three: { thumb: 'in', fingers: ['ext', 'ext', 'ext', 'curl'] },
   pinch: { thumb: 'pinch', fingers: ['half', 'ext', 'ext', 'ext'] },
+  rock: { thumb: 'in', fingers: ['ext', 'curl', 'curl', 'ext'] },
+  pinky: { thumb: 'in', fingers: ['curl', 'curl', 'curl', 'ext'] },
+  side: { thumb: 'out', fingers: ['ext', 'ext', 'ext', 'ext'], roll: Math.PI / 2 },
+  down: { thumb: 'out', fingers: ['ext', 'ext', 'ext', 'ext'], roll: Math.PI },
 } satisfies Record<string, PoseSpec>;
 export type PoseName = keyof typeof POSES;
 
@@ -138,7 +144,9 @@ export function synthHand(pose: PoseName | PoseSpec, opts: SynthOptions = {}): V
     const u = Math.max(rnd(), 1e-9);
     return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rnd());
   };
-  return localHand(spec).map((p) => {
+  const roll = (spec as PoseSpec).roll ?? 0;
+  return localHand(spec).map((p0) => {
+    const p = roll ? rotate(p0, 0, 0, roll) : p0;
     const r = rotate({ x: p.x * scale, y: p.y * scale, z: p.z * scale }, rx, ry, rz);
     // local frame (y up, palm toward +z = camera) -> MediaPipe frame (y down, z away)
     return { x: r.x + gauss() * sigma, y: -r.y + gauss() * sigma, z: -r.z + gauss() * sigma };

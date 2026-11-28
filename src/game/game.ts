@@ -5,37 +5,27 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { Destructibles, type Piece } from './destructibles';
 import { buildVillage } from './village';
 import { buildEnvironment, groundHeight, type Environment } from './environment';
-import { CutTrail, FrostWave, makeFireballMesh, Particles, Shockwave, type Fireball } from './effects';
+import { Particles } from './effects';
+import { createSpells, DwellSelector, type Aim, type Spell, type SpellContext, type SpellId, type SpellTarget } from './spells';
+import { clearBlasts, updateBlasts } from './spells/explosion';
 import { PostFX } from './post';
 import { loadMaterialTextures, patchHeightFog, sharedUniforms } from './materials';
 import { AutoQuality, loadQuality, lower, saveQuality, settingsFor, type Quality, type QualitySettings } from './quality';
 import { Hand3D, imageToNdc } from './hand3d';
 import { Sfx } from './audio';
-import { GestureRecognizer, PushDetector, type GestureLabel, type RecognizerState, type Vec3 } from '../tracking/gestures';
+import { GestureRecognizer, PushDetector, type RecognizerState, type Vec3 } from '../tracking/gestures';
 import { OneEuroPoints } from '../tracking/oneEuro';
 import type { HandFrame } from '../tracking/tracker';
 
-export type Spell = 'cleave' | 'fireball' | 'freeze';
-export const SPELLS: Spell[] = ['cleave', 'fireball', 'freeze'];
-export const SPELL_COLORS: Record<Spell, string> = { cleave: '#c9a8ff', fireball: '#ff9a4a', freeze: '#8fdcff' };
-/** Gesture held to pick each spell. */
-export const SELECT_GESTURE: Record<Spell, GestureLabel> = { cleave: 'point', fireball: 'two', freeze: 'three' };
-const DWELL_MS = 400;
 
 export interface GameEvents {
-  onSpell(s: Spell): void;
+  onSpell(s: SpellId): void;
   onGesture(state: RecognizerState, action: string): void;
-  onDwell(spell: Spell | null, progress: number): void;
+  onDwell(spell: SpellId | null, progress: number): void;
   onCharge(level: number): void;
 }
 
-interface Stroke {
-  ndc: THREE.Vector2[];
-  world: THREE.Vector3[];
-  source: 'hand' | 'mouse';
-}
-
-export class Game {
+export class Game implements SpellContext {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
@@ -43,28 +33,36 @@ export class Game {
   readonly sfx = new Sfx();
   readonly hand = new Hand3D();
   private env!: Environment;
-  private sparks = new Particles(3000, true);
-  private flames = new Particles(900, true, 'puff');
-  private smoke = new Particles(700, false, 'puff', 0.8);
-  private dust = new Particles(900, false, 'puff', 0.7);
-  private mist = new Particles(500, false, 'puff', 0.3);
-  private ice = new Particles(900, true, 'star');
-  private shockwaves: Shockwave[] = [];
-  private post!: PostFX;
+  readonly fx = {
+    sparks: new Particles(3000, true),
+    flames: new Particles(900, true, 'puff'),
+    smoke: new Particles(700, false, 'puff', 0.8),
+    dust: new Particles(900, false, 'puff', 0.7),
+    mist: new Particles(500, false, 'puff', 0.3),
+    ice: new Particles(900, true, 'star'),
+    leaves: new Particles(600, false, 'glow'),
+    dark: new Particles(900, false, 'glow'),
+  };
+  readonly spells: Spell[] = createSpells();
+  post!: PostFX;
+  // SpellContext parts that later phases fill in.
+  monsters: SpellTarget[] = [];
+  debris = { spawn() {}, forEach() {} };
+  grass = { burn() {}, freeze() {}, grow() {} };
+  player = { pos: new THREE.Vector3(0, 3.1, 24), heal() {}, hurt() {} };
+  /** Counters for the HUD and the tests. */
+  stats: Record<string, number> = { slices: 0, cuts: 0, explosions: 0, freezes: 0, shatters: 0, fireballs: 0, casts: 0 };
   quality: Quality;
   qualitySettings: QualitySettings;
   /** True while the first-run auto pick is still measuring. */
   autoQuality = false;
   private auto = new AutoQuality();
-  private trail = new CutTrail();
-  private flash = new THREE.PointLight('#ffaa55', 0, 30, 1.6);
-
-  private fireballs: Fireball[] = [];
-  private waves: { wave: FrostWave; frozen: Set<number>; last: number }[] = [];
-  private stroke: Stroke | null = null;
+  readonly flash = new THREE.PointLight('#ffaa55', 0, 30, 1.6);
+  private strokeSource: 'hand' | 'mouse' | null = null;
+  private selector = new DwellSelector();
   private raycaster = new THREE.Raycaster();
   private timer = new THREE.Timer();
-  private time = 0;
+  time = 0;
   private accumulator = 0;
   private shake = 0;
   private yaw = 0;
@@ -72,7 +70,7 @@ export class Game {
   private baseCam = new THREE.Vector3(0, 3.1, 24);
   private lookAt = new THREE.Vector3(0, 3.2, -8);
 
-  spell: Spell = 'cleave';
+  spell: SpellId = 'cleave';
   // freeze charge (both hand and mouse)
   private charge = 0;
   private charging: 'hand' | 'mouse' | null = null;
@@ -84,7 +82,6 @@ export class Game {
   private worldFilter = new OneEuroPoints(21, 1.4, 0.9);
   private lastHandTime = 0;
   private lastFilterNow = 0;
-  private dwellDone = false;
   gesture: RecognizerState | null = null;
   action = '';
   videoAspect = 4 / 3;
@@ -95,12 +92,7 @@ export class Game {
   // stats
   fps = 0;
   private frameTimes: number[] = [];
-  slices = 0;
-  cuts = 0;
   cpuMs = 0;
-  explosions = 0;
-  freezes = 0;
-  shatters = 0;
   errors: string[] = [];
 
   constructor(private canvas: HTMLCanvasElement, private events: GameEvents) {
@@ -132,12 +124,12 @@ export class Game {
     await RAPIER.init();
     this.destructibles.initPhysics();
     this.env = buildEnvironment(this.scene);
-    this.scene.add(this.destructibles.group, this.sparks.points, this.flames.points, this.smoke.points, this.dust.points, this.mist.points, this.ice.points, this.trail.group, this.flash);
+    this.scene.add(this.destructibles.group, ...this.particleSystems().map((p) => p.points), this.flash);
     this.post = new PostFX(this.renderer, this.scene, this.camera, this.qualitySettings);
     if (new URLSearchParams(location.search).has('dof')) void this.post.enableDof(30);
     this.applyQuality();
     this.destructibles.onRemove = (p) => {
-      if (p.dieAt === Infinity && p.volume > 0.05) this.dust.emit({ count: 3, pos: p.mesh.position, spread: p.radius, color: '#c9bba3', color2: '#a89a84', size: 1.4, life: 1.6, speed: 0.5, drag: 1, grow: 1.5 });
+      if (p.dieAt === Infinity && p.volume > 0.05) this.fx.dust.emit({ count: 3, pos: p.mesh.position, spread: p.radius, color: '#c9bba3', color2: '#a89a84', size: 1.4, life: 1.6, speed: 0.5, drag: 1, grow: 1.5 });
     };
     buildVillage(this.destructibles);
     this.resize();
@@ -147,16 +139,11 @@ export class Game {
 
   /** Compiles every shader the spells use up front, so the first cast does not hitch. */
   private warmUp() {
-    const tmp: THREE.Object3D[] = [
-      makeFireballMesh(),
-      new Shockwave(new THREE.Vector3(0, 1, 0)).mesh,
-      new FrostWave(new THREE.Vector3(0, 2, 10), new THREE.Vector3(0, 0, -1), 10, 0.3).mesh,
-    ];
+    const tmp: THREE.Object3D[] = this.spells.flatMap((sp) => sp.warmUp?.(this) ?? []);
     for (const o of tmp) {
       o.position.set(0, 3, 10);
       this.scene.add(o);
     }
-    this.trail.setPoints([new THREE.Vector3(0, 3, 15), new THREE.Vector3(1, 3, 15)]);
     const frozen = this.destructibles.pieces.values().next().value;
     const keep = frozen?.mesh.material;
     if (frozen) frozen.mesh.material = this.destructibles.frozenMaterial;
@@ -164,7 +151,7 @@ export class Game {
     this.post.render(0, 0);
     if (frozen && keep) frozen.mesh.material = keep;
     for (const o of tmp) this.scene.remove(o);
-    this.trail.hide();
+    for (const sp of this.spells) sp.reset(this);
   }
 
   resize() {
@@ -180,7 +167,7 @@ export class Game {
   }
 
   private particleSystems() {
-    return [this.sparks, this.flames, this.smoke, this.dust, this.mist, this.ice];
+    return Object.values(this.fx);
   }
 
   // ---------------------------------------------------------------- quality
@@ -239,41 +226,35 @@ export class Game {
     return this.env.sun.shadow.mapSize.x;
   }
 
-  setSpell(s: Spell) {
-    if (s === this.spell) return;
-    this.spell = s;
+  get current(): Spell {
+    return this.spells.find((sp) => sp.id === this.spell) ?? this.spells[0];
+  }
+
+  setSpell(s: SpellId) {
+    if (s === this.spell || !this.spells.some((sp) => sp.id === s)) return;
     this.cancelStroke();
+    this.spell = s;
     this.charge = 0;
     this.charging = null;
-    this.hand.spellColor.set(SPELL_COLORS[s]);
+    this.hand.spellColor.set(this.current.color);
     this.events.onSpell(s);
     this.events.onCharge(0);
     this.sfx.select();
   }
 
   announceSpell() {
-    this.hand.spellColor.set(SPELL_COLORS[this.spell]);
+    this.hand.spellColor.set(this.current.color);
     this.events.onSpell(this.spell);
   }
 
   reset() {
     this.destructibles.clear();
     buildVillage(this.destructibles);
-    for (const f of this.fireballs) this.scene.remove(f.mesh);
-    this.fireballs = [];
-    for (const w of this.waves) {
-      this.scene.remove(w.wave.mesh);
-      w.wave.dispose();
-    }
-    this.waves = [];
-    for (const sw of this.shockwaves) {
-      this.scene.remove(sw.mesh);
-      sw.dispose();
-    }
-    this.shockwaves = [];
-    for (const ps of this.particleSystems()) ps.clear();
     this.cancelStroke();
-    this.slices = this.explosions = this.freezes = this.shatters = 0;
+    for (const sp of this.spells) sp.reset(this);
+    clearBlasts(this);
+    for (const ps of this.particleSystems()) ps.clear();
+    for (const k of Object.keys(this.stats)) this.stats[k] = 0;
   }
 
   turn(dir: number) {
@@ -297,7 +278,7 @@ export class Game {
     requestAnimationFrame(loop);
   }
 
-  private frameNo = 0;
+  frameNo = 0;
 
   private frame() {
     this.frameNo++;
@@ -335,30 +316,22 @@ export class Game {
     }
     if (steps === 3) this.accumulator = 0;
 
-    this.updateFireballs(dt);
-    this.updateWaves(dt);
+    for (const sp of this.spells) sp.update(this, dt);
+    updateBlasts(this, dt);
     if (this.charging) {
       const before = this.charge;
-      this.charge = Math.min(1, this.charge + dt / 1.1);
+      this.charge = Math.min(1, this.charge + dt / (this.current.chargeTime ?? 1.1));
       if (Math.floor(before * 4) !== Math.floor(this.charge * 4) && this.charge < 1) this.sfx.freezeCharge();
       this.events.onCharge(this.charge);
       if (Math.random() < 0.5) {
         const p = this.charging === 'hand' ? this.hand.palmPoint().applyMatrix4(this.camera.matrixWorld) : this.camera.position.clone().add(this.rayDir(new THREE.Vector2(0.35, -0.45)).multiplyScalar(1.2));
-        this.ice.emit({ count: 2, pos: p, spread: 0.1, color: '#bfeaff', color2: '#ffffff', intensity: 2.2, size: 0.04 + this.charge * 0.04, life: 0.45, speed: 0.25 });
+        this.fx.ice.emit({ count: 2, pos: p, spread: 0.1, color: this.current.color, color2: '#ffffff', intensity: 2.2, size: 0.04 + this.charge * 0.04, life: 0.45, speed: 0.25 });
       }
     }
     this.hand.charge = this.charging === 'hand' ? this.charge : 0;
-    this.hand.casting = this.stroke?.source === 'hand' ? 1 : 0;
+    this.hand.casting = this.strokeSource === 'hand' ? 1 : 0;
     this.hand.update(dt);
-    this.trail.update(dt);
     for (const ps of this.particleSystems()) ps.update(dt);
-    for (const sw of [...this.shockwaves]) {
-      if (!sw.update(dt)) {
-        this.scene.remove(sw.mesh);
-        sw.dispose();
-        this.shockwaves.splice(this.shockwaves.indexOf(sw), 1);
-      }
-    }
     this.flash.intensity = Math.max(0, this.flash.intensity - dt * 220);
     this.env.update(this.time, this.camera);
     sharedUniforms.uTime.value = this.time;
@@ -405,17 +378,20 @@ export class Game {
     void dt;
   }
 
+  private stopCharge() {
+    this.charging = null;
+    this.charge = 0;
+    this.events.onCharge(0);
+  }
+
   private applyGesture(s: RecognizerState, img: Vec3[] | null, now: number) {
     const label = s.label;
+    const spell = this.current;
 
     if (label === 'none') {
       // Hand gone past the grace period: drop whatever was in progress.
-      if (this.stroke?.source === 'hand') this.cancelStroke();
-      if (this.charging === 'hand') {
-        this.charging = null;
-        this.charge = 0;
-        this.events.onCharge(0);
-      }
+      if (this.strokeSource === 'hand') this.cancelStroke();
+      if (this.charging === 'hand') this.stopCharge();
       this.hand.showBlade(false);
       this.action = '';
       this.events.onDwell(null, 0);
@@ -423,75 +399,51 @@ export class Game {
     }
     if (s.lost) return; // inside the grace period: hold state, do nothing new
 
-    // Spell selection by dwell.
-    if (s.changed) this.dwellDone = false;
-    const target = (Object.keys(SELECT_GESTURE) as Spell[]).find((k) => SELECT_GESTURE[k] === label) ?? null;
-    if (target && target !== this.spell && !this.dwellDone) {
-      const prog = Math.min(1, s.heldMs / DWELL_MS);
-      this.events.onDwell(target, prog);
-      if (prog >= 1) {
-        this.dwellDone = true;
-        this.setSpell(target);
-        this.events.onDwell(null, 0);
-      }
-    } else {
-      this.events.onDwell(null, 0);
-    }
+    // Spell selection by dwell (never in the middle of a cast).
+    const busy = this.charging !== null || this.strokeSource !== null;
+    const dwell = this.selector.update(label, s.heldMs, s.changed, this.spell, busy, this.spells.map((sp) => sp.id));
+    if (dwell.select) this.setSpell(dwell.select);
+    this.events.onDwell(dwell.target, dwell.progress);
 
-    // Cleave
-    const cleave = this.spell === 'cleave';
-    this.hand.showBlade(cleave && (label === 'point' || label === 'pinch'));
-    if (cleave && label === 'point' && s.changed) this.sfx.blade();
-    if (cleave && label === 'pinch') {
-      const ndc = this.handPinchNdc();
-      if (!this.stroke) this.beginStroke(ndc, 'hand');
-      else this.extendStroke(ndc);
-      this.action = 'Drawing the cut';
-    } else if (this.stroke?.source === 'hand') {
-      this.releaseStroke();
-    } else if (cleave) {
-      this.action = label === 'point' ? 'Blade ready: pinch and drag' : label === 'open' ? 'Ready: point to draw the blade' : '';
-    }
-
-    // Fireball: open palm pushed toward the screen.
-    if (this.spell === 'fireball') {
+    const openish = label === 'open' || label === 'side' || label === 'down';
+    this.hand.showBlade(spell.style === 'stroke' && (label === 'point' || label === 'pinch'));
+    if (spell.style === 'stroke') {
+      if (label === 'point' && s.changed) this.sfx.blade();
+      if (label === 'pinch') {
+        const ndc = this.handPinchNdc();
+        if (this.strokeSource !== 'hand') {
+          this.strokeSource = 'hand';
+          spell.strokeBegin?.(this, ndc);
+        } else spell.strokeMove?.(this, ndc);
+        this.action = 'Drawing the cut';
+      } else if (this.strokeSource === 'hand') {
+        this.strokeSource = null;
+        spell.strokeEnd?.(this);
+      } else this.action = label === 'point' ? spell.hint.hand : label === 'open' ? spell.hint.ready : '';
+    } else if (spell.style === 'instant') {
+      // An open palm pushed toward the screen.
       const isOpen = label === 'open';
       const size = img ? Math.hypot((img[9].x - img[0].x) * this.videoAspect, img[9].y - img[0].y) : 0;
       if (this.push.update(isOpen, size, now)) {
-        const palm = this.hand.palmPoint().applyMatrix4(this.camera.matrixWorld);
-        const pc = this.hand.palmPoint().project(this.camera);
-        this.launchFireball(palm, this.rayDir(new THREE.Vector2(pc.x, pc.y)));
-        this.action = 'Fireball!';
-      } else this.action = isOpen ? 'Push your palm forward' : 'Open your hand';
-    }
-
-    // Freeze: fist charges, opening releases.
-    if (this.spell === 'freeze') {
+        this.castNow(this.handAim(), 1);
+        this.action = `${spell.name}!`;
+      } else this.action = isOpen ? spell.hint.hand : spell.hint.ready;
+    } else {
+      // A fist charges, opening the hand releases.
       if (label === 'fist') {
         if (this.charging !== 'hand') {
           this.charging = 'hand';
           this.charge = 0;
         }
-        this.action = 'Charging frost';
+        this.action = `Charging ${spell.name.toLowerCase()}`;
       } else if (this.charging === 'hand') {
-        if (label === 'open' && this.charge > 0.2) {
-          const palm = this.hand.palmPoint().applyMatrix4(this.camera.matrixWorld);
-          const pc = this.hand.palmPoint().project(this.camera);
-          this.releaseFrost(palm, this.rayDir(new THREE.Vector2(pc.x, pc.y)), this.charge);
-          this.action = 'Frost wave!';
+        if (openish && this.charge > 0.2) {
+          this.castNow(this.handAim(), this.charge);
+          this.action = `${spell.name}!`;
         }
-        if (label === 'open' || label === 'unknown') {
-          this.charging = label === 'unknown' ? 'hand' : null;
-          if (!this.charging) {
-            this.charge = 0;
-            this.events.onCharge(0);
-          }
-        } else {
-          this.charging = null;
-          this.charge = 0;
-          this.events.onCharge(0);
-        }
-      } else this.action = 'Make a fist to charge';
+        // 'unknown' is the hand half way between fist and open: keep the charge.
+        if (label !== 'unknown') this.stopCharge();
+      } else this.action = spell.hint.ready;
     }
   }
 
@@ -505,336 +457,117 @@ export class Game {
     this.injected = image && world ? { image, world, handedness, time: performance.now() } : null;
   }
 
+  // ---------------------------------------------------------------- aim + cast
+
+  rayDir(ndc: THREE.Vector2) {
+    return new THREE.Vector3(ndc.x, ndc.y, 0.5).unproject(this.camera).sub(this.camera.position).normalize();
+  }
+
+  /** Builds the aim for a cast: where the ray from the eye through `ndc` lands. */
+  aimFrom(ndc: THREE.Vector2, origin: THREE.Vector3): Aim {
+    const eye = this.camera.position.clone();
+    const dir = this.rayDir(ndc);
+    this.raycaster.set(eye, dir);
+    this.raycaster.far = 260;
+    const hits = this.raycaster.intersectObjects(this.destructibles.meshes(), false);
+    let dist = hits.length ? hits[0].distance : 260;
+    // March the terrain.
+    for (let t = 1; t < dist; t += Math.max(0.5, t * 0.04)) {
+      const x = eye.x + dir.x * t, y = eye.y + dir.y * t, z = eye.z + dir.z * t;
+      if (y < this.groundHeight(x, z)) {
+        dist = t;
+        break;
+      }
+    }
+    const point = eye.clone().addScaledVector(dir, dist);
+    const ground = new THREE.Vector3(point.x, this.groundHeight(point.x, point.z), point.z);
+    return { eye, dir, origin, point, ground };
+  }
+
+  private handAim(): Aim {
+    const pc = this.hand.palmPoint().project(this.camera);
+    return this.aimFrom(new THREE.Vector2(pc.x, pc.y), this.hand.palmPoint().applyMatrix4(this.camera.matrixWorld));
+  }
+
+  private mouseAim(ndc: THREE.Vector2): Aim {
+    return this.aimFrom(ndc, this.camera.position.clone().add(this.rayDir(new THREE.Vector2(0.45, -0.55)).multiplyScalar(1.0)));
+  }
+
+  private castNow(aim: Aim, power: number) {
+    this.destructibles.snap();
+    this.current.cast?.(this, aim, power);
+    this.stats.casts++;
+  }
+
+  private cancelStroke() {
+    this.strokeSource = null;
+    this.current.strokeCancel?.(this);
+  }
+
   // ---------------------------------------------------------------- mouse
 
   pointerDown(ndc: THREE.Vector2) {
     this.destructibles.snap(); // input arrives between frames, on interpolated poses
     this.sfx.unlock();
-    if (this.spell === 'cleave') this.beginStroke(ndc, 'mouse');
-    else if (this.spell === 'fireball') {
-      const dir = this.rayDir(ndc);
-      const origin = this.camera.position.clone().add(this.rayDir(new THREE.Vector2(0.45, -0.55)).multiplyScalar(1.0));
-      this.launchFireball(origin, dir);
-    } else {
+    const spell = this.current;
+    if (spell.style === 'stroke') {
+      this.strokeSource = 'mouse';
+      spell.strokeBegin?.(this, ndc);
+    } else if (spell.style === 'instant') this.castNow(this.mouseAim(ndc), 1);
+    else {
       this.charging = 'mouse';
       this.charge = 0;
     }
   }
 
   pointerMove(ndc: THREE.Vector2) {
-    if (this.stroke?.source === 'mouse') this.extendStroke(ndc);
+    if (this.strokeSource === 'mouse') this.current.strokeMove?.(this, ndc);
   }
 
   pointerUp(ndc: THREE.Vector2) {
     this.destructibles.snap();
-    if (this.stroke?.source === 'mouse') this.releaseStroke();
+    if (this.strokeSource === 'mouse') {
+      this.strokeSource = null;
+      this.current.strokeEnd?.(this);
+    }
     if (this.charging === 'mouse') {
-      const origin = this.camera.position.clone().add(this.rayDir(new THREE.Vector2(0.35, -0.45)).multiplyScalar(1.2));
-      this.releaseFrost(origin, this.rayDir(ndc), Math.max(0.35, this.charge));
-      this.charging = null;
-      this.charge = 0;
-      this.events.onCharge(0);
+      this.castNow(this.mouseAim(ndc), Math.max(0.35, this.charge));
+      this.stopCharge();
     }
   }
 
-  // ---------------------------------------------------------------- cleave
+  // ---------------------------------------------------------------- shared spell helpers
 
-  rayDir(ndc: THREE.Vector2) {
-    return new THREE.Vector3(ndc.x, ndc.y, 0.5).unproject(this.camera).sub(this.camera.position).normalize();
+  addShake(amount: number) {
+    this.shake = Math.min(1, this.shake + amount);
   }
 
-  private strokeWorld(ndc: THREE.Vector2) {
-    return this.camera.position.clone().addScaledVector(this.rayDir(ndc), 5);
-  }
-
-  private beginStroke(ndc: THREE.Vector2, source: 'hand' | 'mouse') {
-    this.stroke = { ndc: [ndc.clone()], world: [this.strokeWorld(ndc)], source };
-    this.sfx.blade();
-  }
-
-  private extendStroke(ndc: THREE.Vector2) {
-    if (!this.stroke) return;
-    const last = this.stroke.ndc[this.stroke.ndc.length - 1];
-    if (last.distanceTo(ndc) < 0.012) return;
-    this.stroke.ndc.push(ndc.clone());
-    this.stroke.world.push(this.strokeWorld(ndc));
-    if (this.stroke.ndc.length > 80) {
-      this.stroke.ndc.splice(1, 1);
-      this.stroke.world.splice(1, 1);
-    }
-    this.trail.setPoints(this.stroke.world);
-    if (Math.random() < 0.7) this.sparks.emit({ count: 2, pos: this.stroke.world[this.stroke.world.length - 1], spread: 0.03, color: '#ffffff', color2: SPELL_COLORS.cleave, intensity: 3, size: 0.05, life: 0.35, speed: 0.4 });
-  }
-
-  private cancelStroke() {
-    this.stroke = null;
-    this.trail.hide();
-  }
-
-  private releaseStroke() {
-    const s = this.stroke;
-    this.stroke = null;
-    this.trail.release();
-    if (!s || s.ndc.length < 2) return;
-    const a = s.ndc[0];
-    const b = s.ndc[s.ndc.length - 1];
-    if (a.distanceTo(b) < 0.06) return;
-    this.performCut(a, b);
-  }
-
-  /** Slices every piece crossed by the plane through the eye and the stroke ends. */
-  performCut(a: THREE.Vector2, b: THREE.Vector2): number {
-    this.cuts++;
-    const cam = this.camera.position.clone();
-    const dA = this.rayDir(a);
-    const dB = this.rayDir(b);
-    const n = new THREE.Vector3().crossVectors(dA, dB);
-    if (n.lengthSq() < 1e-8) return 0;
-    n.normalize();
-    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n, cam);
-    const u = dA.clone();
-    const w = new THREE.Vector3().crossVectors(n, u);
-    const angB = Math.atan2(dB.dot(w), dB.dot(u)) + 0.04;
-    const hit: Piece[] = [];
-    for (const p of this.destructibles.pieces.values()) {
-      if (p.dieAt < Infinity) continue;
-      const c = p.mesh.position;
-      if (Math.abs(plane.distanceToPoint(c)) > p.radius) continue;
-      const rel = c.clone().sub(cam);
-      const proj = rel.addScaledVector(n, -rel.dot(n));
-      const len = proj.length();
-      if (len > 160 || len < 0.5) continue;
-      const ang = Math.atan2(proj.dot(w), proj.dot(u));
-      const half = Math.asin(Math.min(1, p.radius / len));
-      if (ang + half < -0.04 || ang - half > angB) continue;
-      hit.push(p);
-    }
-    this.sfx.slash();
-    let count = 0;
-    const touched = new Set<number>();
-    for (const p of hit) {
-      if (p.frozen) {
-        this.shatterPiece(p, p.mesh.position.clone().addScaledVector(n, 0.5));
-        count++;
-        continue;
-      }
-      const parts = this.destructibles.slicePiece(p, plane, { separate: 0.9 });
-      if (parts.length) {
-        count++;
-        touched.add(p.building);
-        const c = parts[0].mesh.position.clone().lerp(parts[1]?.mesh.position ?? parts[0].mesh.position, 0.5);
-        this.sparks.emit({ count: 16, pos: c, spread: p.radius, color: '#ffffff', color2: SPELL_COLORS.cleave, intensity: 4, size: 0.14, life: 0.55, speed: 3.5, gravity: 4 });
-        this.sparks.emit({ count: 8, pos: c, spread: p.radius * 0.6, color: '#ffe6b0', color2: '#ffb36b', intensity: 3, size: 0.06, life: 0.8, speed: 5, gravity: 9, drag: 0.8 });
-        this.dust.emit({ count: 5, pos: c, spread: p.radius, color: '#d8ccb4', color2: '#b9ab92', size: 1.2, life: 1.8, speed: 0.8, grow: 2 });
-      }
-    }
-    for (const b2 of touched) this.destructibles.activateBuilding(b2);
-    if (touched.size) this.splitApart(plane, touched);
-    if (count) {
-      this.sfx.crack(Math.min(2, count / 4));
-      this.shake = Math.min(0.6, this.shake + 0.15);
-      this.post.kick(0.15);
-    }
-    this.slices += count;
-    return count;
-  }
-
-  /**
-   * Makes a cut read clearly: on a slanted cut everything above the plane slides down the
-   * slope; on a steep cut the two sides lean apart.
-   */
-  private splitApart(plane: THREE.Plane, buildings: Set<number>) {
-    const nUp = plane.normal.y >= 0 ? plane.normal.clone() : plane.normal.clone().negate();
-    const flatness = nUp.y; // 1 = horizontal cut, 0 = vertical cut
-    const down = new THREE.Vector3(0, -1, 0);
-    const downhill = down.clone().addScaledVector(nUp, -down.dot(nUp));
-    if (downhill.lengthSq() > 1e-6) downhill.normalize();
-    const pl = new THREE.Plane(nUp, plane.normal.y >= 0 ? plane.constant : -plane.constant);
-    const up = new THREE.Vector3(0, 1, 0);
-    for (const p of this.destructibles.pieces.values()) {
-      if (!buildings.has(p.building) || p.frozen || !p.dynamic) continue;
-      const side = pl.distanceToPoint(p.mesh.position);
-      const v = p.body.linvel();
-      if (flatness > 0.3) {
-        if (side <= 0) continue;
-        const k = 1.4 + 3.2 * Math.sqrt(1 - flatness * flatness);
-        p.body.setLinvel({ x: v.x + downhill.x * k, y: v.y + downhill.y * k, z: v.z + downhill.z * k }, true);
-      } else {
-        const s = Math.sign(side) || 1;
-        const n = pl.normal.clone().multiplyScalar(s);
-        p.body.setLinvel({ x: v.x + n.x * 1.1, y: v.y, z: v.z + n.z * 1.1 }, true);
-        const axis = new THREE.Vector3().crossVectors(up, n).multiplyScalar(-0.6 * Math.min(1, p.mesh.position.y / 6));
-        const w = p.body.angvel();
-        p.body.setAngvel({ x: w.x - axis.x, y: w.y, z: w.z - axis.z }, true);
-      }
-    }
-  }
-
-  // ---------------------------------------------------------------- fireball
-
-  launchFireball(origin: THREE.Vector3, dir: THREE.Vector3) {
-    const mesh = makeFireballMesh();
-    mesh.position.copy(origin);
-    this.scene.add(mesh);
-    this.fireballs.push({ mesh, vel: dir.clone().multiplyScalar(34), age: 0, traveled: 0 });
-    this.sfx.fireLaunch();
-  }
-
-  private updateFireballs(dt: number) {
-    // One light for all fire (lights are never added during play: that recompiles every
-    // material). It rides the newest fireball, then flares at the explosion and decays.
-    const f0 = this.fireballs[this.fireballs.length - 1];
-    if (f0 && this.flash.intensity < 8) {
-      this.flash.position.copy(f0.mesh.position);
-      this.flash.intensity = 8;
-    }
-    for (const f of [...this.fireballs]) {
-      f.age += dt;
-      const step = f.vel.clone().multiplyScalar(dt);
-      const len = step.length();
-      this.raycaster.set(f.mesh.position, step.clone().normalize());
-      this.raycaster.far = len + 0.3;
-      const hits = this.raycaster.intersectObjects(this.destructibles.meshes(), false);
-      let at: THREE.Vector3 | null = hits.length ? hits[0].point.clone() : null;
-      f.mesh.position.add(step);
-      f.traveled += len;
-      const gp = f.mesh.position;
-      if (!at && gp.y < groundHeight(gp.x, gp.z) + 0.2) at = gp.clone();
-      const back = f.vel.clone().multiplyScalar(-0.05);
-      this.flames.emit({ count: 3, pos: gp, spread: 0.3, color: '#fff0b0', color2: '#ffb347', endColor: '#c2300a', intensity: 2, size: 0.7, life: 0.32, speed: 0.6, vel: back, grow: 0.8 });
-      this.sparks.emit({ count: 2, pos: gp, spread: 0.3, color: '#ffcf6b', color2: '#ff6a1a', intensity: 3.5, size: 0.08, life: 0.7, speed: 1.2, gravity: 2, vel: back });
-      if (Math.random() < 0.5) this.smoke.emit({ count: 1, pos: gp, spread: 0.2, color: '#5a5048', color2: '#7a7066', size: 0.6, life: 1.2, speed: 0.3, grow: 2.5, gravity: -0.5 });
-      if (at || f.traveled > 160 || f.age > 6) {
-        this.scene.remove(f.mesh);
-        f.mesh.traverse((o) => {
-          const m = o as THREE.Mesh;
-          m.geometry?.dispose();
-          (m.material as THREE.Material | undefined)?.dispose();
-        });
-        this.fireballs.splice(this.fireballs.indexOf(f), 1);
-        if (at) this.explode(at);
-      }
-    }
-  }
-
-  explode(at: THREE.Vector3, radius = 6.5) {
-    this.explosions++;
-    this.sfx.explosion();
-    this.shake = Math.min(1, this.shake + 0.55);
-    this.flash.position.copy(at).add(new THREE.Vector3(0, 1, 0));
-    this.flash.intensity = 30;
-    this.post.kick(0.4);
-    this.post.flashColor(0.07, 0.04, 0.01);
-    // Fire burst, hot core, embers, smoke column, ground shockwave.
-    this.flames.emit({ count: 30, pos: at, spread: 1.2, color: '#ffc867', color2: '#ff7a22', endColor: '#5a1204', intensity: 1.25, size: 1.5, life: 0.65, speed: 6.5, drag: 3.5, grow: 1.4 });
-    this.sparks.emit({ count: 50, pos: at, spread: 0.6, color: '#ffe08a', color2: '#ff6a1a', intensity: 1.8, size: 0.3, life: 0.4, speed: 10, drag: 4 });
-    this.sparks.emit({ count: 70, pos: at, spread: 0.5, color: '#ffcf6b', color2: '#ff3d00', intensity: 3, size: 0.1, life: 1.8, speed: 13, gravity: 9, drag: 0.6 });
-    this.smoke.emit({ count: 20, pos: at.clone().add(new THREE.Vector3(0, 0.6, 0)), spread: 1.6, color: '#3a332e', color2: '#6d645b', size: 2.4, life: 3.2, speed: 2.2, gravity: -0.9, drag: 1.4, grow: 2.6 });
-    this.dust.emit({ count: 20, pos: at, spread: 2.2, color: '#9a8c7c', color2: '#c4b59c', size: 1.8, life: 2.0, speed: 3.5, gravity: 1.5, drag: 1.8, grow: 1.8 });
-    const sw = new Shockwave(new THREE.Vector3(at.x, Math.max(at.y - 0.5, groundHeight(at.x, at.z)), at.z), radius * 1.5);
-    this.shockwaves.push(sw);
-    this.scene.add(sw.mesh);
-
-    const near = [...this.destructibles.pieces.values()].filter((p) => p.dieAt === Infinity && p.mesh.position.distanceTo(at) < radius + p.radius);
-    const touched = new Set<number>();
-    for (const p of near) {
-      if (!this.destructibles.pieces.has(p.id)) continue;
-      const d = p.mesh.position.distanceTo(at);
-      if (p.frozen) {
-        this.shatterPiece(p, at);
-        continue;
-      }
-      touched.add(p.building);
-      let parts = [p];
-      // Fracture what is close to the blast.
-      if (d < 2.6 + p.radius * 0.5 && p.radius > 0.35) {
-        const rnd = () => Math.random() * 2 - 1;
-        const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(rnd(), rnd(), rnd()).normalize(), p.mesh.position.clone().lerp(at, 0.3));
-        const split = this.destructibles.slicePiece(p, plane, { forceDynamic: true, separate: 1 });
-        if (split.length) parts = split;
-        else if (!this.destructibles.pieces.has(p.id)) parts = [];
-      }
-      for (const q of parts) {
-        this.destructibles.makeDynamic(q);
-        const dir = q.mesh.position.clone().sub(at);
-        const dist = Math.max(0.5, dir.length());
-        dir.normalize();
-        dir.y += 0.6;
-        const falloff = Math.max(0, 1 - dist / (radius + q.radius));
-        const mass = q.body.mass();
-        q.body.applyImpulse({ x: dir.x * 16 * mass * falloff, y: dir.y * 16 * mass * falloff, z: dir.z * 16 * mass * falloff }, true);
-        q.body.applyTorqueImpulse({ x: (Math.random() - 0.5) * mass * 3, y: (Math.random() - 0.5) * mass * 3, z: (Math.random() - 0.5) * mass * 3 }, true);
-      }
-    }
-    for (const b of touched) this.destructibles.activateBuilding(b);
-  }
-
-  // ---------------------------------------------------------------- frost
-
-  releaseFrost(origin: THREE.Vector3, dir: THREE.Vector3, power: number) {
-    const angle = 0.16 + 0.2 * power;
-    const range = 30 + 50 * power;
-    const wave = new FrostWave(origin, dir.clone().normalize(), range, angle);
-    this.scene.add(wave.mesh);
-    this.waves.push({ wave, frozen: new Set(), last: 0 });
-    this.sfx.frost();
-    this.freezes++;
-  }
-
-  private updateWaves(dt: number) {
-    for (const w of [...this.waves]) {
-      const d = w.wave.update(dt);
-      const { origin, dir, angle, range } = w.wave;
-      const front = w.wave.mesh.position;
-      const r = Math.tan(angle) * d;
-      // Nothing right in front of the eye: puffs there would fill the screen.
-      for (let i = 0; i < (d > 4 ? 4 : 0); i++) {
-        const off = new THREE.Vector3((Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2).multiplyScalar(r * 0.7);
-        this.ice.emit({ count: 1, pos: front.clone().add(off), spread: 0.2, color: '#dff6ff', color2: '#7fd0ff', intensity: 1.6, size: 0.26 + d * 0.01, life: 0.8, speed: 0.4, gravity: 0.5 });
-      }
-      if (d > 12 && Math.random() < 0.6) this.mist.emit({ count: 2, pos: front, spread: r, color: '#d8f0ff', color2: '#a9d8f5', size: 1.0 + d * 0.03, life: 1.6, speed: 0.5, grow: 1.6, drag: 2 });
-      for (const p of this.destructibles.pieces.values()) {
-        if (p.frozen || w.frozen.has(p.id) || p.dieAt < Infinity) continue;
-        const rel = p.mesh.position.clone().sub(origin);
-        const along = rel.dot(dir);
-        if (along < w.last - p.radius || along > d + p.radius) continue;
-        const off = rel.addScaledVector(dir, -along).length();
-        if (off > Math.tan(angle) * Math.max(along, 1) + p.radius) continue;
-        w.frozen.add(p.id);
-        this.destructibles.freeze(p);
-        this.ice.emit({ count: 5, pos: p.mesh.position, spread: p.radius, color: '#ffffff', color2: '#9fe0ff', intensity: 3, size: 0.22, life: 1.0, speed: 0.6 });
-        if (Math.random() < 0.3) this.mist.emit({ count: 1, pos: p.mesh.position, spread: p.radius, color: '#e6f6ff', size: p.radius * 2, life: 2.2, speed: 0.2, grow: 1.2 });
-      }
-      w.last = d;
-      if (d > range) {
-        this.scene.remove(w.wave.mesh);
-        w.wave.dispose();
-        this.waves.splice(this.waves.indexOf(w), 1);
-      }
-    }
+  groundHeight(x: number, z: number) {
+    return groundHeight(x, z);
   }
 
   private shatterFxFrame = -1;
   private shatterFxCount = 0;
 
-  private shatterPiece(p: Piece, from: THREE.Vector3) {
+  shatterPiece(p: Piece, from: THREE.Vector3) {
     const pos = p.mesh.position.clone();
     this.destructibles.shatter(p, from, 7);
-    this.shatters++;
+    this.stats.shatters++;
     // One blast can shatter dozens of frozen pieces in a frame; full effects for the first
     // few only, or the overlapping glints and mist white out the screen.
     if (this.shatterFxFrame !== this.frameNo) {
       this.shatterFxFrame = this.frameNo;
       this.shatterFxCount = 0;
     }
+    const { sparks, ice, mist } = this.fx;
     if (++this.shatterFxCount > 6) {
-      if (Math.random() < 0.25) this.ice.emit({ count: 3, pos, spread: p.radius, color: '#ffffff', color2: '#cfefff', intensity: 3, size: 0.25, life: 0.6, speed: 2, gravity: 2 });
+      if (Math.random() < 0.25) ice.emit({ count: 3, pos, spread: p.radius, color: '#ffffff', color2: '#cfefff', intensity: 3, size: 0.25, life: 0.6, speed: 2, gravity: 2 });
       return;
     }
     this.sfx.shatter();
-    this.sparks.emit({ count: 26, pos, spread: p.radius, color: '#ffffff', color2: '#8fdcff', intensity: 3, size: 0.16, life: 0.9, speed: 4.5, gravity: 7 });
-    this.ice.emit({ count: 10, pos, spread: p.radius * 1.4, color: '#ffffff', color2: '#cfefff', intensity: 3, size: 0.3, life: 0.7, speed: 2.5, gravity: 2 });
-    this.mist.emit({ count: 3, pos, spread: p.radius, color: '#e6f6ff', size: p.radius * 2.2, life: 1.8, speed: 0.6, grow: 1.6 });
+    sparks.emit({ count: 26, pos, spread: p.radius, color: '#ffffff', color2: '#8fdcff', intensity: 3, size: 0.16, life: 0.9, speed: 4.5, gravity: 7 });
+    ice.emit({ count: 10, pos, spread: p.radius * 1.4, color: '#ffffff', color2: '#cfefff', intensity: 3, size: 0.3, life: 0.7, speed: 2.5, gravity: 2 });
+    mist.emit({ count: 3, pos, spread: p.radius, color: '#e6f6ff', size: p.radius * 2.2, life: 1.8, speed: 0.6, grow: 1.6 });
     this.post.kick(0.22);
   }
 
