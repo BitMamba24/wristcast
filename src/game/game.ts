@@ -501,13 +501,14 @@ export class Game {
   }
 
   /** Feeds a synthetic hand (used by tests and the debug hook). */
-  injectHand(image: Vec3[] | null, world: Vec3[] | null) {
-    this.injected = image && world ? { image, world, handedness: 'Right', time: performance.now() } : null;
+  injectHand(image: Vec3[] | null, world: Vec3[] | null, handedness = 'Right') {
+    this.injected = image && world ? { image, world, handedness, time: performance.now() } : null;
   }
 
   // ---------------------------------------------------------------- mouse
 
   pointerDown(ndc: THREE.Vector2) {
+    this.destructibles.snap(); // input arrives between frames, on interpolated poses
     this.sfx.unlock();
     if (this.spell === 'cleave') this.beginStroke(ndc, 'mouse');
     else if (this.spell === 'fireball') {
@@ -525,6 +526,7 @@ export class Game {
   }
 
   pointerUp(ndc: THREE.Vector2) {
+    this.destructibles.snap();
     if (this.stroke?.source === 'mouse') this.releaseStroke();
     if (this.charging === 'mouse') {
       const origin = this.camera.position.clone().add(this.rayDir(new THREE.Vector2(0.35, -0.45)).multiplyScalar(1.2));

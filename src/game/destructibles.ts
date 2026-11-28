@@ -35,6 +35,8 @@ export interface Piece {
   prevQuat: THREE.Quaternion;
   curPos: THREE.Vector3;
   curQuat: THREE.Quaternion;
+  /** Decorations (windows, trims) hang on a wall piece and stay fixed until it moves. */
+  supportId: number | null;
 }
 
 export interface BuildingDef {
@@ -85,7 +87,7 @@ export class Destructibles {
   }
 
   /** Adds a fixed building piece from world-space points. */
-  addStatic(points: THREE.Vector3[], color: THREE.ColorRepresentation, inner: THREE.ColorRepresentation, building: number, layer: number = LAYER.plaster, bevel = 0.045) {
+  addStatic(points: THREE.Vector3[], color: THREE.ColorRepresentation, inner: THREE.ColorRepresentation, building: number, layer: number = LAYER.plaster, bevel = 0.045, anchored = false) {
     const hull = buildHull(bevelPoints(points, bevel)) ?? buildHull(points);
     if (!hull) return;
     const local = hull.vertices.map((v) => v.clone().sub(hull.centroid));
@@ -95,6 +97,20 @@ export class Destructibles {
     if (p) {
       this.totalVolume += hull.volume;
       this.buildingVolume[building] += hull.volume;
+      if (anchored) {
+        // Hang it on the nearest structural piece of the same building.
+        let best: Piece | null = null;
+        let bd = Infinity;
+        for (const q of this.pieces.values()) {
+          if (q === p || q.building !== building || q.supportId !== null) continue;
+          const dd = q.mesh.position.distanceTo(p.mesh.position) - q.radius;
+          if (dd < bd) {
+            bd = dd;
+            best = q;
+          }
+        }
+        p.supportId = best ? best.id : null;
+      }
     }
   }
 
@@ -145,6 +161,7 @@ export class Destructibles {
       frozen: false, dieAt: Infinity,
       spawnPos: pos.clone(), spawnQuat: quat.clone(), dynamic, layer, rest,
       prevPos: pos.clone(), prevQuat: quat.clone(), curPos: pos.clone(), curQuat: quat.clone(),
+      supportId: null,
     };
     this.pieces.set(id, piece);
     return piece;
@@ -155,11 +172,12 @@ export class Destructibles {
     if (!def || def.active) return;
     def.active = true;
     for (const p of this.pieces.values()) {
-      if (p.building === b && !p.dynamic && !p.frozen) this.makeDynamic(p);
+      if (p.building === b && !p.dynamic && !p.frozen && p.supportId === null) this.makeDynamic(p);
     }
   }
 
   makeDynamic(p: Piece) {
+    p.supportId = null;
     if (p.dynamic) return;
     p.dynamic = true;
     p.prevPos.copy(p.mesh.position);
@@ -299,6 +317,12 @@ export class Destructibles {
     this.time += dt;
     this.world.timestep = dt;
     this.world.step();
+    // Decorations let go once the wall they hang on moves, breaks or is gone.
+    for (const p of this.pieces.values()) {
+      if (p.supportId === null || p.dynamic || p.frozen) continue;
+      const s = this.pieces.get(p.supportId);
+      if (!s || (s.dynamic && (s.mesh.position.distanceTo(s.spawnPos) > 0.6 || s.mesh.quaternion.angleTo(s.spawnQuat) > 0.2))) this.makeDynamic(p);
+    }
     for (const p of [...this.pieces.values()]) {
       if (p.dynamic && !p.frozen) {
         const t = p.body.translation();

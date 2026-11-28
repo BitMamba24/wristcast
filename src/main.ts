@@ -303,10 +303,13 @@ window.__wristcast = {
     tracker: tracker ? { frames: tracker.frames, delegate: tracker.delegate, detectMs: tracker.detectMs, hand: !!tracker.latest } : null,
   }),
   /** Feed a synthetic hand pose into the real gesture pipeline (cx, cy: image coords 0..1). */
-  inject: (pose: PoseName, cx = 0.5, cy = 0.55, size = 0.18, seed = 1) => {
+  inject: (pose: PoseName, cx = 0.5, cy = 0.55, size = 0.18, seed = 1, left = false) => {
     if (!(pose in POSES)) throw new Error(`unknown pose ${pose}`);
-    const world = synthHand(pose, { seed, maxRotation: 0.15, noise: 0.005 });
-    game.injectHand(toImageSpace(world, cx, cy, size), world);
+    const right = synthHand(pose, { seed, maxRotation: 0.15, noise: 0.005 });
+    // A left hand is the mirror image of a right one. The label is left at 'Right' on purpose:
+    // the hand's own geometry has to win.
+    const world = left ? right.map((p) => ({ x: -p.x, y: p.y, z: p.z })) : right;
+    game.injectHand(toImageSpace(world, cx, cy, size), world, 'Right');
     drawSkeleton(toImageSpace(world, cx, cy, size));
   },
   clearHand: () => {
@@ -314,6 +317,37 @@ window.__wristcast = {
     drawSkeleton(null);
   },
   building: (name: string) => game.buildingScreen(name),
+  /** Cut pieces: cut faces must use the broken layer (4), outer faces keep the parent's. */
+  cutFaces: () => {
+    let cut = 0;
+    let bad = 0;
+    for (const p of game.destructibles.pieces.values()) {
+      if (!p.cuts.length) continue;
+      cut++;
+      const layers = new Set(Array.from((p.mesh.geometry.getAttribute('aLayer') as THREE.BufferAttribute).array as Float32Array));
+      if (!layers.has(4) || (p.layer !== 4 && p.layer !== 6 && !layers.has(p.layer))) bad++;
+    }
+    return { cut, bad };
+  },
+  /** Wakes a building without hitting it, waits, reports how far its pieces drifted. */
+  settle: async (name: string, ms = 1500) => {
+    const d = game.destructibles;
+    const def = d.buildings.find((b) => b.name === name);
+    if (!def) return null;
+    const start = new Map([...d.pieces.values()].filter((p) => p.building === def.id).map((p) => [p.id, p.mesh.position.clone()]));
+    d.activateBuilding(def.id);
+    await new Promise((r) => setTimeout(r, ms));
+    let max = 0;
+    let glass = 0;
+    for (const p of d.pieces.values()) {
+      const s = start.get(p.id);
+      if (!s) continue;
+      const m = p.mesh.position.distanceTo(s);
+      max = Math.max(max, m);
+      if (p.layer === 6) glass = Math.max(glass, m);
+    }
+    return { max: Math.round(max * 100) / 100, glass: Math.round(glass * 100) / 100 };
+  },
   enter: (m: 'camera' | 'mouse') => enterGame(m),
   setQuality: (q: 'low' | 'medium' | 'high') => {
     game.setQuality(q);

@@ -127,9 +127,34 @@ export function solveHand(bind: BindPose, lm: THREE.Vector3[], out: RigSolution 
   return out;
 }
 
-/** Chirality from MediaPipe's label. MediaPipe assumes a mirrored (selfie) image; the
- * tracker feeds it the raw, unmirrored webcam frame, so its labels are swapped. The tracker
- * already converts to the physical hand, so this just reads it. */
-export function isRightHand(handedness: string) {
+/**
+ * Chirality from the landmarks' own geometry: fingers (and the thumb) bend toward the palm,
+ * and which side of the palm frame that is flips between a left and a right hand.
+ * Returns a score in palm lengths: clearly negative = right hand, clearly positive = left.
+ * Near zero (a flat, hyper-extended hand) it says nothing. Input in the game's camera frame.
+ */
+export function chiralityScore(lm: THREE.Vector3[]) {
+  const x = new THREE.Vector3().subVectors(lm[17], lm[5]).normalize();
+  const y = new THREE.Vector3().addVectors(lm[5], lm[17]).multiplyScalar(0.5).sub(lm[0]);
+  y.addScaledVector(x, -y.dot(x)).normalize();
+  const z = new THREE.Vector3().crossVectors(x, y);
+  const palm = Math.max(lm[9].distanceTo(lm[0]), 1e-6);
+  let s = 0;
+  for (const [m, t] of [[5, 8], [9, 12], [13, 16], [17, 20]]) s += _v.subVectors(lm[t], lm[m]).dot(z);
+  s += _v.subVectors(lm[4], lm[0]).dot(z);
+  return s / palm;
+}
+
+/**
+ * Right or left hand. Geometry decides when it is clear; otherwise the tracker's label
+ * (MediaPipe labels as if the image were mirrored; the tracker already swaps it back to
+ * the physical hand).
+ */
+export function isRightHand(handedness: string, lm?: THREE.Vector3[]) {
+  if (lm) {
+    const s = chiralityScore(lm);
+    if (s < -0.3) return true;
+    if (s > 0.3) return false;
+  }
   return handedness !== 'Left';
 }

@@ -179,5 +179,7 @@ html, body {
   #fps { top: 100px; }
   #sound { top: 128px; }
   #quality { top: 160px; }
+  #mouse-card { padding: 10px 12px; gap: 3px; font-size: 11px; line-height: 1.3; }
+  #mouse-card strong { font-size: 13px; margin-bottom: 2px; }
 }
 .credits { font-size: 11px; color: var(--muted); opacity: 0.75; margin: 10px 0 0; line-height: 1.45; }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import bindJson from './fixtures/hand-bind.json';
-import { BONE_CHILD, BONE_LANDMARK, BONE_NAMES, boneIndex, solveHand, type BindPose } from '../src/game/handRig';
+import { BONE_CHILD, BONE_LANDMARK, BONE_NAMES, boneIndex, chiralityScore, isRightHand, solveHand, type BindPose } from '../src/game/handRig';
 import { POSES, synthHand, type PoseName } from '../src/tracking/synth';
 
 const raw = bindJson as Record<string, { p: number[]; q: number[] }>;
@@ -50,5 +50,27 @@ describe('hand rig solver', () => {
     const i = sol.pos[boneIndex('index-finger-phalanx-proximal')].clone().multiplyScalar(sol.scale);
     const p = sol.pos[boneIndex('pinky-finger-phalanx-proximal')].clone().multiplyScalar(sol.scale);
     expect(t.distanceTo(i)).toBeLessThan(t.distanceTo(p));
+  });
+
+  it('tells a right hand from a left hand by geometry, whatever the label says', () => {
+    for (const pose of Object.keys(POSES) as PoseName[]) {
+      for (let seed = 1; seed <= 6; seed++) {
+        const right = toGame(synthHand(pose, { seed, maxRotation: 0.4, noise: 0.01 }));
+        const left = right.map((p) => new THREE.Vector3(-p.x, p.y, p.z)); // mirror image
+        expect(chiralityScore(right), `${pose} right`).toBeLessThan(-0.3);
+        expect(chiralityScore(left), `${pose} left`).toBeGreaterThan(0.3);
+        expect(isRightHand('Left', right)).toBe(true);
+        expect(isRightHand('Right', left)).toBe(false);
+      }
+    }
+  });
+
+  it('solves a mirrored (left) hand once mirrored back, with no inside-out palm', () => {
+    const right = toGame(synthHand('point', { seed: 2, maxRotation: 0.3, noise: 0 }));
+    const left = right.map((p) => new THREE.Vector3(-p.x, p.y, p.z));
+    // hand3d mirrors left-hand landmarks into right-hand space before solving.
+    const sol = solveHand(bind, left.map((p) => new THREE.Vector3(-p.x, p.y, p.z)));
+    const tip = sol.pos[boneIndex('index-finger-tip')].clone().multiplyScalar(sol.scale).sub(right[0]);
+    expect(deg(tip, right[8].clone().sub(right[0]))).toBeLessThan(20);
   });
 });

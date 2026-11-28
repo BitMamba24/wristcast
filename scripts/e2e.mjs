@@ -95,6 +95,8 @@ await sleep(700);
 await shot('03-cleave.jpg');
 s = await state();
 check(s.slices > 0, `cleave sliced the tower (${s.slices} pieces cut)`);
+const cf = await page.evaluate(() => window.__wristcast.cutFaces());
+check(cf.cut > 0 && cf.bad === 0, `cut pieces get the broken-stone face and keep their texture (${cf.cut} cut, ${cf.bad} wrong)`);
 await sleep(1500);
 s = await state();
 check(s.destruction > 0, `destruction rises after the cut (${s.destruction}%)`);
@@ -189,6 +191,16 @@ await page.keyboard.press('r');
 await sleep(800);
 s = await state();
 check(s.pieces === initialPieces, `R rebuilds the village (${s.pieces} pieces)`);
+// A woken building that nobody hit must stay standing: overlapping parts (windows, beams)
+// would be pushed out by the physics and fly off.
+for (const name of ['Cottage', 'Tower', 'Blue cottage']) {
+  const st = await page.evaluate((n) => window.__wristcast.settle(n), name);
+  // Windows hang on walls and must stay put; tall stacks may settle a little (the tower's
+  // battlements wobble, as they did before this check existed: 5.3 m then, under 2 m now).
+  check(st && st.glass < 0.3 && st.max < 2, `${name} stands when woken: windows stay on (${st?.glass} m), max drift ${st?.max} m`);
+}
+await page.keyboard.press('r');
+await sleep(600);
 check(s.destruction === 0, `destruction resets (${s.destruction}%)`);
 check(s.errors.length === 0, `no errors inside the game loop (${s.errors.length})`);
 

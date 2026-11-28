@@ -81,9 +81,17 @@ async function strip(url: string): Promise<Uint8ClampedArray> {
   c.width = bmp.width;
   c.height = bmp.height;
   const g = c.getContext('2d', { willReadFrequently: true })!;
-  g.drawImage(bmp, 0, 0);
+  // The strip is laid out top to bottom: layer i is rows [i*512, (i+1)*512). Canvas row 0 is
+  // the image top, but texture row 0 is v = 0 (bottom), so flip each layer in place; else
+  // roof tiles overlap upward and normal-map green points the wrong way.
+  for (let l = 0; l * SIZE < c.height; l++) {
+    g.save();
+    g.translate(0, (l + 1) * SIZE);
+    g.scale(1, -1);
+    g.drawImage(bmp, 0, l * SIZE, c.width, SIZE, 0, 0, c.width, SIZE);
+    g.restore();
+  }
   bmp.close();
-  // The strip is laid out top to bottom: layer i is rows [i*512, (i+1)*512).
   return g.getImageData(0, 0, c.width, c.height).data;
 }
 

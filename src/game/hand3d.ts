@@ -63,6 +63,7 @@ export class Hand3D {
   private dispQuat = BONE_NAMES.map(() => new THREE.Quaternion());
   private dispScale = 1;
   private snapNext = true;
+  private wasVisible = false;
   visibleTarget = false;
   spellColor = new THREE.Color('#c9a8ff');
   charge = 0;
@@ -215,7 +216,7 @@ export class Hand3D {
     this.visibleTarget = true;
     if (this.rig) {
       // Change chirality only after it holds for a few frames (the label can flicker).
-      const want = isRightHand(handedness) ? 1 : -1;
+      const want = isRightHand(handedness, this.joints) ? 1 : -1;
       if (want !== this.mirror) {
         if (++this.chiralityVotes > 6) {
           this.mirror = want;
@@ -252,6 +253,9 @@ export class Hand3D {
   }
 
   update(dt: number) {
+    // A hand that reappears jumps to its new pose instead of sliding in from the old one.
+    if (this.visibleTarget && !this.wasVisible) this.snapNext = true;
+    this.wasVisible = this.visibleTarget && this.opacity > 0.02;
     const target = this.visibleTarget ? 1 : 0;
     this.opacity += (target - this.opacity) * Math.min(1, dt * 10);
     this.group.visible = this.opacity > 0.02;
