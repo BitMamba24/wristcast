@@ -167,13 +167,14 @@ export class Tornado implements Spell {
       t.fire?.setPos(t.pos);
       ctx.flash.color.set('#ff8a3a');
       ctx.flash.position.set(t.pos.x, t.pos.y + 3, t.pos.z);
-      ctx.flash.intensity = Math.max(ctx.flash.intensity, 26 * k);
+      ctx.flash.intensity = Math.max(ctx.flash.intensity, 11 * k);
       ctx.flash.distance = 40;
       ctx.grass.burn(t.pos.x, t.pos.z, 2.8 * k + 0.4);
 
       // Fire spiralling up the column, embers flung off, smoke at the top, dust at the foot.
       for (let i = 0; i < 3; i++) {
-        const y = Math.random() * HEIGHT * 0.8;
+        // Not at the foot, where the column is narrow and the puffs would pile up into a white blob.
+        const y = 1.6 + Math.random() * HEIGHT * 0.7;
         const r = (0.5 + (y / HEIGHT) * 2.6) * k;
         const a = t.t * 8 + i * 1.26 + y * 0.6;
         tmp.set(t.pos.x + Math.cos(a) * r + Math.sin(y * 0.55 + t.t * 3.1) * 1.1 * (y / HEIGHT), t.pos.y + y, t.pos.z + Math.sin(a) * r + Math.cos(y * 0.47 + t.t * 2.6) * 1.1 * (y / HEIGHT));

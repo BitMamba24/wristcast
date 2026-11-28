@@ -199,9 +199,10 @@ export class Hand3D {
    * world landmarks (metres). The palm centre goes where the hand is in the (mirrored)
    * webcam frame; the shape comes from the world landmarks.
    */
-  setLandmarks(image: Vec3[], world: Vec3[], camera: THREE.PerspectiveCamera, aspectVideo: number, handedness = 'Right') {
+  setLandmarks(image: Vec3[], world: Vec3[], camera: THREE.PerspectiveCamera, aspectVideo: number, handedness = 'Right', at?: { x: number; y: number }) {
     const pc = palmCenter(image);
-    const ndc = imageToNdc(pc.x, pc.y);
+    // The game decides where on screen the palm goes (below the aim reticle).
+    const ndc = at ?? imageToNdc(pc.x, pc.y);
     // Apparent palm size drives depth: a closer hand looks bigger and sits closer.
     const size = Math.hypot((image[9].x - image[0].x) * aspectVideo, image[9].y - image[0].y);
     const depth = THREE.MathUtils.clamp(0.62 * (0.17 / Math.max(size, 0.02)), 0.45, 0.95);

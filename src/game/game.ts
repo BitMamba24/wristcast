@@ -19,7 +19,7 @@ import { Player, type MoveInput } from './player';
 import { Debris, DEBRIS_MAX } from './debris';
 import { Monster, Monsters, type MonsterDeps } from './monsters';
 import type { MonsterKind } from './monsterAI';
-import { AimSmoother, anglesToward, applyLook, clampPitch, edgeTurn, forward, handAimNdc, rayFromNdc } from './aim';
+import { AimSmoother, anglesToward, applyLook, clampPitch, edgeTurn, forward, handAimNdc, handScreenNdc, marchHeight, rayFromNdc } from './aim';
 import { GRID, lakeDistance, rapierHeights, riverDistance, smooth, WORLD_SIZE } from './world/heightmap';
 import { GestureRecognizer, PushDetector, type RecognizerState, type Vec3 } from '../tracking/gestures';
 import { OneEuroPoints } from '../tracking/oneEuro';
@@ -92,7 +92,7 @@ class GroundMarker {
   }
 }
 
-const STAT_KEYS = ['slices', 'cuts', 'explosions', 'freezes', 'shatters', 'fireballs', 'casts', 'meteors', 'singularities', 'tornadoes', 'growths', 'consumed', 'kills', 'kills_golem', 'kills_wisp', 'kills_shaman', 'damageDealt', 'damageTaken', 'monstersFrozen'];
+const STAT_KEYS = ['slices', 'cuts', 'explosions', 'freezes', 'shatters', 'fireballs', 'casts', 'meteors', 'singularities', 'tornadoes', 'growths', 'consumed', 'kills', 'kills_golem', 'kills_wisp', 'kills_shaman', 'damageDealt', 'damageTaken', 'monstersFrozen', 'thawed', 'mended'];
 
 export class Game implements SpellContext {
   readonly renderer: THREE.WebGLRenderer;
@@ -495,7 +495,7 @@ export class Game implements SpellContext {
     if (this.handAiming) {
       // Nearer than the hand can be (0.45 m), so the orb is drawn over the fingers.
       const d = 0.4, th = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
-      orbTarget = new THREE.Vector3(this.aimNdc.x * d * th * this.camera.aspect, (this.aimNdc.y - 0.1) * d * th, -d);
+      orbTarget = new THREE.Vector3(this.aimNdc.x * d * th * this.camera.aspect, (this.aimNdc.y - 0.06) * d * th, -d);
     }
     this.staff.visible = !pl.dead;
     this.staff.update(dt, { time: this.time, charge: this.charging ? this.charge : 0, sway: pl.sway, speed: pl.speed, turn: this.turnRate, orbTarget, followScale: 0.4 }, this.fx);
@@ -545,11 +545,11 @@ export class Game implements SpellContext {
       const img = this.imgFilter.filter(frame.image, fdt);
       const world = this.worldFilter.filter(frame.world, fdt);
       state = this.recognizer.update(world, now);
-      this.hand.setLandmarks(img, world, this.camera, this.videoAspect, frame.handedness);
-      // The reticle follows the hand.
-      const target = handAimNdc(img, this.videoAspect);
+      // The reticle follows the hand; the hand is drawn just below it.
+      const target = handAimNdc(img);
       this.aimSmooth.update(target.x, target.y, fdt);
       this.aimNdc.set(this.aimSmooth.x, this.aimSmooth.y);
+      this.hand.setLandmarks(img, world, this.camera, this.videoAspect, frame.handedness, handScreenNdc(this.aimNdc));
       this.handAiming = true;
       this.applyGesture(state, img, now);
     } else {
@@ -678,6 +678,14 @@ export class Game implements SpellContext {
     if (hit) {
       dist = hit.timeOfImpact;
       solid = true;
+    } else {
+      // The physics query can miss for a frame while bodies are being added or removed
+      // (a reset, a blast throwing rubble). The terrain itself is always known.
+      const t = marchHeight(a.eye, a.dir, (x, z) => this.groundHeight(x, z), 400);
+      if (t !== null) {
+        dist = t;
+        solid = true;
+      }
     }
     this.aimTarget = null;
     for (const m of this.monsterMgr.list) {
@@ -727,6 +735,9 @@ export class Game implements SpellContext {
   /** Mouse moved by (dx, dy) pixels while looking. */
   look(dx: number, dy: number) {
     if (this.player.dead) return;
+    // Some browsers report one enormous jump when the pointer lock starts or the window
+    // regains focus. No hand moves a mouse 400 px between two events.
+    if (Math.abs(dx) > 400 || Math.abs(dy) > 400) return;
     if (this.strokeSource === 'mouse') {
       // Drawing a cut: the mouse moves the blade, not the view.
       const h = this.canvas.clientHeight || 800;

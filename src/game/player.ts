@@ -52,6 +52,12 @@ export class Player {
   private controller!: RAPIER.KinematicCharacterController;
   private bob = 0;
   private landKick = 0;
+  /**
+   * Where the capsule's centre is now. The physics body only moves on a physics step (60 Hz),
+   * so on a 120 Hz display its translation is stale every other frame; reading it back would
+   * halve the walking speed.
+   */
+  private center = new THREE.Vector3();
   onDeath?: () => void;
   onRespawn?: () => void;
   onHurt?: (amount: number) => void;
@@ -75,9 +81,9 @@ export class Player {
     this.pos.set(x, this.ground(x, z) + 0.02, z);
     this.vel.set(0, 0, 0);
     this.view = { yaw, pitch };
-    const c = { x, y: this.pos.y + HALF_HEIGHT + RADIUS, z };
-    this.body.setTranslation(c, true);
-    this.body.setNextKinematicTranslation(c);
+    this.center.set(x, this.pos.y + HALF_HEIGHT + RADIUS, z);
+    this.body.setTranslation(this.center, true);
+    this.body.setNextKinematicTranslation(this.center);
   }
 
   eye(out = new THREE.Vector3()) {
@@ -134,7 +140,7 @@ export class Player {
     const wasGrounded = this.grounded;
     const fallSpeed = -this.vel.y;
     this.grounded = this.controller.computedGrounded();
-    const t = this.body.translation();
+    const t = { x: this.center.x, y: this.center.y, z: this.center.z };
     let nx = t.x + mv.x, ny = t.y + mv.y, nz = t.z + mv.z;
     // The edge of the world: a soft wall.
     nx = THREE.MathUtils.clamp(nx, -WALK_LIMIT, WALK_LIMIT);
@@ -161,7 +167,8 @@ export class Player {
       }
     }
     const moved = Math.hypot(nx - t.x, nz - t.z);
-    this.body.setNextKinematicTranslation({ x: nx, y: ny, z: nz });
+    this.center.set(nx, ny, nz);
+    this.body.setNextKinematicTranslation(this.center);
     this.pos.set(nx, ny - HALF_HEIGHT - RADIUS, nz);
     if (this.grounded) {
       const before = Math.floor(this.bob / Math.PI);

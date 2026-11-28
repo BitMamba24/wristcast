@@ -62,7 +62,7 @@ export function wrapAngle(a: number) {
  * radians per second (yaw positive = left). Nothing happens inside the dead zone; past it
  * the rate eases in, so small aiming moves near the middle never move the view.
  */
-export function edgeTurn(ndcX: number, ndcY: number, dead = 0.5, maxYaw = 1.7, maxPitch = 0.8): ViewAngles {
+export function edgeTurn(ndcX: number, ndcY: number, dead = 0.55, maxYaw = 1.7, maxPitch = 0.9): ViewAngles {
   const ramp = (v: number) => {
     const a = Math.abs(v);
     if (a <= dead) return 0;
@@ -82,12 +82,17 @@ export function imageToNdc(x: number, y: number) {
   return { x: clamp((1 - x - 0.5) * 2 * gain), y: clamp(-(y - 0.5) * 2 * gain + 0.15) };
 }
 
+/** Where in the webcam picture a relaxed, raised hand has its palm (image coordinates). */
+export const HAND_NEUTRAL = { x: 0.5, y: 0.48 };
+
 /**
- * Where the hand aims on screen: a point one palm length above the palm centre (where the
- * staff's orb floats). It uses only the wrist and knuckles, so making a fist or pinching
- * does not move the aim. `lm` are the 21 image landmarks.
+ * Where the hand aims on screen. A palm at the neutral spot (the middle of the webcam
+ * picture) aims at the middle of the screen; moving the hand moves the reticle, with enough
+ * gain that every part of the screen is reachable while the hand stays in the picture. It
+ * uses only the wrist and knuckles, so making a fist or pinching does not move the aim.
+ * `lm` are the 21 image landmarks (not mirrored).
  */
-export function handAimNdc(lm: readonly Vec3Like[], aspect: number) {
+export function handAimNdc(lm: readonly Vec3Like[]) {
   let px = 0, py = 0;
   for (const i of [0, 5, 9, 13, 17]) {
     px += lm[i].x;
@@ -95,9 +100,16 @@ export function handAimNdc(lm: readonly Vec3Like[], aspect: number) {
   }
   px /= 5;
   py /= 5;
-  const palm = Math.hypot((lm[9].x - lm[0].x) * aspect, lm[9].y - lm[0].y);
-  const ndc = imageToNdc(px, py - palm * 1.05);
-  return { x: Math.max(-1, Math.min(1, ndc.x)), y: Math.max(-1, Math.min(1, ndc.y)) };
+  const clamp = (v: number) => Math.max(-1, Math.min(1, v));
+  return { x: clamp((HAND_NEUTRAL.x - px) * 2 * 1.5), y: clamp((HAND_NEUTRAL.y - py) * 2 * 1.7) };
+}
+
+/**
+ * Where the hand itself is drawn for a given aim: below the reticle, so the staff's orb
+ * (at the reticle) floats over the fingertips, and never so low that the hand leaves the view.
+ */
+export function handScreenNdc(aim: { x: number; y: number }) {
+  return { x: aim.x, y: Math.max(-0.92, aim.y - 0.4) };
 }
 
 /** Exponential smoothing that lets big, fast moves through and holds still against jitter. */

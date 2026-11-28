@@ -3,7 +3,10 @@
 // singularity and fireballs go off next to the village). Optional: no stored quality, to see
 // what the first-run auto pick settles on.
 //
-// Usage: node scripts/perf.mjs <url> [--quality high|medium|low|auto] [--dpr 2] [--runs 1]
+// With --camera the webcam path runs too (Chrome's fake camera feeds MediaPipe every frame;
+// casts are then triggered through the game object, since there is no hand in that picture).
+//
+// Usage: node scripts/perf.mjs <url> [--quality high|medium|low|auto] [--dpr 2] [--runs 1] [--camera]
 import { chromium } from 'playwright-core';
 
 const args = process.argv.slice(2);
@@ -15,6 +18,7 @@ const url = args.find((a) => a.startsWith('http')) ?? 'http://localhost:4317/wri
 const quality = opt('--quality', 'high');
 const dpr = Number(opt('--dpr', '2'));
 const runs = Number(opt('--runs', '1'));
+const camera = args.includes('--camera');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const stats = (ft) => {
   const s = [...ft].sort((a, b) => a - b);
@@ -24,12 +28,16 @@ const stats = (ft) => {
 };
 
 for (let run = 1; run <= runs; run++) {
-  const browser = await chromium.launch({ headless: false, args: ['--ignore-gpu-blocklist', '--use-angle=metal', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--autoplay-policy=no-user-gesture-required'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: dpr });
+  const browser = await chromium.launch({ headless: false, args: ['--ignore-gpu-blocklist', '--use-angle=metal', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--autoplay-policy=no-user-gesture-required', ...(camera ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] : [])] });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: dpr, permissions: camera ? ['camera'] : [] });
+  const page = await context.newPage();
   if (quality !== 'auto') await page.addInitScript((q) => localStorage.setItem('wristcast.quality', q), quality);
   await page.goto(url, { waitUntil: 'load' });
   await page.evaluate(() => window.__wristcast.ready());
-  await page.click('#btn-mouse');
+  await page.click(camera ? '#btn-camera' : '#btn-mouse');
+  if (camera) await page.waitForFunction(() => window.__wristcast.state().tracker?.frames > 20, null, { timeout: 60000 });
+  const press = () => (camera ? page.evaluate(() => window.__wristcast.game.pointerDown()) : page.mouse.down());
+  const release = () => (camera ? page.evaluate(() => window.__wristcast.game.pointerUp()) : page.mouse.up());
   const w = (fn, ...a) => page.evaluate(([f, a]) => window.__wristcast[f](...a), [fn, a]);
   /** Records every frame time until stopped. */
   const record = () => page.evaluate(() => {
@@ -54,7 +62,7 @@ for (let run = 1; run <= runs; run++) {
     await browser.close();
     continue;
   }
-  await page.mouse.click(720, 450);
+  if (!camera) await page.mouse.click(720, 450);
   await sleep(3000);
   await record();
   await sleep(3000);
@@ -70,11 +78,9 @@ for (let run = 1; run <= runs; run++) {
   const cast = async (key, building, holdMs) => {
     await page.keyboard.press(key);
     await w('lookAtBuilding', building, 0.4);
-    if (holdMs) {
-      await page.mouse.down();
-      await sleep(holdMs);
-      await page.mouse.up();
-    } else await page.mouse.click(720, 450);
+    await press();
+    if (holdMs) await sleep(holdMs);
+    await release();
   };
   await cast('Digit3', 'Cottage', 900);
   await sleep(500);
@@ -86,13 +92,14 @@ for (let run = 1; run <= runs; run++) {
   await page.keyboard.press('Digit2');
   for (const b of ['Cottage', 'Green cottage', 'Tower', 'Long house', 'Cottage', 'Blue cottage']) {
     await w('lookAtBuilding', b, 0.4);
-    await page.mouse.click(720, 450);
+    await press();
+    await release();
     await sleep(420);
   }
   await cast('Digit1', 'Tower');
   await sleep(3500);
   const fight = stats(await stop());
   const s = await page.evaluate(() => window.__wristcast.state());
-  console.log(JSON.stringify({ run, quality: s.quality, dpr, renderer: s.renderer, idleMs: idle, fightMs: fight, pieces: s.pieces, monstersLeft: s.monsters.total, kills: s.kills, explosions: s.explosions, debris: s.debris, cpuMs: s.cpuMs }));
+  console.log(JSON.stringify({ run, mode: s.mode, trackMs: s.tracker ? Math.round(s.tracker.detectMs * 10) / 10 : null, quality: s.quality, dpr, renderer: s.renderer, idleMs: idle, fightMs: fight, pieces: s.pieces, monstersLeft: s.monsters.total, kills: s.kills, explosions: s.explosions, debris: s.debris, cpuMs: s.cpuMs }));
   await browser.close();
 }

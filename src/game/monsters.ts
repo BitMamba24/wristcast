@@ -375,7 +375,7 @@ export class Monster implements SpellTarget {
     this.barFill.userData.w = w;
     for (const b of [this.barBg, this.barFill]) {
       b.renderOrder = 12;
-      b.position.y = st.height + st.fly + 0.45;
+      b.position.y = kind === 'wisp' ? st.fly + 0.8 : st.height + 0.45;
       this.rig.group.add(b);
     }
     this.place();
@@ -753,7 +753,8 @@ function campList(): Camp[] {
 }
 
 const ACTIVE_RANGE = 150;
-export const MONSTER_CAP = 44;
+/** Camps hold 39; a wave adds up to 6. */
+export const MONSTER_CAP = 52;
 
 export class Monsters {
   readonly list: Monster[] = [];
@@ -858,7 +859,7 @@ export class Monsters {
       this.camps.forEach((c, ci) => {
         if (this.list.some((m) => m.camp === ci && m.alive)) return;
         c.refill += dt;
-        if (c.refill > 75 && Math.hypot(c.x - pl.pos.x, c.z - pl.pos.z) > 90 && this.list.length < MONSTER_CAP) {
+        if (c.refill > 75 && Math.hypot(c.x - pl.pos.x, c.z - pl.pos.z) > 90 && this.list.length < MONSTER_CAP - 8) {
           c.refill = 0;
           for (const [kind, n] of c.spawn) for (let i = 0; i < n; i++) this.spawn(kind, c.x + (Math.random() - 0.5) * 12, c.z + (Math.random() - 0.5) * 12).camp = ci;
         }
@@ -868,7 +869,8 @@ export class Monsters {
     if (this.wavesEnabled && !pl.dead) {
       this.waveIn -= dt;
       const chasing = this.list.filter((m) => m.alive && m.brain.alerted).length;
-      if (this.waveIn <= 0 && chasing < 5 && this.list.length < MONSTER_CAP - 6) {
+      const alive = this.list.filter((m) => m.alive).length;
+      if (this.waveIn <= 0 && chasing < 5 && alive <= MONSTER_CAP - 6) {
         this.wave++;
         this.waveIn = 50 + Math.random() * 20;
         this.spawnWave(this.wave);
@@ -973,6 +975,14 @@ export class Monsters {
     this.waveIn = 55;
     for (const c of this.camps) c.refill = 0;
     this.fillCamps();
+  }
+
+  /** Test hook: the next wave comes in `waveIn` seconds and cleared camps are due to refill. */
+  hurry(waveIn: number) {
+    this.waveIn = waveIn;
+    this.camps.forEach((c, ci) => {
+      if (!this.list.some((m) => m.camp === ci && m.alive)) c.refill = 74;
+    });
   }
 
   /** Monsters stop hunting (after the player dies). */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { AimSmoother, anglesToward, applyLook, edgeTurn, forward, handAimNdc, imageToNdc, marchHeight, PITCH_LIMIT, rayFromNdc } from '../src/game/aim';
+import { AimSmoother, anglesToward, applyLook, edgeTurn, forward, handAimNdc, handScreenNdc, imageToNdc, marchHeight, PITCH_LIMIT, rayFromNdc } from '../src/game/aim';
 import { synthHand, toImageSpace } from '../src/tracking/synth';
 
 const len = (v: { x: number; y: number; z: number }) => Math.hypot(v.x, v.y, v.z);
@@ -85,7 +85,7 @@ describe('edge turning', () => {
   });
 
   it('turns toward the edge the hand is at, faster the further out it is', () => {
-    expect(edgeTurn(0.9, 0).yaw).toBeLessThan(0); // hand right -> turn right (yaw falls)
+    expect(edgeTurn(0.9, 0).yaw).toBeLessThan(0); // reticle right -> turn right (yaw falls)
     expect(edgeTurn(-0.9, 0).yaw).toBeGreaterThan(0);
     expect(edgeTurn(0, 0.9).pitch).toBeGreaterThan(0);
     expect(Math.abs(edgeTurn(0.95, 0).yaw)).toBeGreaterThan(Math.abs(edgeTurn(0.7, 0).yaw));
@@ -100,18 +100,49 @@ describe('hand aim', () => {
     expect(imageToNdc(0.5, 0.2).y).toBeGreaterThan(imageToNdc(0.5, 0.8).y);
   });
 
-  it('puts the reticle above the palm and moves with the hand', () => {
-    const at = (cx: number, cy: number, pose: 'open' | 'fist' = 'open') => handAimNdc(toImageSpace(synthHand(pose, { seed: 2, maxRotation: 0, noise: 0 }), cx, cy, 0.18), 4 / 3);
+  // cx, cy place the wrist; the palm centre is about half a palm above it.
+  const at = (cx: number, cy: number, pose: 'open' | 'fist' = 'open') => handAimNdc(toImageSpace(synthHand(pose, { seed: 2, maxRotation: 0, noise: 0, scale: 1 }), cx, cy, 0.18));
+
+  it('a hand in the middle of the webcam picture aims at the middle of the screen and turns nothing', () => {
     const mid = at(0.5, 0.6);
-    const palm = imageToNdc(0.5, 0.6 - 0.09); // roughly the palm centre
-    expect(mid.y).toBeGreaterThan(palm.y);
-    expect(at(0.3, 0.6).x).toBeGreaterThan(mid.x + 0.3);
-    expect(at(0.5, 0.8).y).toBeLessThan(mid.y - 0.3);
+    expect(Math.abs(mid.x)).toBeLessThan(0.1);
+    expect(Math.abs(mid.y)).toBeLessThan(0.15);
+    const turn = edgeTurn(mid.x, mid.y);
+    expect(turn.yaw).toBe(0);
+    expect(turn.pitch).toBe(0);
+  });
+
+  it('moves the reticle with the hand, mirrored, and reaches the whole screen', () => {
+    const mid = at(0.5, 0.6);
+    expect(at(0.3, 0.6).x).toBeGreaterThan(mid.x + 0.4); // image left -> screen right
+    expect(at(0.7, 0.6).x).toBeLessThan(mid.x - 0.4);
+    expect(at(0.5, 0.4).y).toBeGreaterThan(mid.y + 0.4);
+    // A low hand, still inside the picture, aims at the ground a few metres ahead...
+    const low = at(0.5, 0.82);
+    expect(low.y).toBeLessThan(-0.4);
+    const ray = rayFromNdc(low.x, low.y, 62, 1.6, { yaw: 0, pitch: 0 });
+    expect((1.62 / -ray.y) * Math.hypot(ray.x, ray.z)).toBeLessThan(9);
+    // ...and the far corners are reachable.
+    expect(at(0.18, 0.3).x).toBeGreaterThan(0.9);
+    expect(at(0.18, 0.3).y).toBeGreaterThan(0.9);
+    expect(at(0.82, 0.95).y).toBeLessThan(-0.9);
+  });
+
+  it('turns and tilts the view only when the hand is well off centre, both ways', () => {
+    expect(edgeTurn(at(0.4, 0.6).x, at(0.4, 0.6).y).yaw).toBe(0);
+    expect(edgeTurn(at(0.2, 0.6).x, 0).yaw).toBeLessThan(0);
+    expect(edgeTurn(0, at(0.5, 0.3).y).pitch).toBeGreaterThan(0);
+    expect(edgeTurn(0, at(0.5, 0.95).y).pitch).toBeLessThan(0);
+  });
+
+  it('draws the hand below the reticle and keeps it on screen', () => {
+    expect(handScreenNdc({ x: 0.2, y: 0.1 })).toEqual({ x: 0.2, y: 0.1 - 0.4 });
+    expect(handScreenNdc({ x: 0, y: -1 }).y).toBeGreaterThan(-1);
   });
 
   it('does not jump when the hand closes into a fist (charging must not move the aim)', () => {
-    const open = handAimNdc(toImageSpace(synthHand('open', { seed: 4, maxRotation: 0, noise: 0, scale: 1 }), 0.5, 0.6, 0.18), 4 / 3);
-    const fist = handAimNdc(toImageSpace(synthHand('fist', { seed: 4, maxRotation: 0, noise: 0, scale: 1 }), 0.5, 0.6, 0.18), 4 / 3);
+    const open = at(0.5, 0.6, 'open');
+    const fist = at(0.5, 0.6, 'fist');
     expect(Math.hypot(open.x - fist.x, open.y - fist.y)).toBeLessThan(0.02);
   });
 

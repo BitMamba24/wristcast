@@ -130,7 +130,12 @@ function syncLook() {
   lookHint.classList.toggle('on', game.mode === 'mouse' && !game.looking);
   reticle.classList.toggle('off', game.mode === 'mouse' && !game.looking);
 }
+/** A lock has worked at least once in this page: a later refusal is temporary. */
+let everLocked = false;
 function fallbackLook() {
+  // Chrome refuses to lock again for a moment after Esc. That is not "no pointer lock":
+  // the player just clicks again. Only a browser that never locks gets free look.
+  if (everLocked) return;
   freeLook = true;
   if (game.mode === 'mouse') game.looking = true;
   syncLook();
@@ -154,6 +159,7 @@ function engageLook() {
 document.addEventListener('pointerlockchange', () => {
   if (freeLook) return;
   game.looking = document.pointerLockElement === canvas;
+  if (game.looking) everLocked = true;
   if (!game.looking) {
     game.pointerUp();
     releaseKeys();
@@ -440,6 +446,7 @@ window.__wristcast = {
     handRigged: game.hand.rigged,
     handLoadError: game.hand.loadError,
     textures: sharedUniforms.uTexOn.value === 1,
+    pointerLock: everLocked ? 'locked' : freeLook ? 'free look' : 'not tried',
     audio: { ready: game.sfx.ready, loaded: game.sfx.loaded, total: game.sfx.total, muted: game.sfx.muted, volume: game.sfx.volume, played: game.sfx.played },
     tracker: tracker ? { frames: tracker.frames, delegate: tracker.delegate, detectMs: tracker.detectMs, hand: !!tracker.latest } : null,
   }),
@@ -490,6 +497,10 @@ window.__wristcast = {
     game.monsterMgr.wavesEnabled = on;
     game.monsterMgr.campsEnabled = on;
   },
+  /** Brings the next wave forward and marks cleared camps as due (soak test). */
+  hurry: (waveIn = 2) => game.monsterMgr.hurry(waveIn),
+  /** Kills every monster of one camp, as a player would have. */
+  clearCamp: (i: number) => game.monsterMgr.list.filter((m) => m.camp === i && m.alive).map((m) => m.damage(1e6, 'arcane')).length,
   setHp: (hp: number) => {
     game.player.hp = hp;
   },

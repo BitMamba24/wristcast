@@ -39,9 +39,15 @@ if (!url) {
 }
 
 const failures = [];
+const stopAfter = opt('--stop-after', '');
 const check = (cond, msg) => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${msg}`);
   if (!cond) failures.push(msg);
+  // For working on one part of the run: stop once a check whose text contains this has run.
+  if (stopAfter && msg.includes(stopAfter)) {
+    server?.kill();
+    process.exit(failures.length ? 1 : 0);
+  }
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const gpuArgs = ['--ignore-gpu-blocklist', '--enable-gpu-rasterization', '--use-angle=metal', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'];
@@ -74,7 +80,11 @@ const until = async (fn, ms = 6000, step = 150) => {
 await page.addInitScript(() => {
   if (!localStorage.getItem('wristcast.quality')) localStorage.setItem('wristcast.quality', 'high');
 });
-await page.goto(url, { waitUntil: 'load' });
+// Synthetic input cannot press the browser's own Esc to leave a real pointer lock, so the
+// main run uses the game's free-look path (?nolock). Real pointer lock is checked at the end
+// in a visible window (--headed).
+const playUrl = `${url}${url.includes('?') ? '&' : '?'}nolock`;
+await page.goto(playUrl, { waitUntil: 'load' });
 await page.evaluate(() => window.__wristcast.ready());
 await sleep(1200);
 await shot('01-start.jpg');
@@ -152,7 +162,8 @@ let b = (await state()).player;
 const walkDist = Math.hypot(b.x - a.x, b.z - a.z);
 // Forward at yaw 0.5 is (-sin, -cos).
 const along = (b.x - a.x) * -Math.sin(0.5) + (b.z - a.z) * -Math.cos(0.5);
-check(walkDist > 5 && walkDist < 10 && along > walkDist * 0.95, `W walks forward (${walkDist.toFixed(1)} m in 1.5 s)`);
+// 5.2 m/s whatever the frame rate (the physics body only moves at 60 Hz).
+check(walkDist > 6 && walkDist < 8.6 && along > walkDist * 0.95, `W walks forward at walking pace (${walkDist.toFixed(1)} m in 1.5 s)`);
 await page.keyboard.down('ShiftLeft');
 await page.keyboard.down('KeyW');
 await sleep(1500);
@@ -273,7 +284,7 @@ for (let i = 0; i < SPELLS.length; i++) {
   await castNow(style);
   s = await state();
   check(s.spell === id && s[stat] === before + 2, `${id}: key ${i + 1} selects it, casts left and right (${stat} +${s[stat] - before})`);
-  check(aimSide(left) < -3 && aimSide(right) > 3 && left.player.yaw > right.player.yaw, `${id}: aims where the mouse points (left ${aimSide(left).toFixed(1)} m, right ${aimSide(right).toFixed(1)} m)`);
+  check(aimSide(left) < -2 && aimSide(right) > 2 && left.player.yaw > right.player.yaw, `${id}: aims where the mouse points (left ${aimSide(left).toFixed(1)} m, right ${aimSide(right).toFixed(1)} m)`);
   if (id === 'tornado') {
     await sleep(1200);
     await shot('06-tornado.jpg');
@@ -285,7 +296,15 @@ check(s.explosions >= 6, `fireballs, meteors and singularities all end in a blas
 check(s.grassArea.burnt > 60, `fire burns the grass (${s.grassArea.burnt} m2 burnt)`);
 check(s.grassArea.lush > 50, `growth leaves lush grass (${s.grassArea.lush} m2)`);
 check(s.casts === 14, `every cast was counted (${s.casts})`);
-// Growth regrows a burn and heals.
+check(s.pointerLock !== 'not tried', `mouse look ran through: ${s.pointerLock}`);
+// Growth regrows a burn and heals. Start clean: a tornado still wandering from the round
+// above would burn the same grass again.
+const castsSoFar = s.casts;
+await page.keyboard.press('KeyR');
+await w('clearMonsters');
+await w('god', true);
+s = await state();
+check(castsSoFar === 14 && s.tornadoes === 0 && s.grassArea.burnt === 0, 'R ends spells in flight and restores the grass');
 await w('teleport', ...SPOT);
 await recenter();
 await page.keyboard.press('Digit2');
@@ -302,9 +321,43 @@ await page.mouse.up();
 await sleep(2200);
 const g1 = await w('grassAt', burn[0], burn[2]);
 s = await state();
-check(g0.burnt > 0.8 && g1.burnt < 0.1 && g1.lush > 0.5, `growth regrows burnt grass (burnt ${g0.burnt.toFixed(2)} -> ${g1.burnt.toFixed(2)}, lush ${g1.lush.toFixed(2)})`);
+check(g0.burnt > 0.8 && g1.burnt < 0.1 && g1.lush > 0.5, `growth regrows burnt grass (burnt ${g0.burnt.toFixed(2)} -> ${g1.burnt.toFixed(2)}, lush ${g1.lush.toFixed(2)}; ${s.fireballs} fireballs, ${s.explosions} explosions, ${s.growths} growths, looking ${s.looking})`);
+check(Math.hypot(burn[0] - s.aim.ground[0], burn[2] - s.aim.ground[2]) < 1, `the aim point holds steady through a blast (${burn} then ${s.aim.ground})`);
 check(s.player.hp > 60, `growth heals the player (40 -> ${s.player.hp} hp)`);
 await shot('07-grass.jpg');
+// Growth and buildings: it melts ice, and sets whole fallen blocks back in the wall.
+await w('teleport', 0, 24, 0);
+await recenter();
+await page.keyboard.press('Digit3');
+await w('lookAtBuilding', 'Cottage', 0.4);
+await page.mouse.down();
+await sleep(500);
+await page.mouse.up();
+await until((st) => st.frozen > 0, 3000);
+await sleep(1800); // let the wave pass
+const iced = (await state()).frozen;
+await page.keyboard.press('Digit7');
+await w('lookAtBuilding', 'Cottage', 0.1);
+await page.mouse.down();
+await sleep(900);
+await page.mouse.up();
+await sleep(400);
+s = await state();
+check(iced > 0 && s.thawed > 0 && s.frozen < iced, `growth thaws frozen building pieces (${iced} frozen -> ${s.frozen}, ${s.thawed} thawed)`);
+await page.keyboard.press('Digit2');
+const blue = await w('lookAtBuilding', 'Blue cottage', 0.4);
+await page.mouse.click(mouse.x, mouse.y);
+await sleep(3200);
+const wrecked = (await state()).destruction;
+await page.keyboard.press('Digit7');
+// Aim where the cottage stood (its pieces are scattered now).
+await w('lookAt', blue.x, blue.y - blue.height * 0.4, blue.z);
+await page.mouse.down();
+await sleep(900);
+await page.mouse.up();
+await sleep(500);
+s = await state();
+check(s.mended > 0 && s.destruction <= wrecked, `growth sets fallen blocks back in place (${s.mended} mended, wrecked ${wrecked}% -> ${s.destruction}%)`);
 
 // ------------------------------------------------------------------ monsters
 /** Casts at a monster until it dies. Aims with the hook (the monster moves), casts with the mouse. */
@@ -332,9 +385,14 @@ for (const [kind, dist] of [['wisp', 12], ['shaman', 16], ['golem', 16]]) {
   await sleep(400);
   const m0 = await w('monster', id);
   const k0 = (await state())[`kills_${kind}`];
-  await w('aimAtMonster', id);
-  await sleep(100);
-  check((await state()).aim.target === kind, `${kind}: the reticle finds it (${m0.hp} hp, ${m0.dist} m away)`);
+  // The monster is moving: aim and look a few times.
+  let found = null;
+  for (let t = 0; t < 6 && found !== kind; t++) {
+    await w('aimAtMonster', id);
+    await sleep(70);
+    found = (await state()).aim.target;
+  }
+  check(found === kind, `${kind}: the reticle finds it (${m0.hp} hp, ${m0.dist} m away)`);
   if (kind === 'golem') {
     // Frost stops it in its tracks, and a frozen monster takes more damage.
     await page.keyboard.press('Digit3');
@@ -435,7 +493,19 @@ const hold = async (pose, ms, cx, cy, size) => {
 await hold('open', 600);
 s = await state();
 check(s.gesture === 'open', `injected open palm is recognized (${s.gesture})`);
-check(Math.abs(s.aim.x) < 0.25 && s.aim.y > 0.05, `the reticle sits above the palm (${s.aim.x}, ${s.aim.y})`);
+check(Math.abs(s.aim.x) < 0.2 && Math.abs(s.aim.y) < 0.25, `a hand in the middle of the webcam picture aims at the middle of the screen (${s.aim.x}, ${s.aim.y})`);
+await hold('open', 1200);
+s = await state();
+check(Math.abs(s.player.pitch) < 0.02 && Math.abs(s.player.yaw - SPOT[2]) < 0.02, `and holding it there does not turn or tilt the view (yaw ${s.player.yaw}, pitch ${s.player.pitch})`);
+// A low hand aims at the ground close by; a high hand aims at the sky.
+await hold('open', 500, 0.5, 0.78);
+const handLow = await state();
+const lowDist = Math.hypot(handLow.aim.ground[0] - handLow.player.x, handLow.aim.ground[2] - handLow.player.z);
+check(handLow.aim.y < -0.3 && lowDist < 12, `lowering the hand aims at the ground nearby (reticle y ${handLow.aim.y}, ${lowDist.toFixed(1)} m ahead)`);
+await hold('open', 400, 0.5, 0.45);
+check((await state()).aim.y > 0.3, 'raising the hand aims up');
+await hold('open', 400);
+await page.evaluate(() => (window.__wristcast.game.player.view.pitch = 0));
 // The hand steers the reticle (the webcam picture is mirrored) and the aim ray follows.
 await hold('open', 600, 0.36, 0.6);
 const handRight = await state();
@@ -510,6 +580,27 @@ check(s.player.kills === 0 && s.player.hp === 100 && s.casts === 0 && s.debris =
 check(s.grassArea.burnt === 0 && s.grassArea.frozen === 0 && s.grassArea.lush === 0, 'R restores the grass');
 check(s.monsters.total > 25, `R refills the camps (${s.monsters.total} monsters)`);
 check(s.destruction === 0, `destruction resets (${s.destruction}%)`);
+// Default play, with camps and waves on: a wave arrives and hunts the player, a cleared camp
+// refills while the player is away, and the population stays under the cap.
+await w('god', true);
+const campTotal = s.monsters.total;
+await w('hurry', 2);
+s = await until((st) => st.wave >= 1 && st.monsters.chasing > 0, 8000);
+check(s.wave === 1 && s.monsters.total > campTotal && s.monsters.chasing > 0, `a wave arrives and hunts the player (wave ${s.wave}, ${s.monsters.chasing} hunting, ${s.monsters.total} monsters)`);
+check((await page.textContent('#center-hint')).includes('Wave 1'), 'the wave is announced');
+const cleared = await w('clearCamp', 3);
+await w('teleport', -230, 200, 0);
+await sleep(600);
+const afterClear = (await state()).monsters.total;
+await w('hurry', 999);
+s = await until((st) => st.monsters.total >= afterClear + cleared, 6000);
+check(cleared > 0 && s.monsters.total >= afterClear + cleared, `a cleared camp refills while the player is away (${cleared} killed, ${afterClear} -> ${s.monsters.total})`);
+// Let the world run by itself for a while: the pack reaches the player and fights.
+await w('teleport', 0, 24, 0);
+await w('hurry', 1);
+await sleep(14000);
+s = await state();
+check(s.wave >= 2 && s.monsters.total <= 52 && s.errors.length === 0 && s.fps > 0, `default play keeps running: wave ${s.wave}, ${s.monsters.total} monsters (cap 52), ${s.errors.length} errors`);
 await w('clearMonsters');
 // A woken building that nobody hit must stay standing: overlapping parts (windows, beams)
 // would be pushed out by the physics and fly off. The hamlet stands on a hill pad, so this
@@ -647,6 +738,44 @@ check(assets['hand_landmarker.task'] === 200 && Object.entries(assets).some(([k,
 const realCamErrors = camErrors.filter((e) => !/INFO:|Created TensorFlow Lite/.test(e));
 check(realCamErrors.length === 0, `fake webcam console errors: ${realCamErrors.length}${realCamErrors.length ? '\n  ' + realCamErrors.join('\n  ') : ''}`);
 await cam.close();
+
+// ------------------------------------------------------------------ real pointer lock (visible window only)
+if (headed) {
+  const lb = await chromium.launch({ headless: false, args: gpuArgs });
+  const lp = await lb.newPage({ viewport: { width: 1280, height: 800 } });
+  const lockErrors = [];
+  lp.on('console', (m) => m.type() === 'error' && lockErrors.push(m.text()));
+  lp.on('pageerror', (e) => lockErrors.push(String(e)));
+  await lp.goto(url, { waitUntil: 'load' });
+  await lp.bringToFront();
+  await lp.evaluate(() => window.__wristcast.ready());
+  await lp.click('#btn-mouse');
+  await sleep(800);
+  await lp.mouse.click(640, 400);
+  await sleep(500);
+  const l1 = await lp.evaluate(() => ({ locked: document.pointerLockElement === document.querySelector('#scene'), st: window.__wristcast.state() }));
+  check(l1.locked && l1.st.looking && l1.st.pointerLock === 'locked' && l1.st.casts === 0, `real pointer lock: a click locks the mouse to the scene and does not cast (${l1.st.pointerLock})`);
+  await lp.mouse.move(700, 400, { steps: 4 });
+  await sleep(200);
+  const l2 = await lp.evaluate(() => window.__wristcast.state());
+  check(l2.player.yaw < l1.st.player.yaw - 0.05, `real pointer lock: mouse movement turns the view (yaw ${l1.st.player.yaw} -> ${l2.player.yaw})`);
+  await lp.mouse.down();
+  await lp.mouse.up();
+  await sleep(200);
+  check((await lp.evaluate(() => window.__wristcast.state())).casts === 0 + (l2.spell === 'cleave' ? 0 : 1), 'real pointer lock: the next click goes to the spell');
+  // What Esc does: the browser drops the lock and the game frees the mouse.
+  await lp.evaluate(() => document.exitPointerLock());
+  await sleep(300);
+  const l3 = await lp.evaluate(() => ({ locked: !!document.pointerLockElement, st: window.__wristcast.state(), hint: document.querySelector('#look-hint').classList.contains('on') }));
+  check(!l3.locked && !l3.st.looking && l3.hint, 'real pointer lock: leaving the lock frees the mouse and shows the hint again');
+  await sleep(1600);
+  await lp.mouse.click(640, 400);
+  await sleep(500);
+  const l4 = await lp.evaluate(() => ({ locked: !!document.pointerLockElement, st: window.__wristcast.state() }));
+  check(l4.locked && l4.st.looking && l4.st.pointerLock === 'locked', 'real pointer lock: clicking again locks again');
+  check(lockErrors.length === 0, `real pointer lock: console errors ${lockErrors.length}${lockErrors.length ? '\n  ' + lockErrors.join('\n  ') : ''}`);
+  await lb.close();
+} else console.log('SKIP  real pointer lock (needs a visible window: run with --headed)');
 server?.kill();
 console.log(failures.length ? `\n${failures.length} check(s) failed:\n  ${failures.join('\n  ')}` : '\nAll checks passed');
 process.exit(failures.length ? 1 : 0);

@@ -289,6 +289,33 @@ export class Destructibles {
     p.body.setBodyType(RAPIER.RigidBodyType.Fixed, false);
   }
 
+  /** Melts the ice off a piece: it is solid again (and falls, if it was loose). */
+  thaw(p: Piece) {
+    if (!p.frozen) return;
+    p.frozen = false;
+    this.frozenCount--;
+    p.mesh.material = this.material;
+    p.body.setBodyType(p.dynamic ? RAPIER.RigidBodyType.Dynamic : RAPIER.RigidBodyType.Fixed, true);
+  }
+
+  /**
+   * Puts a loose, uncut block back where it stood in the building and fixes it there.
+   * Returns false for pieces that cannot be mended (cut, shattering, or already in place).
+   */
+  mend(p: Piece): boolean {
+    if (!p.dynamic || p.frozen || p.cuts.length || p.dieAt < Infinity) return false;
+    p.dynamic = false;
+    p.body.setBodyType(RAPIER.RigidBodyType.Fixed, true);
+    p.body.setTranslation(p.spawnPos, true);
+    p.body.setRotation(p.spawnQuat, true);
+    p.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    p.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    for (const v of [p.mesh.position, p.curPos, p.prevPos]) v.copy(p.spawnPos);
+    for (const q of [p.mesh.quaternion, p.curQuat, p.prevQuat]) q.copy(p.spawnQuat);
+    p.speed = 0;
+    return true;
+  }
+
   /** Breaks a frozen piece into icy shards that fly apart and fade. */
   shatter(p: Piece, from: THREE.Vector3, strength = 6): Piece[] {
     const center = p.mesh.position.clone();

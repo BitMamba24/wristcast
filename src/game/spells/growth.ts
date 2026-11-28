@@ -1,5 +1,6 @@
 // Growth: a circle of green light on the ground. Burnt and frozen grass grows back, taller
-// and greener than before; the caster is healed; monsters inside are tangled and slowed.
+// and greener than before; the caster is healed; monsters inside are tangled and slowed;
+// frozen building pieces thaw, and fallen blocks that were not cut are drawn back into place.
 
 import * as THREE from 'three';
 import { Shockwave } from '../effects';
@@ -75,6 +76,23 @@ export class Growth implements Spell {
       if (!m.alive || Math.hypot(m.pos.x - at.x, m.pos.z - at.z) > b.radius + m.radius) continue;
       m.slow(4 + 3 * power);
       m.damage(9, 'nature');
+    }
+    // Buildings: the ice melts, and whole blocks that fell nearby are set back in the wall.
+    const d = ctx.destructibles;
+    for (const p of [...d.pieces.values()]) {
+      if (Math.hypot(p.spawnPos.x - at.x, p.spawnPos.z - at.z) > b.radius + p.radius) continue;
+      if (p.frozen) {
+        d.thaw(p);
+        ctx.stats.thawed++;
+      }
+      if (p.dynamic && p.mesh.position.distanceTo(p.spawnPos) < 14) {
+        const from = p.mesh.position.clone();
+        if (d.mend(p)) {
+          ctx.stats.mended++;
+          ctx.fx.leaves.emit({ count: 5, pos: from, spread: p.radius, vel: p.spawnPos.clone().sub(from).multiplyScalar(1.2), color: '#8ee66a', color2: '#d9ff9a', intensity: 1.6, size: 0.12, life: 0.8, speed: 0.4 });
+          ctx.fx.leaves.emit({ count: 4, pos: p.spawnPos, spread: p.radius * 1.4, color: '#8ee66a', color2: '#eaffc0', intensity: 1.8, size: 0.1, life: 1.1, speed: 0.5, gravity: -0.8 });
+        }
+      }
     }
     const ring = new Shockwave(at, b.radius * 1.05, new THREE.Color(0.5, 2.2, 0.4), 0.9);
     this.rings.push(ring);
