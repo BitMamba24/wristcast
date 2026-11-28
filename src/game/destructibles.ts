@@ -4,7 +4,8 @@
 
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { buildHull, paintHull, splitHull } from './hull';
+import { bevelPoints, buildHull, splitHull } from './hull';
+import { bakeSurface, LAYER, makeSurfaceMaterial } from './materials';
 
 export interface Piece {
   id: number;
@@ -25,6 +26,15 @@ export interface Piece {
   spawnPos: THREE.Vector3;
   spawnQuat: THREE.Quaternion;
   dynamic: boolean;
+  /** Texture layer of the outside faces (see materials.ts). */
+  layer: number;
+  /** Body-local -> rest space (where the piece sat in the intact building). */
+  rest: THREE.Matrix4;
+  /** Physics poses of the last two steps, for render interpolation. */
+  prevPos: THREE.Vector3;
+  prevQuat: THREE.Quaternion;
+  curPos: THREE.Vector3;
+  curQuat: THREE.Quaternion;
 }
 
 export interface BuildingDef {
@@ -33,7 +43,7 @@ export interface BuildingDef {
   active: boolean;
 }
 
-const MAX_PIECES = 520;
+const MAX_PIECES = 760;
 const MIN_VOLUME = 0.004;
 
 export class Destructibles {
@@ -42,8 +52,8 @@ export class Destructibles {
   readonly buildings: BuildingDef[] = [];
   world!: RAPIER.World;
   private nextId = 1;
-  private material: THREE.MeshStandardMaterial;
-  private frozenMaterial: THREE.MeshStandardMaterial;
+  readonly material: THREE.MeshStandardMaterial;
+  readonly frozenMaterial: THREE.MeshStandardMaterial;
   private totalVolume = 0;
   private removedVolume = 0;
   private time = 0;
@@ -55,18 +65,8 @@ export class Destructibles {
   onRemove?: (p: Piece) => void;
 
   constructor() {
-    this.material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.88, metalness: 0 });
-    this.frozenMaterial = new THREE.MeshStandardMaterial({
-      vertexColors: false,
-      flatShading: true,
-      roughness: 0.2,
-      metalness: 0.1,
-      color: new THREE.Color('#b4e2ff'),
-      emissive: new THREE.Color('#2a6c9a'),
-      emissiveIntensity: 0.55,
-      transparent: true,
-      opacity: 0.92,
-    });
+    this.material = makeSurfaceMaterial(false);
+    this.frozenMaterial = makeSurfaceMaterial(true);
   }
 
   initPhysics() {
@@ -85,12 +85,13 @@ export class Destructibles {
   }
 
   /** Adds a fixed building piece from world-space points. */
-  addStatic(points: THREE.Vector3[], color: THREE.ColorRepresentation, inner: THREE.ColorRepresentation, building: number) {
-    const hull = buildHull(points);
+  addStatic(points: THREE.Vector3[], color: THREE.ColorRepresentation, inner: THREE.ColorRepresentation, building: number, layer: number = LAYER.plaster, bevel = 0.045) {
+    const hull = buildHull(bevelPoints(points, bevel)) ?? buildHull(points);
     if (!hull) return;
     const local = hull.vertices.map((v) => v.clone().sub(hull.centroid));
     hull.geometry.translate(-hull.centroid.x, -hull.centroid.y, -hull.centroid.z);
-    const p = this.createPiece(hull.geometry, local, [], hull.volume, hull.radius, hull.centroid, new THREE.Quaternion(), new THREE.Color(color), new THREE.Color(inner), building, false);
+    const rest = new THREE.Matrix4().makeTranslation(hull.centroid.x, hull.centroid.y, hull.centroid.z);
+    const p = this.createPiece(hull.geometry, local, [], hull.volume, hull.radius, hull.centroid, new THREE.Quaternion(), new THREE.Color(color), new THREE.Color(inner), building, false, layer, rest);
     if (p) {
       this.totalVolume += hull.volume;
       this.buildingVolume[building] += hull.volume;
@@ -109,6 +110,8 @@ export class Destructibles {
     inner: THREE.Color,
     building: number,
     dynamic: boolean,
+    layer: number,
+    rest: THREE.Matrix4,
   ): Piece | null {
     const flat = new Float32Array(local.length * 3);
     local.forEach((v, i) => flat.set([v.x, v.y, v.z], i * 3));
@@ -128,7 +131,7 @@ export class Destructibles {
     this.world.createCollider(cdesc, body);
 
     this.seed = (this.seed * 48271) % 2147483647;
-    paintHull(geometry, base, inner, cuts, this.seed);
+    paintPiece(geometry, rest, base, inner, layer, cuts, this.seed);
     const mesh = new THREE.Mesh(geometry, this.material);
     mesh.castShadow = volume > 0.02;
     mesh.receiveShadow = true;
@@ -140,7 +143,8 @@ export class Destructibles {
     const piece: Piece = {
       id, mesh, body, local, cuts, volume, radius, building, base, inner,
       frozen: false, dieAt: Infinity,
-      spawnPos: pos.clone(), spawnQuat: quat.clone(), dynamic,
+      spawnPos: pos.clone(), spawnQuat: quat.clone(), dynamic, layer, rest,
+      prevPos: pos.clone(), prevQuat: quat.clone(), curPos: pos.clone(), curQuat: quat.clone(),
     };
     this.pieces.set(id, piece);
     return piece;
@@ -158,6 +162,10 @@ export class Destructibles {
   makeDynamic(p: Piece) {
     if (p.dynamic) return;
     p.dynamic = true;
+    p.prevPos.copy(p.mesh.position);
+    p.curPos.copy(p.mesh.position);
+    p.prevQuat.copy(p.mesh.quaternion);
+    p.curQuat.copy(p.mesh.quaternion);
     p.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
     p.body.wakeUp();
   }
@@ -226,7 +234,8 @@ export class Destructibles {
       });
       hull.geometry.translate(-c.x, -c.y, -c.z);
       const wpos = c.clone().applyMatrix4(m);
-      const np = this.createPiece(hull.geometry, local, cuts, hull.volume, hull.radius, wpos, quat, p.base, p.inner, p.building, dynamic);
+      const rest = p.rest.clone().multiply(new THREE.Matrix4().makeTranslation(c.x, c.y, c.z));
+      const np = this.createPiece(hull.geometry, local, cuts, hull.volume, hull.radius, wpos, quat, p.base, p.inner, p.building, dynamic, p.layer, rest);
       if (!np) continue;
       if (dynamic) {
         const sep = opts.separate ?? 0.6;
@@ -270,7 +279,8 @@ export class Destructibles {
         this.frozenCount--;
       }
       s.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
-      s.dynamic = true;
+      s.dynamic = false;
+      this.makeDynamic(s);
       const dir = s.mesh.position.clone().sub(from).normalize().add(s.mesh.position.clone().sub(center).normalize()).normalize();
       s.body.setLinvel({ x: dir.x * strength, y: dir.y * strength + 2.5, z: dir.z * strength }, true);
       s.body.setAngvel({ x: rnd() * 6, y: rnd() * 6, z: rnd() * 6 }, true);
@@ -293,8 +303,12 @@ export class Destructibles {
       if (p.dynamic && !p.frozen) {
         const t = p.body.translation();
         const r = p.body.rotation();
-        p.mesh.position.set(t.x, t.y, t.z);
-        p.mesh.quaternion.set(r.x, r.y, r.z, r.w);
+        p.prevPos.copy(p.curPos);
+        p.prevQuat.copy(p.curQuat);
+        p.curPos.set(t.x, t.y, t.z);
+        p.curQuat.set(r.x, r.y, r.z, r.w);
+        p.mesh.position.copy(p.curPos);
+        p.mesh.quaternion.copy(p.curQuat);
         if (t.y < -30) this.removePiece(p);
       }
       if (p.dieAt < Infinity) {
@@ -302,6 +316,27 @@ export class Destructibles {
         if (left <= 0) this.removePiece(p);
         else if (left < 0.6) p.mesh.scale.setScalar(left / 0.6);
       }
+    }
+  }
+
+  /** Puts every moving piece back on its latest physics pose (game logic reads meshes). */
+  snap() {
+    for (const p of this.pieces.values()) {
+      if (!p.dynamic || p.frozen) continue;
+      p.mesh.position.copy(p.curPos);
+      p.mesh.quaternion.copy(p.curQuat);
+    }
+  }
+
+  /**
+   * Render-only: blends each moving piece between its last two physics poses, so a
+   * 60 Hz simulation looks smooth on a 120 Hz display. Call snap() before game logic.
+   */
+  interpolate(alpha: number) {
+    for (const p of this.pieces.values()) {
+      if (!p.dynamic || p.frozen) continue;
+      p.mesh.position.lerpVectors(p.prevPos, p.curPos, alpha);
+      p.mesh.quaternion.slerpQuaternions(p.prevQuat, p.curQuat, alpha);
     }
   }
 
@@ -342,4 +377,23 @@ export class Destructibles {
     this.buildingVolume = [];
     this.buildingRemoved = [];
   }
+}
+
+const _tmpC = new THREE.Color();
+/** Bakes the surface attributes: cut faces get the broken-stone layer and inner colour. */
+function paintPiece(geometry: THREE.BufferGeometry, rest: THREE.Matrix4, base: THREE.Color, inner: THREE.Color, layer: number, cuts: THREE.Plane[], seed: number) {
+  let s = seed;
+  bakeSurface(geometry, rest, (a, b, _c, n) => {
+    let isCut = false;
+    for (const pl of cuts) {
+      if (Math.abs(Math.abs(n.dot(pl.normal)) - 1) < 1e-3 && Math.abs(pl.distanceToPoint(a)) < 2e-3 && Math.abs(pl.distanceToPoint(b)) < 2e-3) {
+        isCut = true;
+        break;
+      }
+    }
+    s = (s * 16807) % 2147483647;
+    const jitter = ((s % 1000) / 1000 - 0.5) * 0.05;
+    _tmpC.copy(isCut ? inner : base).offsetHSL(0, 0, jitter);
+    return { layer: isCut && layer !== LAYER.glass ? LAYER.broken : layer, color: _tmpC };
+  });
 }

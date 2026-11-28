@@ -5,7 +5,10 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { Destructibles, type Piece } from './destructibles';
 import { buildVillage } from './village';
 import { buildEnvironment, groundHeight, type Environment } from './environment';
-import { CutTrail, FrostWave, makeFireballMesh, Particles, type Fireball } from './effects';
+import { CutTrail, FrostWave, makeFireballMesh, Particles, Shockwave, type Fireball } from './effects';
+import { PostFX } from './post';
+import { loadMaterialTextures, patchHeightFog, sharedUniforms } from './materials';
+import { AutoQuality, loadQuality, lower, saveQuality, settingsFor, type Quality, type QualitySettings } from './quality';
 import { Hand3D, imageToNdc } from './hand3d';
 import { Sfx } from './audio';
 import { GestureRecognizer, PushDetector, type GestureLabel, type RecognizerState, type Vec3 } from '../tracking/gestures';
@@ -41,9 +44,21 @@ export class Game {
   readonly hand = new Hand3D();
   private env!: Environment;
   private sparks = new Particles(3000, true);
-  private dust = new Particles(1200, false);
+  private flames = new Particles(900, true, 'puff');
+  private smoke = new Particles(700, false, 'puff', 0.8);
+  private dust = new Particles(900, false, 'puff', 0.7);
+  private mist = new Particles(500, false, 'puff', 0.3);
+  private ice = new Particles(900, true, 'star');
+  private shockwaves: Shockwave[] = [];
+  private post!: PostFX;
+  quality: Quality;
+  qualitySettings: QualitySettings;
+  /** True while the first-run auto pick is still measuring. */
+  autoQuality = false;
+  private auto = new AutoQuality();
   private trail = new CutTrail();
   private flash = new THREE.PointLight('#ffaa55', 0, 30, 1.6);
+
   private fireballs: Fireball[] = [];
   private waves: { wave: FrostWave; frozen: Set<number>; last: number }[] = [];
   private stroke: Stroke | null = null;
@@ -89,12 +104,17 @@ export class Game {
   errors: string[] = [];
 
   constructor(private canvas: HTMLCanvasElement, private events: GameEvents) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    const stored = loadQuality();
+    this.quality = stored ?? 'high';
+    this.autoQuality = stored === null;
+    this.qualitySettings = settingsFor(this.quality, window.devicePixelRatio);
+    // MSAA happens in the composer's HDR target, so the canvas itself needs none.
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(this.qualitySettings.pixelRatio);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.0;
     this.camera = new THREE.PerspectiveCamera(60, 1, 0.03, 1200);
     this.camera.position.copy(this.baseCam);
     this.camera.lookAt(this.lookAt);
@@ -103,17 +123,48 @@ export class Game {
   }
 
   async init() {
+    patchHeightFog();
+    const base = import.meta.env.BASE_URL;
+    // Heavy assets load in the background; the scene works with flat tints and a simple
+    // hand until they arrive.
+    void loadMaterialTextures(base, this.renderer.capabilities.getMaxAnisotropy() > 4 ? 8 : 4).catch((e) => console.warn('Textures failed to load', e));
+    void this.hand.load(`${base}assets/hand-right.glb`);
     await RAPIER.init();
     this.destructibles.initPhysics();
     this.env = buildEnvironment(this.scene);
-    this.scene.add(this.destructibles.group, this.sparks.points, this.dust.points, this.trail.group, this.flash);
+    this.scene.add(this.destructibles.group, this.sparks.points, this.flames.points, this.smoke.points, this.dust.points, this.mist.points, this.ice.points, this.trail.group, this.flash);
+    this.post = new PostFX(this.renderer, this.scene, this.camera, this.qualitySettings);
+    if (new URLSearchParams(location.search).has('dof')) void this.post.enableDof(30);
+    this.applyQuality();
     this.destructibles.onRemove = (p) => {
-      if (p.dieAt === Infinity && p.volume > 0.05) this.dust.emit({ count: 4, pos: p.mesh.position, spread: p.radius, color: '#c9bba3', size: 0.9, life: 1.2, speed: 0.6, drag: 1 });
+      if (p.dieAt === Infinity && p.volume > 0.05) this.dust.emit({ count: 3, pos: p.mesh.position, spread: p.radius, color: '#c9bba3', color2: '#a89a84', size: 1.4, life: 1.6, speed: 0.5, drag: 1, grow: 1.5 });
     };
     buildVillage(this.destructibles);
     this.resize();
     window.addEventListener('resize', () => this.resize());
+    this.warmUp();
+  }
+
+  /** Compiles every shader the spells use up front, so the first cast does not hitch. */
+  private warmUp() {
+    const tmp: THREE.Object3D[] = [
+      makeFireballMesh(),
+      new Shockwave(new THREE.Vector3(0, 1, 0)).mesh,
+      new FrostWave(new THREE.Vector3(0, 2, 10), new THREE.Vector3(0, 0, -1), 10, 0.3).mesh,
+    ];
+    for (const o of tmp) {
+      o.position.set(0, 3, 10);
+      this.scene.add(o);
+    }
+    this.trail.setPoints([new THREE.Vector3(0, 3, 15), new THREE.Vector3(1, 3, 15)]);
+    const frozen = this.destructibles.pieces.values().next().value;
+    const keep = frozen?.mesh.material;
+    if (frozen) frozen.mesh.material = this.destructibles.frozenMaterial;
     this.renderer.compile(this.scene, this.camera);
+    this.post.render(0, 0);
+    if (frozen && keep) frozen.mesh.material = keep;
+    for (const o of tmp) this.scene.remove(o);
+    this.trail.hide();
   }
 
   resize() {
@@ -122,9 +173,70 @@ export class Game {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    // After the projection update: GTAO copies the camera projection in setSize.
+    this.post?.setSize(w, h, this.renderer.getPixelRatio());
     const px = h * this.renderer.getPixelRatio();
-    this.sparks.setScale(px, this.camera.fov);
-    this.dust.setScale(px, this.camera.fov);
+    for (const ps of this.particleSystems()) ps.setScale(px, this.camera.fov);
+  }
+
+  private particleSystems() {
+    return [this.sparks, this.flames, this.smoke, this.dust, this.mist, this.ice];
+  }
+
+  // ---------------------------------------------------------------- quality
+
+  /** Switches quality now. `persist` stores it (a manual choice ends auto-picking). */
+  setQuality(q: Quality, persist = true) {
+    this.quality = q;
+    this.qualitySettings = settingsFor(q, window.devicePixelRatio);
+    if (persist) {
+      saveQuality(q);
+      this.autoQuality = false;
+    }
+    this.applyQuality();
+  }
+
+  private applyQuality() {
+    const s = this.qualitySettings;
+    this.renderer.setPixelRatio(s.pixelRatio);
+    this.post.apply(s);
+    this.env.setQuality(s);
+    for (const ps of this.particleSystems()) ps.budget = s.particles;
+    this.resize();
+  }
+
+  /** Starts the first-run measurement (call when play begins). No-op with a stored choice. */
+  beginAutoQuality() {
+    if (this.autoQuality) this.auto.arm(performance.now());
+  }
+
+  private stepAutoQuality(dt: number) {
+    if (!this.autoQuality || document.visibilityState !== 'visible') return;
+    const now = performance.now();
+    const verdict = this.auto.frame(now, dt);
+    if (verdict === 'down') {
+      const next = lower(this.quality);
+      if (next) {
+        this.setQuality(next, false);
+        this.auto.arm(now);
+        if (next !== 'low') return;
+      }
+      saveQuality(this.quality);
+      this.autoQuality = false;
+    } else if (verdict === 'ok') {
+      saveQuality(this.quality);
+      this.autoQuality = false;
+    }
+  }
+
+  get aoEnabled() {
+    return this.post.aoEnabled;
+  }
+  grassCount() {
+    return this.env.grassCount();
+  }
+  shadowMapSize() {
+    return this.env.sun.shadow.mapSize.x;
   }
 
   setSpell(s: Spell) {
@@ -149,10 +261,17 @@ export class Game {
     buildVillage(this.destructibles);
     for (const f of this.fireballs) this.scene.remove(f.mesh);
     this.fireballs = [];
-    for (const w of this.waves) this.scene.remove(w.wave.mesh);
+    for (const w of this.waves) {
+      this.scene.remove(w.wave.mesh);
+      w.wave.dispose();
+    }
     this.waves = [];
-    this.sparks.clear();
-    this.dust.clear();
+    for (const sw of this.shockwaves) {
+      this.scene.remove(sw.mesh);
+      sw.dispose();
+    }
+    this.shockwaves = [];
+    for (const ps of this.particleSystems()) ps.clear();
     this.cancelStroke();
     this.slices = this.explosions = this.freezes = this.shatters = 0;
   }
@@ -198,6 +317,8 @@ export class Game {
       this.camera.position.add(new THREE.Vector3((Math.random() - 0.5) * s, (Math.random() - 0.5) * s, 0));
     }
     this.camera.updateMatrixWorld();
+    // Game logic reads mesh poses: put moving pieces back on their real physics pose.
+    this.destructibles.snap();
 
     this.updateHand(dt);
 
@@ -220,17 +341,28 @@ export class Game {
       this.events.onCharge(this.charge);
       if (Math.random() < 0.5) {
         const p = this.charging === 'hand' ? this.hand.palmPoint().applyMatrix4(this.camera.matrixWorld) : this.camera.position.clone().add(this.rayDir(new THREE.Vector2(0.35, -0.45)).multiplyScalar(1.2));
-        this.sparks.emit({ count: 2, pos: p, spread: 0.08, color: '#bfeaff', color2: '#ffffff', size: 0.03 + this.charge * 0.03, life: 0.4, speed: 0.25 });
+        this.ice.emit({ count: 2, pos: p, spread: 0.1, color: '#bfeaff', color2: '#ffffff', intensity: 2.2, size: 0.04 + this.charge * 0.04, life: 0.45, speed: 0.25 });
       }
     }
     this.hand.charge = this.charging === 'hand' ? this.charge : 0;
+    this.hand.casting = this.stroke?.source === 'hand' ? 1 : 0;
     this.hand.update(dt);
     this.trail.update(dt);
-    this.sparks.update(dt);
-    this.dust.update(dt);
-    this.flash.intensity = Math.max(0, this.flash.intensity - dt * 160);
-    this.env.update(this.time);
-    this.renderer.render(this.scene, this.camera);
+    for (const ps of this.particleSystems()) ps.update(dt);
+    for (const sw of [...this.shockwaves]) {
+      if (!sw.update(dt)) {
+        this.scene.remove(sw.mesh);
+        sw.dispose();
+        this.shockwaves.splice(this.shockwaves.indexOf(sw), 1);
+      }
+    }
+    this.flash.intensity = Math.max(0, this.flash.intensity - dt * 220);
+    this.env.update(this.time, this.camera);
+    sharedUniforms.uTime.value = this.time;
+    // Render-only: blend moving pieces between the last two physics steps.
+    this.destructibles.interpolate(Math.min(1, this.accumulator * 60));
+    this.post.render(dt, this.time);
+    this.stepAutoQuality(dt);
   }
 
   // ---------------------------------------------------------------- hand
@@ -252,7 +384,7 @@ export class Game {
       const img = this.imgFilter.filter(frame.image, fdt);
       const world = this.worldFilter.filter(frame.world, fdt);
       state = this.recognizer.update(world, now);
-      this.hand.setLandmarks(img, world, this.camera, this.videoAspect);
+      this.hand.setLandmarks(img, world, this.camera, this.videoAspect, frame.handedness);
       this.applyGesture(state, img, now);
     } else {
       this.lastHandTime = now;
@@ -426,7 +558,7 @@ export class Game {
       this.stroke.world.splice(1, 1);
     }
     this.trail.setPoints(this.stroke.world);
-    if (Math.random() < 0.6) this.sparks.emit({ count: 2, pos: this.stroke.world[this.stroke.world.length - 1], spread: 0.03, color: '#ffffff', color2: SPELL_COLORS.cleave, size: 0.05, life: 0.35, speed: 0.4 });
+    if (Math.random() < 0.7) this.sparks.emit({ count: 2, pos: this.stroke.world[this.stroke.world.length - 1], spread: 0.03, color: '#ffffff', color2: SPELL_COLORS.cleave, intensity: 3, size: 0.05, life: 0.35, speed: 0.4 });
   }
 
   private cancelStroke() {
@@ -486,8 +618,9 @@ export class Game {
         count++;
         touched.add(p.building);
         const c = parts[0].mesh.position.clone().lerp(parts[1]?.mesh.position ?? parts[0].mesh.position, 0.5);
-        this.sparks.emit({ count: 14, pos: c, spread: p.radius, color: '#ffffff', color2: SPELL_COLORS.cleave, size: 0.18, life: 0.6, speed: 2.5 });
-        this.dust.emit({ count: 5, pos: c, spread: p.radius, color: '#d8ccb4', size: 0.8, life: 1.4, speed: 0.8 });
+        this.sparks.emit({ count: 16, pos: c, spread: p.radius, color: '#ffffff', color2: SPELL_COLORS.cleave, intensity: 4, size: 0.14, life: 0.55, speed: 3.5, gravity: 4 });
+        this.sparks.emit({ count: 8, pos: c, spread: p.radius * 0.6, color: '#ffe6b0', color2: '#ffb36b', intensity: 3, size: 0.06, life: 0.8, speed: 5, gravity: 9, drag: 0.8 });
+        this.dust.emit({ count: 5, pos: c, spread: p.radius, color: '#d8ccb4', color2: '#b9ab92', size: 1.2, life: 1.8, speed: 0.8, grow: 2 });
       }
     }
     for (const b2 of touched) this.destructibles.activateBuilding(b2);
@@ -495,6 +628,7 @@ export class Game {
     if (count) {
       this.sfx.crack(Math.min(2, count / 4));
       this.shake = Math.min(0.6, this.shake + 0.15);
+      this.post.kick(0.15);
     }
     this.slices += count;
     return count;
@@ -542,6 +676,13 @@ export class Game {
   }
 
   private updateFireballs(dt: number) {
+    // One light for all fire (lights are never added during play: that recompiles every
+    // material). It rides the newest fireball, then flares at the explosion and decays.
+    const f0 = this.fireballs[this.fireballs.length - 1];
+    if (f0 && this.flash.intensity < 8) {
+      this.flash.position.copy(f0.mesh.position);
+      this.flash.intensity = 8;
+    }
     for (const f of [...this.fireballs]) {
       f.age += dt;
       const step = f.vel.clone().multiplyScalar(dt);
@@ -554,9 +695,17 @@ export class Game {
       f.traveled += len;
       const gp = f.mesh.position;
       if (!at && gp.y < groundHeight(gp.x, gp.z) + 0.2) at = gp.clone();
-      this.sparks.emit({ count: 3, pos: gp, spread: 0.25, color: '#ffb347', color2: '#ff5a1f', size: 0.45, life: 0.45, speed: 0.6, vel: f.vel.clone().multiplyScalar(-0.05) });
+      const back = f.vel.clone().multiplyScalar(-0.05);
+      this.flames.emit({ count: 3, pos: gp, spread: 0.3, color: '#fff0b0', color2: '#ffb347', endColor: '#c2300a', intensity: 2, size: 0.7, life: 0.32, speed: 0.6, vel: back, grow: 0.8 });
+      this.sparks.emit({ count: 2, pos: gp, spread: 0.3, color: '#ffcf6b', color2: '#ff6a1a', intensity: 3.5, size: 0.08, life: 0.7, speed: 1.2, gravity: 2, vel: back });
+      if (Math.random() < 0.5) this.smoke.emit({ count: 1, pos: gp, spread: 0.2, color: '#5a5048', color2: '#7a7066', size: 0.6, life: 1.2, speed: 0.3, grow: 2.5, gravity: -0.5 });
       if (at || f.traveled > 160 || f.age > 6) {
         this.scene.remove(f.mesh);
+        f.mesh.traverse((o) => {
+          const m = o as THREE.Mesh;
+          m.geometry?.dispose();
+          (m.material as THREE.Material | undefined)?.dispose();
+        });
         this.fireballs.splice(this.fireballs.indexOf(f), 1);
         if (at) this.explode(at);
       }
@@ -568,10 +717,18 @@ export class Game {
     this.sfx.explosion();
     this.shake = Math.min(1, this.shake + 0.55);
     this.flash.position.copy(at).add(new THREE.Vector3(0, 1, 0));
-    this.flash.intensity = 60;
-    this.sparks.emit({ count: 140, pos: at, spread: 0.8, color: '#fff1a8', color2: '#ff6a1a', size: 0.9, life: 0.8, speed: 9, drag: 3 });
-    this.sparks.emit({ count: 60, pos: at, spread: 0.5, color: '#ffcf6b', color2: '#ff3d00', size: 0.18, life: 1.6, speed: 12, gravity: 9, drag: 0.6 });
-    this.dust.emit({ count: 40, pos: at, spread: 1.5, color: '#5a4d44', color2: '#9a8c7c', size: 2.6, life: 2.4, speed: 2.5, gravity: -0.6, drag: 1.2 });
+    this.flash.intensity = 40;
+    this.post.kick(0.4);
+    this.post.flashColor(0.07, 0.04, 0.01);
+    // Fire burst, hot core, embers, smoke column, ground shockwave.
+    this.flames.emit({ count: 34, pos: at, spread: 1.0, color: '#fff6c8', color2: '#ffc04a', endColor: '#8a1c06', intensity: 1.7, size: 1.6, life: 0.65, speed: 6.5, drag: 3.5, grow: 1.4 });
+    this.sparks.emit({ count: 50, pos: at, spread: 0.6, color: '#fff1a8', color2: '#ff6a1a', intensity: 2.2, size: 0.4, life: 0.45, speed: 10, drag: 4 });
+    this.sparks.emit({ count: 70, pos: at, spread: 0.5, color: '#ffcf6b', color2: '#ff3d00', intensity: 3, size: 0.1, life: 1.8, speed: 13, gravity: 9, drag: 0.6 });
+    this.smoke.emit({ count: 20, pos: at.clone().add(new THREE.Vector3(0, 0.6, 0)), spread: 1.6, color: '#3a332e', color2: '#6d645b', size: 2.4, life: 3.2, speed: 2.2, gravity: -0.9, drag: 1.4, grow: 2.6 });
+    this.dust.emit({ count: 20, pos: at, spread: 2.2, color: '#9a8c7c', color2: '#c4b59c', size: 1.8, life: 2.0, speed: 3.5, gravity: 1.5, drag: 1.8, grow: 1.8 });
+    const sw = new Shockwave(new THREE.Vector3(at.x, Math.max(at.y - 0.5, groundHeight(at.x, at.z)), at.z), radius * 1.5);
+    this.shockwaves.push(sw);
+    this.scene.add(sw.mesh);
 
     const near = [...this.destructibles.pieces.values()].filter((p) => p.dieAt === Infinity && p.mesh.position.distanceTo(at) < radius + p.radius);
     const touched = new Set<number>();
@@ -627,8 +784,9 @@ export class Game {
       const r = Math.tan(angle) * d;
       for (let i = 0; i < 6; i++) {
         const off = new THREE.Vector3((Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2).multiplyScalar(r * 0.7);
-        this.sparks.emit({ count: 1, pos: front.clone().add(off), spread: 0.2, color: '#dff6ff', color2: '#7fd0ff', size: 0.25 + d * 0.01, life: 0.7, speed: 0.4, gravity: 0.5 });
+        this.ice.emit({ count: 1, pos: front.clone().add(off), spread: 0.2, color: '#dff6ff', color2: '#7fd0ff', intensity: 2.5, size: 0.3 + d * 0.012, life: 0.8, speed: 0.4, gravity: 0.5 });
       }
+      if (Math.random() < 0.6) this.mist.emit({ count: 2, pos: front, spread: r, color: '#d8f0ff', color2: '#a9d8f5', size: 1.2 + d * 0.04, life: 1.6, speed: 0.5, grow: 1.8, drag: 2 });
       for (const p of this.destructibles.pieces.values()) {
         if (p.frozen || w.frozen.has(p.id) || p.dieAt < Infinity) continue;
         const rel = p.mesh.position.clone().sub(origin);
@@ -638,11 +796,13 @@ export class Game {
         if (off > Math.tan(angle) * Math.max(along, 1) + p.radius) continue;
         w.frozen.add(p.id);
         this.destructibles.freeze(p);
-        this.sparks.emit({ count: 6, pos: p.mesh.position, spread: p.radius, color: '#ffffff', color2: '#9fe0ff', size: 0.2, life: 0.8, speed: 0.6 });
+        this.ice.emit({ count: 5, pos: p.mesh.position, spread: p.radius, color: '#ffffff', color2: '#9fe0ff', intensity: 3, size: 0.22, life: 1.0, speed: 0.6 });
+        if (Math.random() < 0.3) this.mist.emit({ count: 1, pos: p.mesh.position, spread: p.radius, color: '#e6f6ff', size: p.radius * 2, life: 2.2, speed: 0.2, grow: 1.2 });
       }
       w.last = d;
       if (d > range) {
         this.scene.remove(w.wave.mesh);
+        w.wave.dispose();
         this.waves.splice(this.waves.indexOf(w), 1);
       }
     }
@@ -653,7 +813,10 @@ export class Game {
     this.destructibles.shatter(p, from, 7);
     this.shatters++;
     this.sfx.shatter();
-    this.sparks.emit({ count: 30, pos, spread: p.radius, color: '#ffffff', color2: '#8fdcff', size: 0.22, life: 0.9, speed: 4, gravity: 6 });
+    this.sparks.emit({ count: 26, pos, spread: p.radius, color: '#ffffff', color2: '#8fdcff', intensity: 3, size: 0.16, life: 0.9, speed: 4.5, gravity: 7 });
+    this.ice.emit({ count: 14, pos, spread: p.radius * 1.4, color: '#ffffff', color2: '#cfefff', intensity: 4, size: 0.35, life: 0.7, speed: 2.5, gravity: 2 });
+    this.mist.emit({ count: 4, pos, spread: p.radius, color: '#e6f6ff', size: p.radius * 2.2, life: 1.8, speed: 0.6, grow: 1.6 });
+    this.post.kick(0.22);
   }
 
   // ---------------------------------------------------------------- debug

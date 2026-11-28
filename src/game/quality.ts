@@ -1,0 +1,91 @@
+// Quality tiers. High is the full look; Low has to run on a MacBook Air.
+// The choice is stored in localStorage; without a stored choice the game starts on High
+// and steps down if the first seconds of play run slow.
+
+export type Quality = 'low' | 'medium' | 'high';
+export const QUALITIES: Quality[] = ['low', 'medium', 'high'];
+export const QUALITY_KEY = 'wristcast.quality';
+
+export interface QualitySettings {
+  pixelRatio: number;
+  msaa: number;
+  shadowMap: number;
+  shadowRadius: number;
+  ao: boolean;
+  bloom: boolean;
+  /** Share of the grass instances drawn (0..1). */
+  grass: number;
+  flowers: number;
+  /** Extra screen-space touches: chromatic aberration, grain. */
+  fancyGrade: boolean;
+  /** Particle budget multiplier. */
+  particles: number;
+}
+
+export function settingsFor(q: Quality, devicePixelRatio = 1): QualitySettings {
+  const dpr = Math.max(1, devicePixelRatio);
+  switch (q) {
+    case 'high':
+      return { pixelRatio: Math.min(dpr, 1.5), msaa: 4, shadowMap: 4096, shadowRadius: 3, ao: true, bloom: true, grass: 1, flowers: 1, fancyGrade: true, particles: 1 };
+    case 'medium':
+      return { pixelRatio: Math.min(dpr, 1.25), msaa: 4, shadowMap: 2048, shadowRadius: 2, ao: false, bloom: true, grass: 0.55, flowers: 0.7, fancyGrade: true, particles: 0.8 };
+    default:
+      return { pixelRatio: 1, msaa: 0, shadowMap: 1024, shadowRadius: 1, ao: false, bloom: true, grass: 0.22, flowers: 0.4, fancyGrade: false, particles: 0.5 };
+  }
+}
+
+export function loadQuality(): Quality | null {
+  try {
+    const v = localStorage.getItem(QUALITY_KEY);
+    return v && (QUALITIES as string[]).includes(v) ? (v as Quality) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveQuality(q: Quality) {
+  try {
+    localStorage.setItem(QUALITY_KEY, q);
+  } catch {
+    /* private mode or blocked storage: the choice just lasts this session */
+  }
+}
+
+/**
+ * Decides whether to step down, from frame times sampled while the game is actually
+ * running (not behind the start screen, not in a hidden tab). It only ever steps down,
+ * because a 60 Hz display caps the rate at 60 and that must still count as fine.
+ */
+export class AutoQuality {
+  private samples: number[] = [];
+  private settleUntil = 0;
+  done = false;
+
+  constructor(private threshold = 50, private windowMs = 2500, private settleMs = 1500) {}
+
+  /** Starts (or restarts after a quality change) a measuring window. */
+  arm(now: number) {
+    this.samples = [];
+    this.settleUntil = now + this.settleMs;
+  }
+
+  /**
+   * Feeds one frame. Returns 'down' when the window is complete and the median frame rate
+   * is below the threshold, 'ok' when it is complete and fine, or null while measuring.
+   */
+  frame(now: number, dt: number): 'down' | 'ok' | null {
+    if (this.done || now < this.settleUntil || dt <= 0 || dt > 0.25) return null;
+    this.samples.push(dt);
+    const span = this.samples.reduce((a, b) => a + b, 0) * 1000;
+    if (span < this.windowMs) return null;
+    const sorted = [...this.samples].sort((a, b) => a - b);
+    const fps = 1 / sorted[Math.floor(sorted.length / 2)];
+    this.samples = [];
+    return fps < this.threshold ? 'down' : 'ok';
+  }
+}
+
+export function lower(q: Quality): Quality | null {
+  const i = QUALITIES.indexOf(q);
+  return i > 0 ? QUALITIES[i - 1] : null;
+}

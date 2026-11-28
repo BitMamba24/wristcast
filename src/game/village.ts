@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import type { Destructibles } from './destructibles';
 import { boxPoints, conePoints, gablePoints, prismPoints, roofSlabPoints } from './hull';
+import { LAYER } from './materials';
 
 type Pts = THREE.Vector3[];
 
@@ -30,7 +31,24 @@ const STYLES: HouseStyle[] = [
 function house(d: Destructibles, x: number, z: number, rot: number, w: number, depth: number, h: number, style: HouseStyle, name: string) {
   const b = d.addBuilding(name);
   const t = 0.35;
-  const add = (pts: Pts, color: string, inner: string) => d.addStatic(place(pts, x, z, rot), color, inner, b);
+  const add = (pts: Pts, color: string, inner: string, layer: number = LAYER.plaster, bevel = 0.045) => d.addStatic(place(pts, x, z, rot), color, inner, b, layer, bevel);
+  const glassC = '#ffd9a0';
+  /** A lit window on a wall whose outer face is at `face` along the wall normal. */
+  const win = (cx: number, cy: number, face: number, axis: 'x' | 'z', sign: number, ww = 0.72, wh = 0.86) => {
+    // Build facing +z, then turn to the wall.
+    const parts: [Pts, string, string, number, number][] = [
+      [boxPoints(ww + 0.18, wh + 0.18, 0.1, 0, 0, 0.03), style.trim, style.roofInner, LAYER.wood, 0.02],
+      [boxPoints(ww, wh, 0.1, 0, 0, 0.045), glassC, '#6b4a2f', LAYER.glass, 0.0],
+      [boxPoints(0.06, wh, 0.06, 0, 0, 0.1), style.trim, style.roofInner, LAYER.wood, 0.01],
+      [boxPoints(ww, 0.06, 0.06, 0, 0.02, 0.1), style.trim, style.roofInner, LAYER.wood, 0.01],
+      [boxPoints(ww + 0.32, 0.08, 0.22, 0, -wh / 2 - 0.12, 0.08), style.trim, style.roofInner, LAYER.wood, 0.02],
+    ];
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), axis === 'z' ? (sign > 0 ? 0 : Math.PI) : sign > 0 ? Math.PI / 2 : -Math.PI / 2);
+    for (const [pts, c, inner, layer, bev] of parts) {
+      const moved = pts.map((p) => p.clone().applyQuaternion(q).add(axis === 'z' ? new THREE.Vector3(cx, cy, face * sign) : new THREE.Vector3(face * sign, cy, cx)));
+      add(moved, c, inner, layer, bev);
+    }
+  };
   const rows = 2;
   const rh = h / rows;
 
@@ -63,22 +81,33 @@ function house(d: Destructibles, x: number, z: number, rot: number, w: number, d
     }
   }
   // Door frame lintel already covered by the upper block; add a small step and frame posts.
-  add(boxPoints(cw * 0.9, 0.18, 0.5, 0, 0.09, depth / 2 + 0.2), style.trim, style.roofInner);
+  add(boxPoints(cw * 0.9, 0.18, 0.5, 0, 0.09, depth / 2 + 0.2), style.trim, style.roofInner, LAYER.stone);
+  // Plank door in the doorway.
+  add(boxPoints(cw * 0.78, rh * 0.94, 0.1, 0, rh * 0.47 + 0.02, depth / 2 - t * 0.35), style.trim, style.roofInner, LAYER.wood, 0.02);
+  // Lit windows: two either side of the door, two upstairs, one on each side wall.
+  for (const c of [0, 2]) {
+    const cx = -w / 2 + cw * (c + 0.5);
+    win(cx, rh * 0.55, depth / 2, 'z', 1);
+    win(cx, rh * 1.5, depth / 2, 'z', 1, 0.62, 0.72);
+  }
+  for (const sx of [1, -1]) win(0, rh * 0.6, w / 2, 'x', sx);
 
   // Gable roof along x.
   const rise = Math.min(w, depth) * 0.42;
   const half = depth / 2 + 0.35;
-  for (const side of [1, -1] as const) add(roofSlabPoints(w + 0.6, half, rise, 0.22, side, h + 0.02), style.roof, style.roofInner);
+  for (const side of [1, -1] as const) add(roofSlabPoints(w + 0.6, half, rise, 0.22, side, h + 0.02), style.roof, style.roofInner, LAYER.roof, 0.03);
   for (const sx of [1, -1]) add(gablePoints(depth / 2 - 0.02, rise - 0.1, t, h + 0.02, sx * (w / 2 - t / 2)), style.wall, style.wallInner);
+  // Ridge beam.
+  add(boxPoints(w + 0.7, 0.16, 0.2, 0, h + rise + 0.24, 0), style.trim, style.roofInner, LAYER.wood, 0.03);
   // Chimney through the back slab.
-  add(boxPoints(0.55, 1.6, 0.55, w * 0.25, h + rise * 0.6 + 0.4, -depth * 0.2), '#a49a8c', '#6d655b');
+  add(boxPoints(0.55, 1.6, 0.55, w * 0.25, h + rise * 0.6 + 0.4, -depth * 0.2), '#a49a8c', '#6d655b', LAYER.stone, 0.04);
 }
 
 function tower(d: Destructibles, x: number, z: number) {
   const b = d.addBuilding('Tower');
   const stone = '#cbc3b3';
   const stoneInner = '#8d8476';
-  const add = (pts: Pts, c = stone, i = stoneInner) => d.addStatic(place(pts, x, z, 0), c, i, b);
+  const add = (pts: Pts, c = stone, i = stoneInner, layer: number = LAYER.stone, bevel = 0.05) => d.addStatic(place(pts, x, z, 0), c, i, b, layer, bevel);
   const segH = 2.4;
   const n = 8;
   let y = 0;
@@ -107,17 +136,25 @@ function tower(d: Destructibles, x: number, z: number) {
     add(pts);
   }
   // Pointed roof in two parts.
-  add(prismPoints(n, 2.5, y + 0.05, y + 2.4, 1.3, Math.PI / 8), '#41508a', '#232c52');
-  add(conePoints(n, 1.3, y + 2.4, 3.2, Math.PI / 8), '#41508a', '#232c52');
+  add(prismPoints(n, 2.5, y + 0.05, y + 2.4, 1.3, Math.PI / 8), '#4a5c9a', '#232c52', LAYER.roof, 0.03);
+  add(conePoints(n, 1.3, y + 2.4, 3.2, Math.PI / 8), '#4a5c9a', '#232c52', LAYER.roof, 0.03);
   // Banner pole tip
-  add(prismPoints(4, 0.08, y + 5.6, y + 6.6), '#d8b04a', '#8a6c22');
+  add(prismPoints(4, 0.08, y + 5.6, y + 6.6), '#d8b04a', '#8a6c22', LAYER.wood, 0);
+  // Two lit arrow-slit windows facing the meadow (on octagon faces, not corners).
+  for (const [a, wy] of [[Math.PI * 0.375, 6.2], [Math.PI * 0.625, 10.6]] as const) {
+    const r = (2.6 - Math.floor(wy / segH) * 0.08) * Math.cos(Math.PI / 8);
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2 - a);
+    const at = new THREE.Vector3(Math.cos(a) * r, wy, Math.sin(a) * r);
+    add(boxPoints(0.62, 1.3, 0.22, 0, 0, 0).map((p) => p.applyQuaternion(q).add(at)), '#a9a091', stoneInner, LAYER.stone, 0.03);
+    add(boxPoints(0.34, 1.0, 0.24, 0, 0, 0.02).map((p) => p.applyQuaternion(q).add(at)), '#ffd9a0', stoneInner, LAYER.glass, 0);
+  }
 }
 
 function ruins(d: Destructibles, x: number, z: number, rot: number, seed: number) {
   const b = d.addBuilding('Ruins');
   const stone = '#bdb6a8';
   const inner = '#857d71';
-  const add = (pts: Pts, c = stone) => d.addStatic(place(pts, x, z, rot), c, inner, b);
+  const add = (pts: Pts, c = stone, layer: number = LAYER.moss) => d.addStatic(place(pts, x, z, rot), c, inner, b, layer, 0.06);
   let s = seed;
   const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
 
@@ -135,14 +172,14 @@ function ruins(d: Destructibles, x: number, z: number, rot: number, seed: number
       add(prismPoints(6, 0.55, 0, mid, 0.53).map((p) => p.add(new THREE.Vector3(cx, 0, 0))));
       add(pts.map((p) => (p.y < 0.1 ? new THREE.Vector3(p.x, mid + 0.01, p.z) : p)));
     } else add(pts);
-    add(boxPoints(1.4, 0.3, 1.4, cx, 0.15, 0).map((p) => p), '#a9a293');
+    add(boxPoints(1.4, 0.3, 1.4, cx, 0.15, 0).map((p) => p), '#a9a293', LAYER.stone);
   }
   // An arch: two piers and a lintel.
   const ax = 0;
   const az = -4;
   add(boxPoints(0.9, 3.4, 0.9, ax - 1.6, 1.7, az));
   add(boxPoints(0.9, 3.4, 0.9, ax + 1.6, 1.7, az));
-  add(boxPoints(4.4, 0.8, 1.0, ax, 3.8, az), '#c7c0b1');
+  add(boxPoints(4.4, 0.8, 1.0, ax, 3.8, az), '#c7c0b1', LAYER.stone);
   // Broken wall with a stepped top.
   for (let i = 0; i < 5; i++) {
     const hh = 0.8 + rnd() * 1.6 + (i === 2 ? 1 : 0);

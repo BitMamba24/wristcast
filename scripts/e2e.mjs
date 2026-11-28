@@ -192,6 +192,41 @@ check(s.pieces === initialPieces, `R rebuilds the village (${s.pieces} pieces)`)
 check(s.destruction === 0, `destruction resets (${s.destruction}%)`);
 check(s.errors.length === 0, `no errors inside the game loop (${s.errors.length})`);
 
+// --- Assets and quality levels
+for (let i = 0; i < 20 && !(s.handRigged && s.textures); i++) {
+  await sleep(250);
+  s = await state();
+}
+check(s.handRigged, `rigged hand model loaded (${s.handLoadError ?? 'ok'})`);
+check(s.textures, 'building textures loaded');
+await page.evaluate(() => window.__wristcast.setQuality('high'));
+await sleep(400);
+const hi = await state();
+check(hi.quality === 'high' && hi.ao && hi.shadowMap === 4096, `High: AO on, 4096 shadow map (ao ${hi.ao}, shadow ${hi.shadowMap}, grass ${hi.grass})`);
+await page.click('#quality');
+await sleep(400);
+const med = await state();
+check(med.quality === 'medium' && !med.ao && med.shadowMap === 2048 && med.grass < hi.grass, `quality button switches to Medium (grass ${med.grass}, shadow ${med.shadowMap})`);
+await page.click('#quality');
+await sleep(400);
+const lo = await state();
+check(lo.quality === 'low' && !lo.ao && lo.shadowMap === 1024 && lo.grass < med.grass, `Low: no AO, 1024 shadow map, fewer blades (grass ${lo.grass})`);
+check((await page.textContent('#quality')).includes('Low'), 'quality button label shows Low');
+// Spells still work after the switch.
+const explLow = lo.explosions;
+await page.keyboard.press('2');
+b = await page.evaluate(() => window.__wristcast.building('Tower'));
+await page.mouse.click(b.x, b.y);
+await sleep(1500);
+s = await state();
+check(s.explosions > explLow, `fireball explodes on Low quality (${s.explosions})`);
+check(s.fps > 0 && s.errors.length === 0, `game loop healthy on Low (${s.fps} fps)`);
+await page.reload({ waitUntil: 'load' });
+await page.evaluate(() => window.__wristcast.ready());
+s = await state();
+check(s.quality === 'low' && !s.autoQuality, `quality choice persists across reloads (${s.quality})`);
+await page.evaluate(() => window.__wristcast.setQuality('high'));
+
 // --- Phone width look
 await page.setViewportSize({ width: 375, height: 812 });
 await page.reload({ waitUntil: 'load' });
@@ -202,6 +237,8 @@ const overflow = await page.evaluate(() => document.documentElement.scrollWidth 
 check(!overflow, 'no horizontal scroll at 375 px');
 
 check(errors.length === 0, `console errors: ${errors.length}${errors.length ? '\n  ' + errors.join('\n  ') : ''}`);
+const glWarnings = warnings.filter((w) => /GL_INVALID|WebGL: INVALID|CONTEXT_LOST/i.test(w));
+check(glWarnings.length === 0, `WebGL warnings: ${glWarnings.length}${glWarnings.length ? '\n  ' + glWarnings.slice(0, 5).join('\n  ') : ''}`);
 console.log(`idle fps (headless): ${idleFps}`);
 if (warnings.length) console.log(`console warnings (${warnings.length}):\n  ` + [...new Set(warnings)].slice(0, 8).join('\n  '));
 await browser.close();

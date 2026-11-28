@@ -1,12 +1,17 @@
-// The player's stylized 3D hand, built from spheres and capsules that follow the 21
-// tracked landmarks. It lives in camera space, so it always sits in front of the view.
+// The player's first-person hand: a skinned, rigged hand mesh (WebXR generic hand, MIT)
+// posed from the 21 tracked landmarks every camera frame and smoothed every render frame.
+// It lives in camera space, so it always sits in front of the view.
+//
+// Gameplay (gestures, pinch point, palm point) keeps using the landmark joints, so the
+// rig is purely visual. Until the model loads (or if it fails) a simple sphere-and-stick
+// hand stands in.
 
 import * as THREE from 'three';
 import type { Vec3 } from '../tracking/gestures';
-import { glowTexture } from './effects';
+import { FingerTrail, glowTexture } from './effects';
+import { BONE_NAMES, boneIndex, isRightHand, makeSolution, solveHand, type BindPose } from './handRig';
 
 const BONES: [number, number, number][] = [
-  // [from, to, radius]
   [0, 1, 0.016], [1, 2, 0.014], [2, 3, 0.012], [3, 4, 0.011],
   [5, 6, 0.0115], [6, 7, 0.0105], [7, 8, 0.0095],
   [9, 10, 0.012], [10, 11, 0.011], [11, 12, 0.0098],
@@ -21,41 +26,52 @@ const JOINT_R = [
   0.0132, 0.0115, 0.0102, 0.0094,
   0.0125, 0.0102, 0.0092, 0.0087,
 ];
-const PALM = [0, 1, 5, 9, 13, 17];
+const I_WRIST = boneIndex('wrist');
+const I_MIDDLE = boneIndex('middle-finger-phalanx-proximal');
+const I_INDEX_TIP = boneIndex('index-finger-tip');
+const I_INDEX_DISTAL = boneIndex('index-finger-phalanx-distal');
 
-export interface HandPose {
-  /** Camera-local joint positions. */
-  joints: THREE.Vector3[];
+interface Rig {
+  root: THREE.Group;
+  bones: THREE.Bone[];
+  armatureInv: THREE.Matrix4;
+  bind: BindPose;
+  skin: THREE.MeshPhysicalMaterial;
+  sleeve: THREE.Group;
 }
 
 export class Hand3D {
   readonly group = new THREE.Group();
   readonly joints: THREE.Vector3[] = Array.from({ length: 21 }, () => new THREE.Vector3());
+  private fallback = new THREE.Group();
   private spheres: THREE.InstancedMesh;
   private bones: THREE.InstancedMesh;
-  private palm: THREE.Mesh;
-  private palmPos: Float32Array;
   private blade: THREE.Group;
   private bladeLen = 0;
   private bladeTarget = 0;
   private tipGlow: THREE.Sprite;
   private palmGlow: THREE.Sprite;
+  private trail = new FingerTrail();
   private opacity = 0;
   private material: THREE.MeshStandardMaterial;
+  private rig: Rig | null = null;
+  private solution = makeSolution();
+  private hasTarget = false;
+  private mirror = 1;
+  private chiralityVotes = 0;
+  private dispPos = BONE_NAMES.map(() => new THREE.Vector3());
+  private dispQuat = BONE_NAMES.map(() => new THREE.Quaternion());
+  private dispScale = 1;
+  private snapNext = true;
   visibleTarget = false;
   spellColor = new THREE.Color('#c9a8ff');
   charge = 0;
+  /** Extra glow while actively casting (pinching, blade out). */
+  casting = 0;
+  loadError: string | null = null;
 
   constructor() {
-    this.material = new THREE.MeshStandardMaterial({
-      color: '#f2c9a5',
-      roughness: 0.55,
-      metalness: 0,
-      emissive: new THREE.Color('#7a4a32'),
-      emissiveIntensity: 0.45,
-      transparent: true,
-      side: THREE.DoubleSide,
-    });
+    this.material = new THREE.MeshStandardMaterial({ color: '#f2c9a5', roughness: 0.55, metalness: 0, transparent: true });
     const sphere = new THREE.SphereGeometry(1, 14, 10);
     const cyl = new THREE.CylinderGeometry(1, 1, 1, 12, 1, true);
     this.spheres = new THREE.InstancedMesh(sphere, this.material, 21);
@@ -64,46 +80,116 @@ export class Hand3D {
       m.frustumCulled = false;
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     }
-
-    // Palm: a thick polygon whose vertices track the palm landmarks.
-    const n = PALM.length;
-    this.palmPos = new Float32Array(n * 2 * 3);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(this.palmPos, 3).setUsage(THREE.DynamicDrawUsage));
-    const idx: number[] = [];
-    for (let i = 1; i < n - 1; i++) {
-      idx.push(0, i, i + 1); // front
-      idx.push(n, n + i + 1, n + i); // back
-    }
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n;
-      idx.push(i, n + i, j, j, n + i, n + j);
-    }
-    g.setIndex(idx);
-    this.palm = new THREE.Mesh(g, this.material);
-    this.palm.frustumCulled = false;
+    this.fallback.add(this.spheres, this.bones);
 
     // Spell blade: a slim glowing crystal blade along the index finger.
     this.blade = new THREE.Group();
     const bladeGeo = new THREE.OctahedronGeometry(1, 0);
-    bladeGeo.scale(0.018, 0.5, 0.006);
+    bladeGeo.scale(0.016, 0.5, 0.005);
     bladeGeo.translate(0, 0.5, 0);
-    const core = new THREE.Mesh(bladeGeo, new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.95, fog: false }));
+    const core = new THREE.Mesh(bladeGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 2.2, 2.5), transparent: true, opacity: 0.95, fog: false }));
     const glowGeo = new THREE.OctahedronGeometry(1, 0);
     glowGeo.scale(0.05, 0.56, 0.03);
     glowGeo.translate(0, 0.5, 0);
-    const glow = new THREE.Mesh(glowGeo, new THREE.MeshBasicMaterial({ color: '#b48cff', transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    const glow = new THREE.Mesh(glowGeo, new THREE.MeshBasicMaterial({ color: '#b48cff', transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
     this.blade.add(glow, core);
     this.blade.visible = false;
 
     this.tipGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: '#c9a8ff', blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true }));
-    this.tipGlow.scale.setScalar(0.06);
+    this.tipGlow.scale.setScalar(0.05);
     this.palmGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: '#8fd8ff', blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true, opacity: 0 }));
     this.palmGlow.scale.setScalar(0.2);
 
-    this.group.add(this.palm, this.bones, this.spheres, this.blade, this.tipGlow, this.palmGlow);
+    this.group.add(this.fallback, this.blade, this.tipGlow, this.palmGlow, this.trail.mesh);
     this.group.visible = false;
     this.group.renderOrder = 30;
+  }
+
+  get rigged() {
+    return this.rig !== null;
+  }
+
+  /** Loads the rigged hand model. Safe to call once; the game runs without it. */
+  async load(url: string) {
+    try {
+      const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([
+        import('three/addons/loaders/GLTFLoader.js'),
+        import('three/addons/libs/meshopt_decoder.module.js'),
+      ]);
+      const loader = new GLTFLoader();
+      loader.setMeshoptDecoder(MeshoptDecoder);
+      const gltf = await loader.loadAsync(url);
+      this.setupRig(gltf.scene);
+    } catch (e) {
+      this.loadError = String(e);
+      console.warn('Hand model failed to load; using the simple hand', e);
+    }
+  }
+
+  private setupRig(scene: THREE.Group) {
+    const root = new THREE.Group();
+    root.add(scene);
+    root.updateMatrixWorld(true);
+    const bones: THREE.Bone[] = [];
+    for (const n of BONE_NAMES) {
+      const b = scene.getObjectByName(n);
+      if (!b) throw new Error(`hand rig: bone ${n} missing`);
+      bones.push(b as THREE.Bone);
+    }
+    const armature = bones[0].parent!;
+    const armatureInv = armature.matrixWorld.clone().invert();
+    const bind: BindPose = { pos: [], quat: [] };
+    for (const b of bones) {
+      const p = new THREE.Vector3();
+      const q = new THREE.Quaternion();
+      b.matrixWorld.decompose(p, q, new THREE.Vector3());
+      bind.pos.push(p);
+      bind.quat.push(q);
+    }
+    const skin = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color('#e9b796'),
+      roughness: 0.52,
+      metalness: 0,
+      sheen: 0.55,
+      sheenRoughness: 0.45,
+      sheenColor: new THREE.Color('#ff9e80'),
+      clearcoat: 0.06,
+      clearcoatRoughness: 0.6,
+      alphaHash: true,
+    });
+    const rim = { value: new THREE.Color('#c9a8ff') };
+    skin.onBeforeCompile = (sh) => {
+      sh.uniforms.uRim = rim;
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 uRim;')
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+          {
+            vec3 V = normalize(vViewPosition);
+            float ndv = clamp(dot(normal, V), 0.0, 1.0);
+            float fres = pow(1.0 - ndv, 3.0);
+            // Light passing through thin skin (fake subsurface) and a magic-tinted rim.
+            totalEmissiveRadiance += vec3(0.55, 0.14, 0.08) * 0.22 * (1.0 - ndv * 0.6);
+            totalEmissiveRadiance += uRim * fres * 0.9;
+          }`,
+        );
+    };
+    skin.userData.rim = rim;
+    scene.traverse((o) => {
+      const m = o as THREE.SkinnedMesh;
+      if (m.isMesh) {
+        m.material = skin;
+        m.frustumCulled = false;
+        m.renderOrder = 30;
+      }
+    });
+    const sleeve = makeSleeve();
+    root.add(sleeve);
+    this.rig = { root, bones, armatureInv, bind, skin, sleeve };
+    this.group.add(root);
+    this.fallback.visible = false;
+    this.snapNext = true;
   }
 
   /**
@@ -111,7 +197,7 @@ export class Hand3D {
    * world landmarks (metres). The palm centre goes where the hand is in the (mirrored)
    * webcam frame; the shape comes from the world landmarks.
    */
-  setLandmarks(image: Vec3[], world: Vec3[], camera: THREE.PerspectiveCamera, aspectVideo: number) {
+  setLandmarks(image: Vec3[], world: Vec3[], camera: THREE.PerspectiveCamera, aspectVideo: number, handedness = 'Right') {
     const pc = palmCenter(image);
     const ndc = imageToNdc(pc.x, pc.y);
     // Apparent palm size drives depth: a closer hand looks bigger and sits closer.
@@ -122,10 +208,26 @@ export class Hand3D {
     const wc = palmCenter(world);
     for (let i = 0; i < 21; i++) {
       const w = world[i];
-      // MediaPipe (x right, y down, z away from webcam) -> player's eye frame.
+      // MediaPipe (x right, y down, z away from webcam) -> player's eye frame. This is a
+      // rotation (not a mirror), so a right hand stays a right hand.
       this.joints[i].set(-(w.x - wc.x), -(w.y - wc.y), w.z - wc.z).add(anchor);
     }
     this.visibleTarget = true;
+    if (this.rig) {
+      // Change chirality only after it holds for a few frames (the label can flicker).
+      const want = isRightHand(handedness) ? 1 : -1;
+      if (want !== this.mirror) {
+        if (++this.chiralityVotes > 6) {
+          this.mirror = want;
+          this.chiralityVotes = 0;
+          this.snapNext = true;
+        }
+      } else this.chiralityVotes = 0;
+      const m = this.mirror;
+      const lm = this.joints.map((j) => new THREE.Vector3(j.x * m, j.y, j.z));
+      solveHand(this.rig.bind, lm, this.solution);
+      this.hasTarget = true;
+    }
   }
 
   showBlade(on: boolean) {
@@ -143,13 +245,83 @@ export class Hand3D {
     return out.multiplyScalar(0.2);
   }
 
+  /** Where the index fingertip is drawn (rig bone when loaded, landmark otherwise). */
+  private tip(out: THREE.Vector3) {
+    if (!this.rig) return out.copy(this.joints[8]);
+    return out.copy(this.dispPos[I_INDEX_TIP]).multiply(this.rig.root.scale);
+  }
+
   update(dt: number) {
     const target = this.visibleTarget ? 1 : 0;
     this.opacity += (target - this.opacity) * Math.min(1, dt * 10);
     this.group.visible = this.opacity > 0.02;
     this.material.opacity = this.opacity;
-    if (!this.group.visible) return;
+    if (!this.group.visible) {
+      this.trail.push(null, 0);
+      return;
+    }
+    if (this.rig) this.updateRig(dt);
+    else this.updateFallback();
 
+    // Blade along the index finger.
+    this.bladeLen += (this.bladeTarget - this.bladeLen) * Math.min(1, dt * 14);
+    this.blade.visible = this.bladeLen > 0.02;
+    const tip = this.tip(new THREE.Vector3());
+    if (this.blade.visible) {
+      const base = this.rig ? this.dispPos[I_INDEX_DISTAL].clone().multiply(this.rig.root.scale) : this.joints[6].clone();
+      const d = tip.clone().sub(base).normalize();
+      this.blade.position.copy(tip);
+      this.blade.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d);
+      this.blade.scale.set(1, 0.24 * this.bladeLen, 1);
+      const glowMat = (this.blade.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial;
+      glowMat.color.copy(this.spellColor).multiplyScalar(1.1);
+    }
+
+    // Fingertip glow + trail in the spell colour; palm glow while charging frost.
+    const live = Math.max(this.casting, this.bladeLen, this.charge);
+    this.tipGlow.position.copy(tip);
+    const tm = this.tipGlow.material as THREE.SpriteMaterial;
+    tm.color.copy(this.spellColor).multiplyScalar(1.2 + live * 0.9);
+    tm.opacity = this.opacity * (0.6 + live * 0.4);
+    this.tipGlow.scale.setScalar(0.035 + live * 0.03);
+    this.trail.setColor(this.spellColor, 1.6 + live * 2.5);
+    this.trail.push(tip, this.opacity * (0.35 + live * 0.65));
+    this.palmPoint(this.palmGlow.position);
+    const pm = this.palmGlow.material as THREE.SpriteMaterial;
+    pm.opacity = this.charge * this.opacity;
+    pm.color.setRGB(0.9 + this.charge * 1.5, 1.6 + this.charge * 1.5, 2.2 + this.charge * 2);
+    this.palmGlow.scale.setScalar(0.08 + this.charge * 0.2 + Math.sin(performance.now() * 0.02) * 0.01 * this.charge);
+    if (this.rig) (this.rig.skin.userData.rim as { value: THREE.Color }).value.copy(this.spellColor).multiplyScalar(0.35 + live * 0.9);
+  }
+
+  private updateRig(dt: number) {
+    const rig = this.rig!;
+    rig.skin.opacity = this.opacity;
+    if (!this.hasTarget) return;
+    const sol = this.solution;
+    const k = this.snapNext ? 1 : 1 - Math.exp(-dt * 26);
+    this.snapNext = false;
+    this.dispScale += (sol.scale - this.dispScale) * k;
+    rig.root.scale.set(this.mirror * this.dispScale, this.dispScale, this.dispScale);
+    const tmpM = new THREE.Matrix4();
+    const one = new THREE.Vector3(1, 1, 1);
+    for (let b = 0; b < rig.bones.length; b++) {
+      this.dispPos[b].lerp(sol.pos[b], k);
+      this.dispQuat[b].slerp(sol.quat[b], k);
+      // Rig space -> armature-local (the bones' parent).
+      tmpM.compose(this.dispPos[b], this.dispQuat[b], one).premultiply(rig.armatureInv);
+      tmpM.decompose(rig.bones[b].position, rig.bones[b].quaternion, rig.bones[b].scale);
+    }
+    // Robe sleeve over the wrist, pointing back along the forearm.
+    const wrist = this.dispPos[I_WRIST];
+    // Forearm: back from the knuckles, bent toward the bottom of the view and the player,
+    // so the sleeve runs off screen instead of ending in mid-air.
+    const fore = wrist.clone().sub(this.dispPos[I_MIDDLE]).normalize().multiplyScalar(0.55).add(new THREE.Vector3(0, -0.5, 0.75).multiplyScalar(0.45)).normalize();
+    rig.sleeve.position.copy(wrist).addScaledVector(fore, -0.012);
+    rig.sleeve.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), fore);
+  }
+
+  private updateFallback() {
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const s = new THREE.Vector3();
@@ -170,44 +342,34 @@ export class Hand3D {
     });
     this.spheres.instanceMatrix.needsUpdate = true;
     this.bones.instanceMatrix.needsUpdate = true;
-
-    // Palm slab: offset front/back along the palm normal.
-    const a = this.joints[0];
-    const n = new THREE.Vector3().subVectors(this.joints[5], a).cross(new THREE.Vector3().subVectors(this.joints[17], a)).normalize().multiplyScalar(0.011);
-    PALM.forEach((j, i) => {
-      const p = this.joints[j];
-      this.palmPos.set([p.x + n.x, p.y + n.y, p.z + n.z], i * 3);
-      this.palmPos.set([p.x - n.x, p.y - n.y, p.z - n.z], (i + PALM.length) * 3);
-    });
-    const pg = this.palm.geometry;
-    (pg.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
-    pg.computeVertexNormals();
-
-    // Blade
-    this.bladeLen += (this.bladeTarget - this.bladeLen) * Math.min(1, dt * 14);
-    this.blade.visible = this.bladeLen > 0.02;
-    if (this.blade.visible) {
-      const d = new THREE.Vector3().subVectors(this.joints[8], this.joints[6]).normalize();
-      this.blade.position.copy(this.joints[8]);
-      this.blade.quaternion.setFromUnitVectors(up, d);
-      this.blade.scale.set(1, 0.24 * this.bladeLen, 1);
-      const glowMat = (this.blade.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial;
-      glowMat.color.copy(this.spellColor);
-    }
-
-    // Fingertip glow in the spell colour; palm glow while charging frost.
-    this.tipGlow.position.copy(this.joints[8]);
-    (this.tipGlow.material as THREE.SpriteMaterial).color.copy(this.spellColor);
-    (this.tipGlow.material as THREE.SpriteMaterial).opacity = this.opacity * 0.9;
-    this.palmPoint(this.palmGlow.position);
-    const pm = this.palmGlow.material as THREE.SpriteMaterial;
-    pm.opacity = this.charge * this.opacity;
-    this.palmGlow.scale.setScalar(0.08 + this.charge * 0.2 + Math.sin(performance.now() * 0.02) * 0.01 * this.charge);
   }
 
   hide() {
     this.visibleTarget = false;
   }
+}
+
+/** A wizard's robe sleeve: flared cloth with a gold cuff band, pointing along +y. */
+function makeSleeve() {
+  const g = new THREE.Group();
+  const profile = [
+    [0.034, -0.004], [0.037, 0.0], [0.039, 0.03], [0.043, 0.09], [0.05, 0.2], [0.058, 0.4], [0.066, 0.65], [0.07, 0.9],
+  ].map(([r, y]) => new THREE.Vector2(r, y));
+  const cloth = new THREE.Mesh(
+    new THREE.LatheGeometry(profile, 28),
+    new THREE.MeshPhysicalMaterial({ color: '#2e1c55', roughness: 0.9, sheen: 1, sheenColor: new THREE.Color('#8a6ae0'), sheenRoughness: 0.55, side: THREE.DoubleSide }),
+  );
+  const band = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.0395, 0.0385, 0.014, 28, 1, true),
+    new THREE.MeshStandardMaterial({ color: '#d8b04a', metalness: 0.9, roughness: 0.32, side: THREE.DoubleSide }),
+  );
+  band.position.y = 0.012;
+  for (const m of [cloth, band]) {
+    m.frustumCulled = false;
+    m.renderOrder = 30;
+  }
+  g.add(cloth, band);
+  return g;
 }
 
 export function palmCenter(lm: Vec3[]): Vec3 {

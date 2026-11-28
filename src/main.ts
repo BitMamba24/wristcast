@@ -4,6 +4,7 @@ import { Game, SPELLS, SPELL_COLORS, type Spell } from './game/game';
 import type { HandTracker } from './tracking/tracker';
 import { GESTURE_NAMES, type GestureLabel } from './tracking/gestures';
 import { synthHand, toImageSpace, POSES, type PoseName } from './tracking/synth';
+import { sharedUniforms } from './game/materials';
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
@@ -22,6 +23,8 @@ const video = $<HTMLVideoElement>('#video');
 const skeleton = $<HTMLCanvasElement>('#skeleton');
 const sk = skeleton.getContext('2d')!;
 const soundBtn = $<HTMLButtonElement>('#sound');
+const qualityBtn = $<HTMLButtonElement>('#quality');
+const QUALITY_LABEL = { high: 'High', medium: 'Medium', low: 'Low' } as const;
 
 let mode: 'none' | 'camera' | 'mouse' = 'none';
 let calibrated = false;
@@ -132,6 +135,16 @@ soundBtn.addEventListener('click', () => {
   else game.sfx.setMuted(!game.sfx.muted);
   syncSound();
 });
+qualityBtn.addEventListener('click', () => {
+  const order = ['high', 'medium', 'low'] as const;
+  const next = order[(order.indexOf(game.quality) + 1) % order.length];
+  game.setQuality(next);
+  syncQuality();
+  showHint(`Quality: ${QUALITY_LABEL[next]}`, 1000);
+});
+function syncQuality() {
+  qualityBtn.textContent = `Quality: ${QUALITY_LABEL[game.quality]}${game.autoQuality ? ' (auto)' : ''}`;
+}
 function syncSound() {
   soundBtn.textContent = game.sfx.ready && !game.sfx.muted ? 'Sound on' : 'Sound off';
 }
@@ -187,6 +200,8 @@ function enterGame(m: 'camera' | 'mouse') {
   game.announceSpell();
   game.sfx.unlock();
   syncSound();
+  game.beginAutoQuality();
+  syncQuality();
   if (m === 'mouse') showHint(mouseHint(game.spell), 2600);
   else {
     pipHint.textContent = 'Hold your hand up, palm toward the screen';
@@ -248,6 +263,7 @@ setInterval(() => {
   ($('#destruction') as HTMLElement).textContent = String(Math.round(d.destruction() * 100));
   ($('#counts') as HTMLElement).textContent = `${d.pieces.size} pieces · ${d.frozenCount} frozen`;
   const det = tracker ? ` · track ${tracker.detectMs.toFixed(1)} ms` : '';
+  syncQuality();
   ($('#fps') as HTMLElement).textContent = `${Math.round(game.fps)} fps${det}`;
 }, 250);
 
@@ -276,6 +292,14 @@ window.__wristcast = {
     shatters: game.shatters,
     errors: game.errors.slice(),
     renderer: game.rendererInfo(),
+    quality: game.quality,
+    autoQuality: game.autoQuality,
+    ao: game.aoEnabled,
+    grass: game.grassCount(),
+    shadowMap: game.shadowMapSize(),
+    handRigged: game.hand.rigged,
+    handLoadError: game.hand.loadError,
+    textures: sharedUniforms.uTexOn.value === 1,
     tracker: tracker ? { frames: tracker.frames, delegate: tracker.delegate, detectMs: tracker.detectMs, hand: !!tracker.latest } : null,
   }),
   /** Feed a synthetic hand pose into the real gesture pipeline (cx, cy: image coords 0..1). */
@@ -291,4 +315,8 @@ window.__wristcast = {
   },
   building: (name: string) => game.buildingScreen(name),
   enter: (m: 'camera' | 'mouse') => enterGame(m),
+  setQuality: (q: 'low' | 'medium' | 'high') => {
+    game.setQuality(q);
+    syncQuality();
+  },
 };

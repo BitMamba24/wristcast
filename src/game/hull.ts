@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
+import { ConvexHull } from 'three/addons/math/ConvexHull.js';
 
 const EPS = 1e-4;
 
@@ -105,48 +106,39 @@ export function buildHull(points: THREE.Vector3[]): HullMesh | null {
 }
 
 /**
- * Paints per-face vertex colors: faces that lie on one of `cutPlanes` get the inner
- * color, others the base color with a little per-face variation for a faceted look.
+ * Chamfers every sharp hull edge by `d` metres: each edge contributes two points pulled
+ * in from its ends, and the original corners are dropped. Flat bevel faces catch the
+ * light, so blocks stop looking like perfect CG boxes. Returns the input on failure.
  */
-export function paintHull(
-  geometry: THREE.BufferGeometry,
-  base: THREE.Color,
-  inner: THREE.Color,
-  cutPlanes: THREE.Plane[],
-  seed: number,
-) {
-  const pos = geometry.getAttribute('position') as THREE.BufferAttribute;
-  const colors = new Float32Array(pos.count * 3);
-  const a = new THREE.Vector3();
-  const b = new THREE.Vector3();
-  const c = new THREE.Vector3();
-  const n = new THREE.Vector3();
-  const tmp = new THREE.Color();
-  let s = seed;
-  for (let i = 0; i < pos.count; i += 3) {
-    a.fromBufferAttribute(pos, i);
-    b.fromBufferAttribute(pos, i + 1);
-    c.fromBufferAttribute(pos, i + 2);
-    n.subVectors(c, b).cross(a.clone().sub(b)).normalize();
-    let isCut = false;
-    for (const pl of cutPlanes) {
-      if (Math.abs(Math.abs(n.dot(pl.normal)) - 1) < 1e-3 && Math.abs(pl.distanceToPoint(a)) < 2e-3 && Math.abs(pl.distanceToPoint(b)) < 2e-3) {
-        isCut = true;
-        break;
-      }
-    }
-    s = (s * 16807) % 2147483647;
-    const jitter = ((s % 1000) / 1000 - 0.5) * 0.08;
-    // Light from above: faces pointing up are a touch brighter (stylized).
-    const up = n.y * 0.06;
-    tmp.copy(isCut ? inner : base).offsetHSL(0, 0, jitter + up);
-    for (let k = 0; k < 3; k++) {
-      colors[(i + k) * 3] = tmp.r;
-      colors[(i + k) * 3 + 1] = tmp.g;
-      colors[(i + k) * 3 + 2] = tmp.b;
-    }
+export function bevelPoints(points: THREE.Vector3[], d: number): THREE.Vector3[] {
+  if (d <= 0 || points.length < 4) return points;
+  let hull: ConvexHull;
+  try {
+    hull = new ConvexHull().setFromPoints(points);
+  } catch {
+    return points;
   }
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const out: THREE.Vector3[] = [];
+  const seen = new Set<string>();
+  for (const face of hull.faces) {
+    let e = face.edge;
+    do {
+      const twin = e.twin;
+      if (twin && face.normal.dot(twin.face.normal) < 0.9995) {
+        const a = e.tail()!.point;
+        const b = e.head().point;
+        const key = a.x < b.x || (a.x === b.x && a.y < b.y) ? `${a.x},${a.y},${a.z}|${b.x},${b.y},${b.z}` : `${b.x},${b.y},${b.z}|${a.x},${a.y},${a.z}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          const len = a.distanceTo(b);
+          const k = Math.min(d, len * 0.3) / len;
+          out.push(a.clone().lerp(b, k), b.clone().lerp(a, k));
+        }
+      }
+      e = e.next;
+    } while (e !== face.edge);
+  }
+  return out.length >= 4 ? dedupe(out, 1e-4) : points;
 }
 
 // Shape helpers -------------------------------------------------------------

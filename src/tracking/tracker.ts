@@ -12,6 +12,7 @@ export interface HandFrame {
   image: Vec3[];
   /** World landmarks in metres, hand-centred. */
   world: Vec3[];
+  /** Physical hand ('Right' or 'Left'), already corrected for MediaPipe's mirror assumption. */
   handedness: string;
   time: number;
 }
@@ -83,7 +84,9 @@ export class HandTracker {
       this.latest = {
         image: res.landmarks[0].map((p) => ({ x: p.x, y: p.y, z: p.z })),
         world: (res.worldLandmarks[0] ?? res.landmarks[0]).map((p) => ({ x: p.x, y: p.y, z: p.z })),
-        handedness: res.handedness[0]?.[0]?.categoryName ?? 'Right',
+        // MediaPipe labels handedness as if the image were mirrored (selfie view). We feed it
+        // the raw webcam frame, so its labels are swapped; store the physical hand.
+        handedness: (res.handedness[0]?.[0]?.categoryName ?? 'Left') === 'Left' ? 'Right' : 'Left',
         time: now,
       };
     } else {

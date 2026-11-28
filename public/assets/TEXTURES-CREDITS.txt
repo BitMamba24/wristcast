@@ -1,0 +1,8 @@
+materials-albedo.webp / materials-normal.webp are packed from Poly Haven textures, CC0 1.0
+(public domain, https://polyhaven.com/license). Layers, top to bottom:
+  0 clay_plaster        (Amal Kumar)        https://polyhaven.com/a/clay_plaster
+  1 castle_wall_slates  (Rob Tuytel)        https://polyhaven.com/a/castle_wall_slates
+  2 clay_roof_tiles_02  (Amal Kumar)        https://polyhaven.com/a/clay_roof_tiles_02
+  3 brown_planks_03     (Rob Tuytel)        https://polyhaven.com/a/brown_planks_03
+  4 rock_face           (Greg Zaal, Dario Barresi) https://polyhaven.com/a/rock_face
+  5 mossy_rock          (Rob Tuytel)        https://polyhaven.com/a/mossy_rock
