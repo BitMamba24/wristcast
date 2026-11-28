@@ -313,7 +313,7 @@ function makeTerrain(world: World) {
         `#include <emissivemap_fragment>
         // Embers in fresh burns: crawling orange veins, bright enough to bloom.
         float ember = smoothstep(0.55, 0.8, wNoise(vGW.xz * 2.3 + uTime * 0.15) * (0.6 + 0.4 * wNoise(vGW.xz * 9.0)));
-        totalEmissiveRadiance += vec3(2.6, 0.75, 0.12) * gst.a * (ember * 1.2 + 0.08);`,
+        totalEmissiveRadiance += vec3(1.9, 0.5, 0.07) * gst.a * (ember * 1.2 + 0.06);`,
       );
   };
   material.customProgramCacheKey = () => 'terrain';
@@ -535,7 +535,7 @@ function foliageMaterial(kind: 'grass' | 'flower', tile: number, center: { value
         float back = pow(max(dot(-normalize(vViewPosition), uSunV), 0.0), 3.0);
         totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.85, 0.5) * vT * (0.06 + back * 0.9);
         // Burning stubble glows at the tips while the embers last; frost glints.
-        totalEmissiveRadiance += vec3(3.0, 0.9, 0.15) * vState.a * vState.r * (0.25 + 0.75 * vT);
+        totalEmissiveRadiance += vec3(1.7, 0.45, 0.06) * vState.a * vState.r * (0.25 + 0.75 * vT);
         totalEmissiveRadiance += vec3(0.35, 0.6, 0.9) * vState.g * pow(vT, 3.0) * 0.5;`,
       );
   };

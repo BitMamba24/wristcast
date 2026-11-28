@@ -24,6 +24,18 @@ describe('quality tiers', () => {
     expect(lo.msaa).toBe(0);
   });
 
+  it('renders lighter while the webcam tracker shares the GPU', () => {
+    for (const q of ['high', 'medium', 'low'] as const) {
+      const cam = settingsFor(q, 2, true);
+      expect(cam.ao).toBe(false);
+      expect(cam.pixelRatio).toBeLessThanOrEqual(1);
+      // Everything else stays as chosen.
+      expect(cam.grass).toBe(settingsFor(q, 2).grass);
+      expect(cam.shadowMap).toBe(settingsFor(q, 2).shadowMap);
+    }
+    expect(settingsFor('high', 2).ao).toBe(true);
+  });
+
   it('steps down in order and stops at Low', () => {
     expect(lower('high')).toBe('medium');
     expect(lower('medium')).toBe('low');

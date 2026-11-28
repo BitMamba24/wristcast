@@ -149,17 +149,23 @@ if (only.includes('grass')) {
   await aimAt(16, -22);
   await hold(500);
   await sleep(1500);
+  // Two burns; the right one is then regrown.
   await page.keyboard.press('Digit2');
-  for (const side of [-4, 13]) {
+  for (const side of [-2, 9]) {
     await aimAt(15, side);
     await page.mouse.click(720, 450);
     await sleep(900);
   }
   await page.keyboard.press('Digit7');
-  await aimAt(15, 14);
-  await hold(200);
-  await sleep(2600);
-  await w('lookAt', ...(await ev(`(() => { const g = window.__wristcast.game; const yaw = ${MEADOW[2]}; const x = ${MEADOW[0]} - Math.sin(yaw) * 13 + Math.cos(yaw) * 3, z = ${MEADOW[1]} - Math.cos(yaw) * 13 - Math.sin(yaw) * 3; return [x, g.groundHeight(x, z), z]; })()`)));
+  await aimAt(15, 10);
+  await hold(250);
+  await sleep(2400);
+  // A fresh burn in the middle, so the embers still glow in the picture.
+  await page.keyboard.press('Digit2');
+  await aimAt(13, -1);
+  await page.mouse.click(720, 450);
+  await sleep(3400);
+  await w('lookAt', ...(await ev(`(() => { const g = window.__wristcast.game; const yaw = ${MEADOW[2]}; const x = ${MEADOW[0]} - Math.sin(yaw) * 13, z = ${MEADOW[1]} - Math.cos(yaw) * 13; return [x, g.groundHeight(x, z), z]; })()`)));
   await sleep(900);
   await shot('06-grass-frozen-burnt-regrown');
   console.log('grass areas (m2):', JSON.stringify((await w('state')).grassArea));

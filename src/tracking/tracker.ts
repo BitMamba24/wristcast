@@ -1,5 +1,7 @@
-// Webcam + MediaPipe HandLandmarker. Runs detection once per new video frame and keeps
-// the latest result. Everything stays on the device: frames never leave the browser.
+// Webcam + MediaPipe HandLandmarker. Runs detection once per new camera frame, at most about
+// 30 times a second, and keeps the latest result. Detection takes several milliseconds on the
+// main thread, so running it on every 120 Hz animation frame would halve the frame rate.
+// Everything stays on the device: frames never leave the browser.
 
 import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
 import type { Vec3 } from './gestures';
@@ -22,6 +24,12 @@ export class HandTracker {
   private landmarker: HandLandmarker | null = null;
   private stream: MediaStream | null = null;
   private lastVideoTime = -1;
+  /** Set by requestVideoFrameCallback when the camera has delivered a new picture. */
+  private fresh = true;
+  private hasFrameCallback = false;
+  private lastRun = -Infinity;
+  /** Shortest time between two detections (ms). */
+  minInterval = 30;
   latest: HandFrame | null = null;
   /** Time of the last processed frame (with or without a hand). */
   lastDetect = 0;
@@ -65,6 +73,18 @@ export class HandTracker {
       this.delegate = 'CPU';
     }
     this.running = true;
+    // A live stream's currentTime moves all the time, so it cannot tell a new frame from an
+    // old one. requestVideoFrameCallback can.
+    type FrameVideo = HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number };
+    const v = this.video as FrameVideo;
+    if (typeof v.requestVideoFrameCallback === 'function') {
+      this.hasFrameCallback = true;
+      const onFrame = () => {
+        this.fresh = true;
+        if (this.running) v.requestVideoFrameCallback!(onFrame);
+      };
+      v.requestVideoFrameCallback(onFrame);
+    }
     onStatus('');
   }
 
@@ -74,6 +94,10 @@ export class HandTracker {
     if (this.video.readyState < 2) return false;
     const vt = this.video.currentTime;
     if (vt === this.lastVideoTime) return false;
+    if (this.hasFrameCallback && !this.fresh) return false;
+    if (now - this.lastRun < this.minInterval) return false;
+    this.lastRun = now;
+    this.fresh = false;
     this.lastVideoTime = vt;
     const t0 = performance.now();
     const res = this.landmarker.detectForVideo(this.video, now);

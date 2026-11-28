@@ -162,8 +162,9 @@ let b = (await state()).player;
 const walkDist = Math.hypot(b.x - a.x, b.z - a.z);
 // Forward at yaw 0.5 is (-sin, -cos).
 const along = (b.x - a.x) * -Math.sin(0.5) + (b.z - a.z) * -Math.cos(0.5);
-// 5.2 m/s whatever the frame rate (the physics body only moves at 60 Hz).
-check(walkDist > 6 && walkDist < 8.6 && along > walkDist * 0.95, `W walks forward at walking pace (${walkDist.toFixed(1)} m in 1.5 s)`);
+// 5.2 m/s whatever the frame rate: 7.5 m at 120 fps, a little less in a slow headless run (the
+// frame time is capped), and 3.7 m with the old half-speed bug at 120 Hz.
+check(walkDist > 5.3 && walkDist < 8.6 && along > walkDist * 0.95, `W walks forward at walking pace (${walkDist.toFixed(1)} m in 1.5 s)`);
 await page.keyboard.down('ShiftLeft');
 await page.keyboard.down('KeyW');
 await sleep(1500);
@@ -350,14 +351,15 @@ await page.mouse.click(mouse.x, mouse.y);
 await sleep(3200);
 const wrecked = (await state()).destruction;
 await page.keyboard.press('Digit7');
-// Aim where the cottage stood (its pieces are scattered now).
-await w('lookAt', blue.x, blue.y - blue.height * 0.4, blue.z);
+// Aim at the ground where the cottage stands (its pieces are scattered now, so a ray at
+// wall height may pass straight through the gap).
+await w('lookAt', blue.x, blue.y - blue.height * 0.5 + 0.05, blue.z);
 await page.mouse.down();
 await sleep(900);
 await page.mouse.up();
 await sleep(500);
 s = await state();
-check(s.mended > 0 && s.destruction <= wrecked, `growth sets fallen blocks back in place (${s.mended} mended, wrecked ${wrecked}% -> ${s.destruction}%)`);
+check(s.mended > 0 && s.destruction <= wrecked, `growth sets fallen blocks back in place (${s.mended} mended, wrecked ${wrecked}% -> ${s.destruction}%; growths ${s.growths}, explosions ${s.explosions}, aimed at ${s.aim.ground}, cottage at ${blue.x},${blue.z})`);
 
 // ------------------------------------------------------------------ monsters
 /** Casts at a monster until it dies. Aims with the hook (the monster moves), casts with the mouse. */
@@ -526,7 +528,7 @@ for (const [pose, id] of [['two', 'fireball'], ['three', 'freeze'], ['rock', 'me
 }
 await shot('11-hand-staff.jpg');
 // Charge spells: fist, then open.
-await hold('three', 700);
+await hold('three', 1100);
 let n0 = (await state()).freezes;
 await hold('fist', 1100, 0.45, 0.6);
 s = await state();
@@ -542,7 +544,7 @@ await hold('open', 500, 0.5, 0.6);
 s = await state();
 check(s.spell === 'meteor' && s.meteors === n0 + 1, `the same fist-and-open casts the meteor (${s.meteors})`);
 // Instant spells: an open palm pushed toward the screen.
-await hold('two', 800);
+await hold('two', 1100);
 n0 = (await state()).fireballs;
 await hold('open', 400, 0.5, 0.6, 0.13);
 for (let i = 0; i < 8; i++) {
@@ -553,7 +555,7 @@ await hold('open', 500, 0.5, 0.6, 0.25);
 s = await state();
 check(s.fireballs === n0 + 1, `a palm push throws a fireball (${s.fireballs})`);
 // Cleave: point, pinch and drag, let go.
-await hold('point', 800);
+await hold('point', 1100);
 await hold('point', 300, 0.3, 0.6);
 n0 = (await state()).cuts;
 await hold('pinch', 200, 0.3, 0.6);

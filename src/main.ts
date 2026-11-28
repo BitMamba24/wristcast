@@ -341,6 +341,7 @@ $('#btn-camera').addEventListener('click', async () => {
     tracker = new HandTracker(video);
     await tracker.start((s) => (status.textContent = s));
     game.videoAspect = (video.videoWidth || 640) / (video.videoHeight || 480);
+    game.setWebcam(true);
     const t = tracker;
     let lastDrawn = -1;
     game.handSource = () => {

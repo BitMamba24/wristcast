@@ -63,6 +63,8 @@ for (let run = 1; run <= runs; run++) {
     continue;
   }
   if (!camera) await page.mouse.click(720, 450);
+  // For experiments: run some script in the page before measuring (--eval "...").
+  if (opt('--eval', '')) await page.evaluate(opt('--eval', ''));
   await sleep(3000);
   await record();
   await sleep(3000);

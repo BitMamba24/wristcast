@@ -22,7 +22,22 @@ export interface QualitySettings {
   particles: number;
 }
 
-export function settingsFor(q: Quality, devicePixelRatio = 1): QualitySettings {
+/**
+ * `webcam`: the hand tracker is running. It shares the GPU and has to read its result back
+ * every camera frame, which stalls behind whatever the game has queued. Measured on an M5 Pro
+ * at 2x: High with AO at 1.3x pixels drops to about 60 fps with 50 ms hitches; without AO at
+ * 1x pixels it holds 100+ fps. So with the webcam on, every tier renders at 1x without AO.
+ */
+export function settingsFor(q: Quality, devicePixelRatio = 1, webcam = false): QualitySettings {
+  const s = baseSettings(q, devicePixelRatio);
+  if (webcam) {
+    s.pixelRatio = Math.min(s.pixelRatio, 1);
+    s.ao = false;
+  }
+  return s;
+}
+
+function baseSettings(q: Quality, devicePixelRatio: number): QualitySettings {
   const dpr = Math.max(1, devicePixelRatio);
   switch (q) {
     case 'high':

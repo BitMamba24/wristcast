@@ -404,8 +404,10 @@ export class Monster implements SpellTarget {
     if (!this.alive) return;
     const mult = this.frozen > 0 && kind !== 'frost' ? 1.7 : 1;
     this.hp -= amount * mult;
-    this.hitFlag = true;
-    this.rig.u.uFlash.value = 1;
+    // A real hit flashes and staggers; a burn or crush ticking every frame only smoulders.
+    const hard = amount * mult >= 4;
+    if (hard) this.hitFlag = true;
+    this.rig.u.uFlash.value = Math.max(this.rig.u.uFlash.value, hard ? 1 : 0.12);
     this.barShow = 4;
     this.deps.stats.damageDealt += amount * mult;
     if (from && knockback > 0) {
@@ -422,7 +424,8 @@ export class Monster implements SpellTarget {
       this.deps.fx.ice.emit({ count: 26, pos: this.pos, spread: this.radius * 1.4, color: '#ffffff', color2: '#9fe0ff', intensity: 3, size: 0.22, life: 0.8, speed: 5, gravity: 6 });
       this.deps.sfx.shatter();
     }
-    this.deps.sfx.monsterHit?.(this.kind, this.pos);
+    if (hard) this.deps.sfx.monsterHit?.(this.kind, this.pos);
+    else if (this.brain.state !== 'chase' && this.brain.state !== 'frozen') this.brain.alerted = true;
     if (this.hp <= 0) this.die(from);
   }
 

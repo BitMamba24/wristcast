@@ -129,6 +129,7 @@ export class Game implements SpellContext {
   qualitySettings: QualitySettings;
   /** True while the first-run auto pick is still measuring. */
   autoQuality = false;
+  private webcam = false;
   private auto = new AutoQuality();
   readonly flash = new THREE.PointLight('#ffaa55', 0, 30, 1.6);
   private marker = new GroundMarker();
@@ -313,7 +314,7 @@ export class Game implements SpellContext {
   /** Switches quality now. `persist` stores it (a manual choice ends auto-picking). */
   setQuality(q: Quality, persist = true) {
     this.quality = q;
-    this.qualitySettings = settingsFor(q, window.devicePixelRatio);
+    this.qualitySettings = settingsFor(q, window.devicePixelRatio, this.webcam);
     if (persist) {
       saveQuality(q);
       this.autoQuality = false;
@@ -329,6 +330,14 @@ export class Game implements SpellContext {
     for (const ps of this.particleSystems()) ps.budget = s.particles;
     this.debris.limit = Math.round(DEBRIS_MAX * (s.particles >= 1 ? 1 : s.particles >= 0.8 ? 0.7 : 0.45));
     this.resize();
+  }
+
+  /** The hand tracker shares the GPU: with it running, every tier renders lighter (see quality.ts). */
+  setWebcam(on: boolean) {
+    if (this.webcam === on) return;
+    this.webcam = on;
+    this.qualitySettings = settingsFor(this.quality, window.devicePixelRatio, on);
+    this.applyQuality();
   }
 
   /** Starts the first-run measurement (call when play begins). No-op with a stored choice. */
