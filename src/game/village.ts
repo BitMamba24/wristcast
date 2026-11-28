@@ -1,0 +1,172 @@
+// The breakable village: a stone tower, four cottages and two ruins, all built from
+// convex blocks so the slicer can cut them.
+
+import * as THREE from 'three';
+import type { Destructibles } from './destructibles';
+import { boxPoints, conePoints, gablePoints, prismPoints, roofSlabPoints } from './hull';
+
+type Pts = THREE.Vector3[];
+
+function place(points: Pts, x: number, z: number, rotY: number, y = 0): Pts {
+  const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotY);
+  return points.map((p) => p.clone().applyQuaternion(q).add(new THREE.Vector3(x, y, z)));
+}
+
+interface HouseStyle {
+  wall: string;
+  wallInner: string;
+  roof: string;
+  roofInner: string;
+  trim: string;
+}
+
+const STYLES: HouseStyle[] = [
+  { wall: '#f1e4c6', wallInner: '#b7713f', roof: '#c65a3c', roofInner: '#7d3522', trim: '#7a5236' },
+  { wall: '#e8c7b4', wallInner: '#a8603a', roof: '#566a8f', roofInner: '#2f3d58', trim: '#5d4632' },
+  { wall: '#efe9d8', wallInner: '#9b7a55', roof: '#6f8f4e', roofInner: '#3f5a2a', trim: '#6b4a2f' },
+  { wall: '#dccfb3', wallInner: '#8e6a45', roof: '#b44a52', roofInner: '#6e2830', trim: '#4f3a28' },
+];
+
+function house(d: Destructibles, x: number, z: number, rot: number, w: number, depth: number, h: number, style: HouseStyle, name: string) {
+  const b = d.addBuilding(name);
+  const t = 0.35;
+  const add = (pts: Pts, color: string, inner: string) => d.addStatic(place(pts, x, z, rot), color, inner, b);
+  const rows = 2;
+  const rh = h / rows;
+
+  // Front and back walls (along x), three columns; front has a door in the middle.
+  const cols = 3;
+  const cw = w / cols;
+  for (const side of [1, -1]) {
+    for (let c = 0; c < cols; c++) {
+      for (let r = 0; r < rows; r++) {
+        const isDoor = side === 1 && c === 1 && r === 0;
+        if (isDoor) continue;
+        if (side === 1 && r === 1) {
+          // One long block above the door so nothing rests on air.
+          if (c === 0) add(boxPoints(w - 0.02, rh - 0.02, t, 0, rh * 1.5, depth / 2 - t / 2), style.wall, style.wallInner);
+          continue;
+        }
+        const cx = -w / 2 + cw * (c + 0.5);
+        add(boxPoints(cw - 0.02, rh - 0.02, t, cx, rh * (r + 0.5), side * (depth / 2 - t / 2)), style.wall, style.wallInner);
+      }
+    }
+  }
+  // Side walls (along z), between front and back.
+  const inner = depth - 2 * t;
+  for (const side of [1, -1]) {
+    for (let c = 0; c < 2; c++) {
+      for (let r = 0; r < rows; r++) {
+        const cz = -inner / 2 + (inner / 2) * (c + 0.5);
+        add(boxPoints(t, rh - 0.02, inner / 2 - 0.02, side * (w / 2 - t / 2), rh * (r + 0.5), cz), style.wall, style.wallInner);
+      }
+    }
+  }
+  // Door frame lintel already covered by the upper block; add a small step and frame posts.
+  add(boxPoints(cw * 0.9, 0.18, 0.5, 0, 0.09, depth / 2 + 0.2), style.trim, style.roofInner);
+
+  // Gable roof along x.
+  const rise = Math.min(w, depth) * 0.42;
+  const half = depth / 2 + 0.35;
+  for (const side of [1, -1] as const) add(roofSlabPoints(w + 0.6, half, rise, 0.22, side, h + 0.02), style.roof, style.roofInner);
+  for (const sx of [1, -1]) add(gablePoints(depth / 2 - 0.02, rise - 0.1, t, h + 0.02, sx * (w / 2 - t / 2)), style.wall, style.wallInner);
+  // Chimney through the back slab.
+  add(boxPoints(0.55, 1.6, 0.55, w * 0.25, h + rise * 0.6 + 0.4, -depth * 0.2), '#a49a8c', '#6d655b');
+}
+
+function tower(d: Destructibles, x: number, z: number) {
+  const b = d.addBuilding('Tower');
+  const stone = '#cbc3b3';
+  const stoneInner = '#8d8476';
+  const add = (pts: Pts, c = stone, i = stoneInner) => d.addStatic(place(pts, x, z, 0), c, i, b);
+  const segH = 2.4;
+  const n = 8;
+  let y = 0;
+  for (let s = 0; s < 6; s++) {
+    const r0 = 2.6 - s * 0.08;
+    const r1 = 2.6 - (s + 1) * 0.08;
+    // Two half-octagon blocks per course, alternating orientation like masonry.
+    const rot = (s % 2) * (Math.PI / 4);
+    for (const halfIdx of [0, 1]) {
+      const pts: Pts = [];
+      for (let k = 0; k <= n / 2; k++) {
+        const a = rot + halfIdx * Math.PI + (k / n) * Math.PI * 2;
+        pts.push(new THREE.Vector3(Math.cos(a) * r0, y + 0.01, Math.sin(a) * r0));
+        pts.push(new THREE.Vector3(Math.cos(a) * r1, y + segH - 0.01, Math.sin(a) * r1));
+      }
+      add(pts, s % 2 ? stone : '#c3bba9');
+    }
+    y += segH;
+  }
+  // Corbelled collar and battlements.
+  add(prismPoints(n, 2.1, y, y + 0.7, 2.95, Math.PI / 8));
+  y += 0.7;
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * Math.PI * 2;
+    const pts = boxPoints(0.9, 0.9, 0.5, 0, 0, 0).map((p) => p.applyAxisAngle(new THREE.Vector3(0, 1, 0), -a + Math.PI / 2).add(new THREE.Vector3(Math.cos(a) * 2.6, y + 0.45, Math.sin(a) * 2.6)));
+    add(pts);
+  }
+  // Pointed roof in two parts.
+  add(prismPoints(n, 2.5, y + 0.05, y + 2.4, 1.3, Math.PI / 8), '#41508a', '#232c52');
+  add(conePoints(n, 1.3, y + 2.4, 3.2, Math.PI / 8), '#41508a', '#232c52');
+  // Banner pole tip
+  add(prismPoints(4, 0.08, y + 5.6, y + 6.6), '#d8b04a', '#8a6c22');
+}
+
+function ruins(d: Destructibles, x: number, z: number, rot: number, seed: number) {
+  const b = d.addBuilding('Ruins');
+  const stone = '#bdb6a8';
+  const inner = '#857d71';
+  const add = (pts: Pts, c = stone) => d.addStatic(place(pts, x, z, rot), c, inner, b);
+  let s = seed;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+
+  // A row of columns with broken, slanted tops.
+  for (let i = 0; i < 4; i++) {
+    const cx = -4.5 + i * 3;
+    const h = 2 + rnd() * 3.5;
+    const pts = prismPoints(6, 0.55, 0, h, 0.5).map((p) => {
+      if (p.y > 0) p.y = h + (rnd() - 0.5) * 0.8;
+      return p.add(new THREE.Vector3(cx, 0, 0));
+    });
+    // split tall columns into drums
+    if (h > 3.2) {
+      const mid = 1.6;
+      add(prismPoints(6, 0.55, 0, mid, 0.53).map((p) => p.add(new THREE.Vector3(cx, 0, 0))));
+      add(pts.map((p) => (p.y < 0.1 ? new THREE.Vector3(p.x, mid + 0.01, p.z) : p)));
+    } else add(pts);
+    add(boxPoints(1.4, 0.3, 1.4, cx, 0.15, 0).map((p) => p), '#a9a293');
+  }
+  // An arch: two piers and a lintel.
+  const ax = 0;
+  const az = -4;
+  add(boxPoints(0.9, 3.4, 0.9, ax - 1.6, 1.7, az));
+  add(boxPoints(0.9, 3.4, 0.9, ax + 1.6, 1.7, az));
+  add(boxPoints(4.4, 0.8, 1.0, ax, 3.8, az), '#c7c0b1');
+  // Broken wall with a stepped top.
+  for (let i = 0; i < 5; i++) {
+    const hh = 0.8 + rnd() * 1.6 + (i === 2 ? 1 : 0);
+    add(boxPoints(1.18, hh, 0.7, -6 + i * 1.2 + 0.6, hh / 2, 3.2));
+  }
+}
+
+export function buildVillage(d: Destructibles) {
+  tower(d, -7, -12);
+  house(d, 5, -6, -0.25, 6, 4.6, 3.2, STYLES[0], 'Cottage');
+  house(d, 15, -15, -0.55, 5.4, 4.4, 3, STYLES[1], 'Blue cottage');
+  house(d, -18, -3, 0.45, 5.8, 4.4, 3.1, STYLES[2], 'Green cottage');
+  house(d, 4, -22, 0.1, 6.4, 5, 3.4, STYLES[3], 'Long house');
+  ruins(d, -20, -20, 0.35, 11);
+  ruins(d, 20, -2, -0.9, 23);
+}
+
+/** Footprints (x, z, radius) to keep grass and trees out of. */
+export const FOOTPRINTS: [number, number, number][] = [
+  [-7, -12, 4],
+  [5, -6, 4.5],
+  [15, -15, 4.2],
+  [-18, -3, 4.3],
+  [4, -22, 4.8],
+  [-20, -20, 7.5],
+  [20, -2, 7.5],
+];
