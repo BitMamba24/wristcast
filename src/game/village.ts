@@ -140,7 +140,9 @@ function tower(d: Destructibles, x: number, z: number) {
   for (let k = 0; k < 8; k++) {
     const a = (k / 8) * Math.PI * 2;
     const pts = boxPoints(0.9, 0.9, 0.5, 0, 0, 0).map((p) => p.applyAxisAngle(new THREE.Vector3(0, 1, 0), -a + Math.PI / 2).add(new THREE.Vector3(Math.cos(a) * 2.6, y + 0.45, Math.sin(a) * 2.6)));
-    add(pts);
+    // Mortared to the collar: they stay put until the collar itself moves (loose, they used
+    // to creep off the edge of an untouched tower).
+    add(pts, stone, stoneInner, LAYER.stone, 0.05, true);
   }
   // Pointed roof in two parts.
   // Base inside the battlements (inner edge at r 2.35): overlapping hulls get pushed apart.

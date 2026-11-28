@@ -133,7 +133,7 @@ export class Singularity implements Spell {
       const forming = Math.min(1, h.t / FORM);
       const closing = THREE.MathUtils.clamp((h.t - h.life) / COLLAPSE, 0, 1);
       const size = (1 - Math.pow(1 - forming, 3)) * (1 + Math.sin(h.t * 2.2) * 0.04) * (1 - closing * closing * 0.97);
-      h.group.scale.setScalar(Math.max(0.01, size * 1.25));
+      h.group.scale.setScalar(Math.max(0.01, size * 1.7));
       for (const m of [h.disc, h.halo]) {
         const u = (m.material as THREE.ShaderMaterial).uniforms;
         u.uTime.value = h.t;
@@ -155,8 +155,8 @@ export class Singularity implements Spell {
         const a = Math.random() * Math.PI * 2, r = 5 + Math.random() * 8, y = (Math.random() - 0.35) * 5;
         const p = new THREE.Vector3(c.x + Math.cos(a) * r, c.y + y, c.z + Math.sin(a) * r);
         const v = new THREE.Vector3(-Math.cos(a) * 6 - Math.sin(a) * 7, -y * 1.2, -Math.sin(a) * 6 + Math.cos(a) * 7);
-        if (i < 2) sparks.emit({ count: 1, pos: p, spread: 0.1, vel: v, color: '#ffd9a0', color2: '#b98cff', intensity: 3.5, size: 0.12, life: 1.0, speed: 0, drag: -0.6 });
-        else dark.emit({ count: 1, pos: p, spread: 0.2, vel: v, color: '#160a2a', color2: '#000000', size: 0.5, life: 1.0, speed: 0, drag: -0.6 });
+        if (i < 2) sparks.emit({ count: 1, pos: p, spread: 0.1, vel: v, color: '#ffd9a0', color2: '#b98cff', intensity: 3.5, size: 0.12, life: 0.85, speed: 0, drag: 0.2 });
+        else dark.emit({ count: 1, pos: p, spread: 0.2, vel: v, color: '#160a2a', color2: '#000000', size: 0.5, life: 0.85, speed: 0, drag: 0.2 });
       }
       const gy = ctx.groundHeight(c.x, c.z);
       if (Math.random() < 0.5) {
@@ -185,7 +185,7 @@ export class Singularity implements Spell {
             d.makeDynamic(p);
           } else continue;
         }
-        if (dist < 1.3 * size + p.radius * 0.5) {
+        if (dist < 1.7 * size + p.radius * 0.5) {
           // Swallowed.
           sparks.emit({ count: 6, pos: p.mesh.position, spread: 0.4, color: '#ffffff', color2: '#b98cff', intensity: 4, size: 0.12, life: 0.4, speed: 5 });
           d.removePiece(p);
@@ -248,6 +248,6 @@ export class Singularity implements Spell {
   }
 
   reset(ctx: SpellContext) {
-    for (const h of this.holes) if (h.active) this.end(ctx, h, false);
+    for (const h of this.holes) this.end(ctx, h, false);
   }
 }

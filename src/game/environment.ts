@@ -85,7 +85,7 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
   const horizon = new THREE.Color('#f1dcc1');
   const fogColor = new THREE.Color('#e6dccb');
   const sunColor = new THREE.Color('#ffd7a8');
-  scene.fog = new THREE.FogExp2(fogColor, 0.0042);
+  scene.fog = new THREE.FogExp2(fogColor, 0.0033);
   scene.background = horizon;
 
   // ---------------------------------------------------------------- data textures
@@ -484,7 +484,7 @@ function foliageMaterial(kind: 'grass' | 'flower', tile: number, center: { value
           ${kind === 'flower' ? 'keep *= smoothstep(0.52, 0.6, wNoise(wxz * 0.045 + 9.0)) * (1.0 - st.r) * (1.0 - st.g * 0.6);' : ''}
           transformed *= keep;
           // Burnt grass shrivels to stubble; regrown grass stands taller.
-          transformed.y *= (1.0 - st.r * 0.8) * (1.0 + st.b * 0.5);
+          transformed.y *= (1.0 - st.r * 0.8) * (1.0 + st.b * 0.65);
           transformed = mat3(instanceMatrix) * transformed;
           // Rolling gusts (noise that travels with the wind) plus a small flutter.
           float g = wNoise(wxz * 0.07 - uWind * uTime * 0.55);
@@ -517,7 +517,7 @@ function foliageMaterial(kind: 'grass' | 'flower', tile: number, center: { value
           : `#include <color_fragment>
             diffuseColor.rgb = vT < 0.97 ? vec3(0.2, 0.36, 0.1) * (0.5 + vT * 0.6) : diffuseColor.rgb;`) +
           `
-          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.72, 1.28, 0.55), vState.b * 0.7);
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.5, 1.22, 0.42), vState.b * 0.85);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.04, 0.035), vState.r * 0.95);
           diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.62, 0.8, 0.95), vec3(0.95, 0.98, 1.0), vT), vState.g * 0.88);`,
       )

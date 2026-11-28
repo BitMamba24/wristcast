@@ -34,7 +34,7 @@ export class Growth implements Spell {
   }
 
   private make(): Bloom {
-    const circle = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), runeCircleMaterial(new THREE.Color(0.7, 2.6, 0.5), 23, 8));
+    const circle = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), runeCircleMaterial(new THREE.Color(0.4, 1.7, 0.3), 23, 8));
     circle.renderOrder = 4;
     circle.visible = false;
     const m = circle.material as THREE.ShaderMaterial;

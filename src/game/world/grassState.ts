@@ -102,7 +102,7 @@ export class GrassState {
     const step = this.tick;
     this.tick = 0;
     const d = this.data;
-    const heat = Math.max(1, Math.round((255 * step) / 4));
+    const heat = Math.max(1, Math.round((255 * step) / 7));
     const thaw = Math.random() < (255 * step) / 30 ? 1 : 0;
     const settle = Math.random() < (255 * step) / 70 ? 1 : 0;
     const regrow = Math.random() < (255 * step) / 300 ? 1 : 0;

@@ -46,14 +46,14 @@ export class Meteor implements Spell {
   private make(): Strike {
     const quad = new THREE.PlaneGeometry(2, 2);
     const circles = RINGS.map(([, r], i) => {
-      const m = new THREE.Mesh(quad, runeCircleMaterial(new THREE.Color(3.2, 1.25, 0.3), 11 + i * 17, i % 2 ? 5 : 6));
+      const m = new THREE.Mesh(quad, runeCircleMaterial(new THREE.Color(1.9, 0.62, 0.12), 11 + i * 17, i % 2 ? 5 : 6));
       m.scale.setScalar(r);
       m.renderOrder = 9;
       m.frustumCulled = false;
       m.visible = false;
       return m;
     });
-    const ground = new THREE.Mesh(quad, runeCircleMaterial(new THREE.Color(3, 0.9, 0.2), 5, 6));
+    const ground = new THREE.Mesh(quad, runeCircleMaterial(new THREE.Color(2.2, 0.6, 0.12), 5, 6));
     ground.renderOrder = 4;
     ground.visible = false;
     (ground.material as THREE.ShaderMaterial).polygonOffset = true;
@@ -161,7 +161,7 @@ export class Meteor implements Spell {
           }
         });
         const back = s.dir.clone().multiplyScalar(-14);
-        flames.emit({ count: 7, pos: s.rock.position, spread: 1.6, vel: back, color: '#fff0b0', color2: '#ff8a2a', endColor: '#a01a04', intensity: 2.2, size: 2.6, life: 0.5, speed: 1.5, grow: 1.2 });
+        flames.emit({ count: 7, pos: s.rock.position, spread: 1.6, vel: back, color: '#ffd28a', color2: '#ff7a22', endColor: '#a01a04', intensity: 1.2, size: 2.4, life: 0.5, speed: 1.5, grow: 1.2 });
         sparks.emit({ count: 6, pos: s.rock.position, spread: 1.4, vel: back, color: '#ffcf6b', color2: '#ff3d00', intensity: 4, size: 0.2, life: 1.0, speed: 4, gravity: 3 });
         smoke.emit({ count: 2, pos: s.rock.position, spread: 1, color: '#2a221e', color2: '#5a4a40', size: 2.4, life: 2.2, speed: 0.6, grow: 2.4 });
         ctx.flash.color.set('#ffaa55');
@@ -197,7 +197,7 @@ export class Meteor implements Spell {
     ctx.post.flashColor(0.22, 0.12, 0.04);
     const { flames, sparks, smoke, dust } = ctx.fx;
     // A column of fire, a ring of dust racing outward, and embers that hang in the air.
-    for (let i = 0; i < 6; i++) flames.emit({ count: 9, pos: at.clone().add(new THREE.Vector3(0, i * 1.6, 0)), spread: 2.4 - i * 0.2, color: '#ffe08a', color2: '#ff6a1a', endColor: '#5a1204', intensity: 1.6, size: 3.2, life: 0.9 + i * 0.1, speed: 3, gravity: -6, grow: 1.2 });
+    for (let i = 0; i < 6; i++) flames.emit({ count: 6, pos: at.clone().add(new THREE.Vector3(0, i * 1.6, 0)), spread: 2.4 - i * 0.2, color: '#ffc46a', color2: '#ff5a14', endColor: '#5a1204', intensity: 0.75, size: 3.0, life: 0.9 + i * 0.1, speed: 3, gravity: -6, grow: 1.2 });
     for (let i = 0; i < 20; i++) {
       const a = (i / 20) * Math.PI * 2;
       dust.emit({ count: 2, pos: at, spread: 1, vel: new THREE.Vector3(Math.cos(a) * 16, 1.5, Math.sin(a) * 16), color: '#8a7a68', color2: '#4a3f36', size: 2.6, life: 1.8, speed: 1, drag: 2.2, grow: 2.2 });

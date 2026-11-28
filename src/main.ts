@@ -493,6 +493,9 @@ window.__wristcast = {
   setHp: (hp: number) => {
     game.player.hp = hp;
   },
+  god: (on: boolean) => {
+    game.player.invulnerable = on;
+  },
   grassAt: (x: number, z: number) => game.env.grassState.at(x, z),
   groundError: () => {
     // Physics ground vs the heightmap at the player's feet (should be ~0 when standing).

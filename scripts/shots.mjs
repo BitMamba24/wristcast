@@ -1,11 +1,11 @@
-// Screenshot + fps tool: the fixed meadow view, spell effects and the hand in a few
-// poses (driven by synthetic landmarks through the test hook).
+// Review screenshots of the open world: the staff with each spell, every spell's signature
+// effect, grass states, each monster, a fight and the view from a hill. Scenes are set up
+// through the test hook (teleport, spawn), then played with real keys and mouse.
 //
-// Usage: node scripts/shots.mjs <url> --out <dir> [--prefix name] [--headed]
-//          [--only meadow,hand,vfx,fps] [--quality high|medium|low]
-
+// Usage: node scripts/shots.mjs <url> --out <dir> [--headed] [--dpr 1] [--quality high]
+//          [--only staff,meteor,hole,tornado,grass,monsters,fight,hill,hand]
 import { chromium } from 'playwright-core';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 const args = process.argv.slice(2);
@@ -15,9 +15,8 @@ const opt = (k, d) => {
 };
 const url = args.find((a) => a.startsWith('http')) ?? 'http://localhost:4317/wristcast/';
 const outDir = opt('--out', 'e2e-out/shots');
-const prefix = opt('--prefix', '');
-const only = (opt('--only', 'meadow,hand,vfx') ?? '').split(',');
-const quality = opt('--quality', '');
+const only = opt('--only', 'staff,meteor,hole,tornado,grass,monsters,fight,hill,hand').split(',');
+const quality = opt('--quality', 'high');
 const headed = args.includes('--headed');
 const dpr = Number(opt('--dpr', '1'));
 mkdirSync(outDir, { recursive: true });
@@ -31,131 +30,208 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, dev
 const errors = [];
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 page.on('pageerror', (e) => errors.push(String(e)));
-if (quality) await page.addInitScript((q) => localStorage.setItem('wristcast.quality', q), quality);
+await page.addInitScript((q) => localStorage.setItem('wristcast.quality', q), quality);
 await page.goto(url, { waitUntil: 'load' });
 await page.evaluate(() => window.__wristcast.ready());
 await page.click('#btn-mouse');
-await sleep(2500);
-const shot = (name) => page.screenshot({ path: join(outDir, `${prefix}${name}.jpg`), type: 'jpeg', quality: 88, scale: 'css' });
-const inject = (pose, cx = 0.5, cy = 0.55, size = 0.18, seed = 1, left = false) =>
-  page.evaluate(([p, x, y, sz, sd, l]) => window.__wristcast.inject(p, x, y, sz, sd, l), [pose, cx, cy, size, seed, left]);
-const hold = async (pose, ms, cx, cy, size, left = false) => {
-  const t0 = Date.now();
-  let seed = 1;
-  while (Date.now() - t0 < ms) {
-    await inject(pose, cx, cy, size, seed++, left);
-    await sleep(33);
-  }
+await sleep(1200);
+await page.mouse.click(720, 450); // take the mouse
+await sleep(600);
+// Screenshots show the world, not the tutorial text.
+await page.addStyleTag({ content: '#center-hint, #look-hint { display: none !important; }' });
+const w = (fn, ...a) => page.evaluate(([f, a]) => window.__wristcast[f](...a), [fn, a]);
+const ev = (code) => page.evaluate(code);
+const made = [];
+const shot = async (name, clip) => {
+  const path = join(outDir, `${name}.jpg`);
+  await page.screenshot({ path, type: 'jpeg', quality: 86, scale: 'css', ...(clip ? { clip } : {}) });
+  made.push(path);
+  return path;
 };
+/** Fresh, quiet world at a spot with a clear view. */
+const scene = async (x, z, yaw, pitch = 0) => {
+  await page.keyboard.press('KeyR');
+  await w('clearMonsters');
+  await w('god', true);
+  await w('teleport', x, z, yaw);
+  if (pitch) await ev(`window.__wristcast.game.player.view.pitch = ${pitch}`);
+  await sleep(700);
+};
+const hold = async (ms) => {
+  await page.mouse.down();
+  await sleep(ms);
+  await page.mouse.up();
+};
+// An open meadow south of the river, looking north-west across the valley.
+const MEADOW = [-34, 46, 0.5];
 
-if (only.includes('meadow')) {
+if (only.includes('staff')) {
+  // One crop of the staff per spell, charging, laid out as a contact sheet.
+  await scene(...MEADOW);
+  const names = await ev('window.__wristcast.game.spells.map((s) => s.name)');
+  const tiles = [];
+  for (let i = 0; i < names.length; i++) {
+    await page.keyboard.press(`Digit${i + 1}`);
+    await sleep(900);
+    const style = await ev('window.__wristcast.game.current.style');
+    if (style === 'charge') await page.mouse.down();
+    await sleep(style === 'charge' ? 650 : 250);
+    const buf = await page.screenshot({ type: 'jpeg', quality: 90, scale: 'css', clip: { x: 800, y: 330, width: 460, height: 470 } });
+    if (style === 'charge') {
+      // Let go at the sky so nothing lands in the next tile.
+      await ev('window.__wristcast.game.player.view.pitch = 1.2');
+      await page.mouse.up();
+      await sleep(200);
+      await ev('window.__wristcast.game.player.view.pitch = 0');
+    }
+    tiles.push({ name: names[i], data: buf.toString('base64') });
+    await sleep(300);
+  }
+  const sheet = await browser.newPage({ viewport: { width: 4 * 460 + 5 * 12, height: 2 * (470 + 40) + 3 * 12 }, deviceScaleFactor: 1 });
+  await sheet.setContent(`<body style="margin:0;background:#17112b;font:600 22px Inter,system-ui;color:#f2cf7a"><div style="display:grid;grid-template-columns:repeat(4,460px);gap:12px;padding:12px">${tiles
+    .map((t) => `<figure style="margin:0"><img src="data:image/jpeg;base64,${t.data}" style="display:block;border-radius:10px"><figcaption style="height:40px;line-height:40px;text-align:center">${t.name}</figcaption></figure>`)
+    .join('')}</div></body>`);
+  await sleep(300);
+  const path = join(outDir, '01-staff-per-spell.jpg');
+  await sheet.screenshot({ path, type: 'jpeg', quality: 86 });
+  made.push(path);
+  await sheet.close();
+}
+
+if (only.includes('meteor')) {
+  await scene(-6, 62, 0.12, 0.2);
+  await page.keyboard.press('Digit4');
+  // Aim at the green cottage's roof from across the river.
+  await w('lookAtBuilding', 'Green cottage', 0.3);
+  await hold(1250);
+  await ev('window.__wristcast.game.player.view.pitch = 0.42');
   await sleep(1500);
-  await shot('meadow');
+  await shot('02-meteor-rune-circles');
+  await sleep(560);
+  await ev('window.__wristcast.game.player.view.pitch = 0.16');
+  await sleep(140);
+  await shot('03-meteor-impact');
+}
+
+if (only.includes('hole')) {
+  await scene(30, 26, -0.1, 0.08);
+  for (const [k, s] of [['golem', -3], ['shaman', 3], ['wisp', 0], ['wisp', 5], ['wisp', -6]]) await w('spawn', k, 26, s);
+  await page.keyboard.press('Digit5');
+  await w('lookAtBuilding', 'Blue cottage', 0.5);
+  await hold(1050);
+  await sleep(3300);
+  await shot('04-singularity');
+}
+
+if (only.includes('tornado')) {
+  await scene(-40, 36, 0.35, 0.1);
+  for (const [k, s] of [['wisp', -2], ['wisp', 2], ['shaman', 0]]) await w('spawn', k, 30, s);
+  await page.keyboard.press('Digit6');
+  await w('lookAtBuilding', 'Green cottage', 0.2);
+  await page.mouse.click(720, 450);
+  await sleep(4200);
+  await ev('window.__wristcast.game.player.view.pitch = 0.26');
+  await sleep(250);
+  await shot('05-fire-tornado');
+}
+
+if (only.includes('grass')) {
+  // Three patches side by side: burnt (fireball), frozen (frost), regrown (growth over a burn).
+  await scene(...MEADOW);
+  const aimAt = async (dist, side) => {
+    const p = await ev(`(() => { const g = window.__wristcast.game; const yaw = ${MEADOW[2]}; const fx = -Math.sin(yaw), fz = -Math.cos(yaw); const x = ${MEADOW[0]} + fx * ${dist} - fz * ${side}, z = ${MEADOW[1]} + fz * ${dist} + fx * ${side}; return [x, g.groundHeight(x, z), z]; })()`);
+    await w('lookAt', ...p);
+    await sleep(120);
+  };
+  // Frost first (its cone is wide), aimed off to the left.
+  await page.keyboard.press('Digit3');
+  await aimAt(16, -22);
+  await hold(500);
+  await sleep(1500);
+  await page.keyboard.press('Digit2');
+  for (const side of [-2, 9]) {
+    await aimAt(15, side);
+    await page.mouse.click(720, 450);
+    await sleep(900);
+  }
+  await page.keyboard.press('Digit7');
+  await aimAt(15, 10);
+  await hold(250);
+  await sleep(2400);
+  // A fresh burn so the embers still glow.
+  await page.keyboard.press('Digit2');
+  await aimAt(13, -1);
+  await page.mouse.click(720, 450);
+  await sleep(3600);
+  await w('lookAt', ...(await ev(`(() => { const g = window.__wristcast.game; const yaw = ${MEADOW[2]}; const x = ${MEADOW[0]} - Math.sin(yaw) * 13, z = ${MEADOW[1]} - Math.cos(yaw) * 13; return [x, g.groundHeight(x, z), z]; })()`)));
+  await sleep(900);
+  await shot('06-grass-frozen-burnt-regrown');
+  console.log('grass areas (m2):', JSON.stringify((await w('state')).grassArea));
+}
+
+if (only.includes('monsters')) {
+  for (const [kind, dist, file] of [['golem', 8.5, '07-moss-golem'], ['wisp', 5.5, '08-gloom-wisps'], ['shaman', 6.5, '09-bog-shaman']]) {
+    await scene(-34, 48, -1.05);
+    await page.keyboard.press('Digit1');
+    const ids = [];
+    if (kind === 'wisp') for (const s of [-1.6, 0.2, 1.7, -0.5]) ids.push(await w('spawn', kind, dist + Math.abs(s) * 0.8, s));
+    else ids.push(await w('spawn', kind, dist, 0));
+    await sleep(kind === 'golem' ? 900 : kind === 'wisp' ? 260 : 500);
+    await w('aimAtMonster', ids[1] ?? ids[0]);
+    await sleep(80);
+    await shot(file);
+  }
+}
+
+if (only.includes('fight')) {
+  await scene(-34, 46, 0.5, 0.04);
+  for (const [k, d, s] of [['golem', 17, -4], ['golem', 22, 6], ['shaman', 26, 0], ['shaman', 24, -11], ['wisp', 12, 3], ['wisp', 13, -2], ['wisp', 15, 6], ['wisp', 11, -6], ['wisp', 16, 0]]) await w('spawn', k, d, s, true);
+  await page.keyboard.press('Digit3');
+  await hold(900);
+  await sleep(350);
+  await page.keyboard.press('Digit6');
+  await page.mouse.click(720, 450);
+  await sleep(500);
+  await page.keyboard.press('Digit2');
+  for (let i = 0; i < 3; i++) {
+    await page.mouse.click(720, 450);
+    await sleep(330);
+  }
+  await sleep(500);
+  await shot('10-fight');
+}
+
+if (only.includes('hill')) {
+  await scene(0, 24, 0);
+  // The highest ground within reach of the valley, looking back over it.
+  // A high spot with a clear line of sight down to the starting village.
+  const top = await ev(`(() => { const g = window.__wristcast.game; let best = [0, 0, -1]; for (let x = -220; x <= 220; x += 6) for (let z = -220; z <= 220; z += 6) { const h = g.groundHeight(x, z); const d = Math.hypot(x, z + 10); if (d < 70 || d > 190 || h < 8) continue; const W = g.env.world; let wood = 0; for (const [ox, oz] of [[0, 0], [8, 0], [-8, 0], [0, 8], [0, -8]]) wood = Math.max(wood, W.sample(W.forest, x + ox - x * 0.1, z + oz - (z + 10) * 0.1)); if (wood > 0.05) continue; let clear = true; for (let t = 0.05; t < 0.95; t += 0.05) { if (g.groundHeight(x * (1 - t), z + (-10 - z) * t) > (h + 1.6) * (1 - t) + 3 * t - 0.5) { clear = false; break; } } if (clear && h > best[2]) best = [x, z, h]; } return best; })()`);
+  await w('teleport', top[0], top[1], 0);
+  await w('lookAt', 0, 6, -10);
+  await sleep(2500);
+  await shot('11-world-from-a-hill');
+  console.log('hill top:', JSON.stringify(top));
 }
 
 if (only.includes('hand')) {
-  for (const [pose, x, y] of [['open', 0.62, 0.62], ['point', 0.6, 0.6], ['fist', 0.62, 0.62], ['pinch', 0.6, 0.6]]) {
-    await hold(pose, 900, x, y, 0.2);
-    await shot(`hand-${pose}`);
+  // The webcam look: a tracked hand with the staff floating at its aim point.
+  await scene(...MEADOW);
+  await page.keyboard.press('Escape');
+  await ev('window.__wristcast.enter("camera")');
+  const t0 = Date.now();
+  let seed = 1;
+  while (Date.now() - t0 < 1300) {
+    await page.evaluate(([sd]) => window.__wristcast.inject('open', 0.42, 0.66, 0.17, sd), [seed++]);
+    await sleep(33);
   }
-  // Left hand: mirrored landmarks, label still 'Right'; geometry must pick the left model.
-  await hold('open', 1200, 0.4, 0.62, 0.2, true);
-  await shot('hand-left-open');
-  await page.evaluate(() => window.__wristcast.clearHand());
-  await sleep(600);
+  await shot('12-webcam-hand-and-staff');
+  await ev('window.__wristcast.clearHand()');
 }
 
-if (only.includes('fracture')) {
-  const drag = async (x0, y0, x1, y1, steps = 14) => {
-    await page.mouse.move(x0, y0);
-    await page.mouse.down();
-    for (let i = 1; i <= steps; i++) {
-      await page.mouse.move(x0 + ((x1 - x0) * i) / steps, y0 + ((y1 - y0) * i) / steps);
-      await sleep(16);
-    }
-    await page.mouse.up();
-  };
-  for (const name of ['Cottage', 'Tower']) {
-    const b = await page.evaluate((n) => window.__wristcast.building(n), name);
-    await drag(b.x - 170, b.top + (b.bottom - b.top) * 0.25, b.x + 170, b.top + (b.bottom - b.top) * 0.65);
-    await sleep(300);
-    await shot(`fracture-${name.toLowerCase()}-0.3s`);
-    await sleep(1200);
-    await shot(`fracture-${name.toLowerCase()}-1.5s`);
-  }
+for (const p of made) {
+  const kb = Math.round(statSync(p).size / 1024);
+  console.log(`${kb > 3000 ? 'TOO BIG ' : ''}${kb} KB  ${p}`);
+  void readFileSync;
 }
-
-if (only.includes('vfx')) {
-  const drag = async (x0, y0, x1, y1, steps = 14, release = true) => {
-    await page.mouse.move(x0, y0);
-    await page.mouse.down();
-    for (let i = 1; i <= steps; i++) {
-      await page.mouse.move(x0 + ((x1 - x0) * i) / steps, y0 + ((y1 - y0) * i) / steps);
-      await sleep(16);
-    }
-    if (release) await page.mouse.up();
-  };
-  let b = await page.evaluate(() => window.__wristcast.building('Tower'));
-  const ty = b.top + (b.bottom - b.top) * 0.45;
-  await drag(b.x - 160, ty - 90, b.x + 160, ty + 90, 14, false);
-  await shot('vfx-cleave-draw');
-  await page.mouse.up();
-  await sleep(120);
-  await shot('vfx-cleave-hit');
-  await sleep(1200);
-  await page.keyboard.press('3');
-  b = await page.evaluate(() => window.__wristcast.building('Long house'));
-  await page.mouse.move(b.x, b.y);
-  await page.mouse.down();
-  await sleep(900);
-  await page.mouse.up();
-  await sleep(500);
-  await shot('vfx-frost-wave');
-  await sleep(1200);
-  await shot('vfx-frozen');
-  await page.keyboard.press('2');
-  b = await page.evaluate(() => window.__wristcast.building('Long house'));
-  await page.mouse.click(b.x, b.y);
-  await sleep(900);
-  for (let i = 0; i < 12; i++) {
-    const s = await page.evaluate(() => window.__wristcast.state());
-    if (s.explosions > 0) break;
-    await sleep(50);
-  }
-  await sleep(60);
-  await shot('vfx-fireball');
-  await sleep(1500);
-  b = await page.evaluate(() => window.__wristcast.building('Cottage'));
-  await page.mouse.click(b.x, b.y);
-  await sleep(1100);
-  await shot('vfx-fireball-2');
-}
-
-if (only.includes('fps')) {
-  await page.keyboard.press('r');
-  await sleep(4000);
-  const samples = [];
-  for (let i = 0; i < 10; i++) {
-    await sleep(500);
-    samples.push((await page.evaluate(() => window.__wristcast.state())).fps);
-  }
-  // Frame times through a fireball explosion (the heaviest moment).
-  await page.keyboard.press('2');
-  const bb = await page.evaluate(() => window.__wristcast.building('Cottage'));
-  await page.evaluate(() => {
-    window.__ft = [];
-    let last = performance.now();
-    const tick = (t) => { window.__ft.push(t - last); last = t; if (window.__ft.length < 400) requestAnimationFrame(tick); };
-    requestAnimationFrame(tick);
-  });
-  await page.mouse.click(bb.x, bb.y);
-  await sleep(2500);
-  const ft = await page.evaluate(() => window.__ft.slice(5));
-  const sorted = [...ft].sort((a, b) => a - b);
-  const p = (q) => Math.round(sorted[Math.floor(sorted.length * q)] * 10) / 10;
-  const s = await page.evaluate(() => window.__wristcast.state());
-  console.log(JSON.stringify({ quality: s.quality ?? 'n/a', dpr, explosionFrameMs: { p50: p(0.5), p95: p(0.95), max: Math.round(sorted[sorted.length - 1] * 10) / 10 }, fpsAvg: Math.round(samples.reduce((a, b) => a + b) / samples.length), fpsMin: Math.min(...samples), samples, renderer: s.renderer, cpuMs: s.cpuMs }));
-}
-
-console.log(errors.length ? `console errors:\n  ${errors.join('\n  ')}` : 'no console errors');
+console.log(errors.length ? `console errors:\n  ${[...new Set(errors)].join('\n  ')}` : 'no console errors');
 await browser.close();

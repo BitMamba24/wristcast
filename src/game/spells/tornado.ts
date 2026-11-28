@@ -34,8 +34,8 @@ const FUNNEL_FRAG = /* glsl */ `
     float f = n(q * 2.2 + vec2(0.0, y * 7.0 - uTime * 3.4)) * 0.6 + n(q * 5.0 + vec2(3.0, y * 16.0 - uTime * 6.0)) * 0.4;
     float streak = smoothstep(0.35, 0.85, f);
     float edge = smoothstep(0.0, 0.06, y) * smoothstep(1.0, 0.45, y);
-    vec3 col = mix(vec3(1.8, 0.35, 0.05), vec3(5.0, 2.8, 0.9), streak * (1.0 - y * 0.6) + uInner * 0.35);
-    float alpha = (streak * 0.9 + 0.1) * edge * uFade * (uInner > 0.5 ? 0.75 : 0.55);
+    vec3 col = mix(vec3(1.5, 0.28, 0.04), vec3(3.0, 1.35, 0.3), streak * (1.0 - y * 0.6) + uInner * 0.3);
+    float alpha = (streak * 0.9 + 0.08) * edge * uFade * (uInner > 0.5 ? 0.6 : 0.42);
     gl_FragColor = vec4(col * alpha, alpha);
   }`;
 
@@ -172,12 +172,12 @@ export class Tornado implements Spell {
       ctx.grass.burn(t.pos.x, t.pos.z, 2.8 * k + 0.4);
 
       // Fire spiralling up the column, embers flung off, smoke at the top, dust at the foot.
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < 3; i++) {
         const y = Math.random() * HEIGHT * 0.8;
         const r = (0.6 + (y / HEIGHT) * 3.2) * k;
         const a = t.t * 8 + i * 1.26 + y * 0.6;
         tmp.set(t.pos.x + Math.cos(a) * r + Math.sin(y * 0.55 + t.t * 3.1) * 1.1 * (y / HEIGHT), t.pos.y + y, t.pos.z + Math.sin(a) * r + Math.cos(y * 0.47 + t.t * 2.6) * 1.1 * (y / HEIGHT));
-        flames.emit({ count: 1, pos: tmp, spread: 0.4, vel: new THREE.Vector3(-Math.sin(a) * 7, 6, Math.cos(a) * 7), color: '#ffe08a', color2: '#ff6a1a', endColor: '#6a1404', intensity: 1.5, size: 1.5 + y * 0.08, life: 0.55, speed: 0.5, grow: 1, drag: 1.5 });
+        flames.emit({ count: 1, pos: tmp, spread: 0.4, vel: new THREE.Vector3(-Math.sin(a) * 7, 6, Math.cos(a) * 7), color: '#ffc46a', color2: '#ff5a14', endColor: '#6a1404', intensity: 0.8, size: 1.3 + y * 0.07, life: 0.5, speed: 0.5, grow: 1, drag: 1.5 });
       }
       sparks.emit({ count: 3, pos: new THREE.Vector3(t.pos.x, t.pos.y + 1 + Math.random() * 8, t.pos.z), spread: 2.5, color: '#ffcf6b', color2: '#ff3d00', intensity: 3.5, size: 0.11, life: 1.4, speed: 7, gravity: 3, drag: 0.8 });
       if (Math.random() < 0.5) smoke.emit({ count: 1, pos: new THREE.Vector3(t.pos.x, t.pos.y + HEIGHT * 0.8, t.pos.z), spread: 3, color: '#2e2622', color2: '#5a4d44', size: 3.4, life: 2.6, speed: 1.4, gravity: -2, grow: 2 });
@@ -242,6 +242,6 @@ export class Tornado implements Spell {
   }
 
   reset() {
-    for (const t of this.twisters) if (t.active) this.end(t);
+    for (const t of this.twisters) this.end(t);
   }
 }

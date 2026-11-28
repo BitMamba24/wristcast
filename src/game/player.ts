@@ -33,6 +33,8 @@ export class Player {
   hp = 100;
   readonly maxHp = 100;
   dead = false;
+  /** Takes no damage (screenshots and tests). */
+  invulnerable = false;
   grounded = true;
   inWater = false;
   kills = 0;
@@ -176,7 +178,7 @@ export class Player {
   }
 
   hurt(amount: number, from?: THREE.Vector3) {
-    if (this.dead || amount <= 0) return;
+    if (this.dead || amount <= 0 || this.invulnerable) return;
     this.hp -= amount;
     this.sinceHurt = 0;
     this.hurtFlash = Math.min(1, 0.45 + amount / 40);

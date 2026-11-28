@@ -69,7 +69,7 @@ export function edgeTurn(ndcX: number, ndcY: number, dead = 0.5, maxYaw = 1.7, m
     const t = Math.min(1, (a - dead) / (1 - dead));
     return Math.sign(v) * t * t;
   };
-  return { yaw: -ramp(ndcX) * maxYaw, pitch: ramp(ndcY) * maxPitch };
+  return { yaw: -ramp(ndcX) * maxYaw || 0, pitch: ramp(ndcY) * maxPitch || 0 };
 }
 
 /**

@@ -493,7 +493,7 @@ export class Game implements SpellContext {
     // The staff: at rest by the right hip with the mouse, floating at the hand's aim point.
     let orbTarget: THREE.Vector3 | null = null;
     if (this.handAiming) {
-      const d = 0.8, th = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
+      const d = 1.0, th = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
       orbTarget = new THREE.Vector3(this.aimNdc.x * d * th * this.camera.aspect, (this.aimNdc.y - 0.14) * d * th, -d);
     }
     this.staff.visible = !pl.dead;

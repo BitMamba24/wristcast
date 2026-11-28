@@ -77,6 +77,8 @@ function monsterMaterial(color: THREE.ColorRepresentation, u: MonsterUniforms, o
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
+        // A little self-light, so a monster with the sun behind it is not a black shape.
+        totalEmissiveRadiance += diffuseColor.rgb * 0.2;
         totalEmissiveRadiance += vec3(1.6, 1.5, 1.4) * uFlash;
         totalEmissiveRadiance += vec3(0.2, 0.5, 0.9) * uFrost * (0.15 + pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.5));
         if (uDissolve > 0.001) totalEmissiveRadiance += vec3(0.7, 3.2, 1.4) * smoothstep(uDissolve + 0.1, uDissolve, dn);`,
@@ -125,9 +127,9 @@ interface Rig {
 }
 
 const EYE_GREEN = glowMaterial(1.2, 4.2, 1.6);
-const CRYSTAL = glowMaterial(0.7, 3.6, 2.4);
-const WISP_CORE = glowMaterial(3.4, 1.6, 5.2);
-const WISP_SHARD = glowMaterial(0.9, 1.9, 3.6);
+const CRYSTAL = glowMaterial(0.5, 2.4, 1.6);
+const WISP_CORE = glowMaterial(1.5, 0.75, 2.4);
+const WISP_SHARD = glowMaterial(0.55, 1.05, 1.9);
 const HEX = glowMaterial(2.2, 4.4, 0.7);
 
 function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, shadow = true) {
@@ -140,9 +142,9 @@ function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 
 
 function buildGolem(): Rig {
   const u: MonsterUniforms = { uFlash: { value: 0 }, uFrost: { value: 0 }, uDissolve: { value: 0 } };
-  const stone = monsterMaterial('#8d8a80', u);
-  const dark = monsterMaterial('#6a665d', u);
-  const moss = monsterMaterial('#4f7a2c', u, { rough: 1 });
+  const stone = monsterMaterial('#a39f92', u);
+  const dark = monsterMaterial('#7d786c', u);
+  const moss = monsterMaterial('#5f9a34', u, { rough: 1 });
   const group = new THREE.Group();
   const body = new THREE.Group();
   body.position.y = 1.55;
@@ -205,13 +207,13 @@ function buildGolem(): Rig {
 
 function buildWisp(): Rig {
   const u: MonsterUniforms = { uFlash: { value: 0 }, uFrost: { value: 0 }, uDissolve: { value: 0 } };
-  const shell = monsterMaterial('#2a1f47', u, { rough: 0.4 });
+  const shell = monsterMaterial('#4a3a7a', u, { rough: 0.4 });
   const group = new THREE.Group();
   const body = new THREE.Group();
   group.add(body);
-  const core = mesh(cached('wcore', () => new THREE.IcosahedronGeometry(0.2, 1)), WISP_CORE, 0, 0, 0, false);
+  const core = mesh(cached('wcore', () => new THREE.IcosahedronGeometry(0.17, 1)), WISP_CORE, 0, 0, 0, false);
   // A broken dark shell around the light: three curved plates.
-  const plateGeo = cached('wplate', () => new THREE.SphereGeometry(0.34, 6, 4, 0, 1.5, 0.5, 1.6));
+  const plateGeo = cached('wplate', () => new THREE.SphereGeometry(0.3, 5, 3, 0, 1.25, 0.6, 1.4));
   const plates = new THREE.Group();
   for (let i = 0; i < 3; i++) {
     const p = mesh(plateGeo, shell, 0, 0, 0);
@@ -226,8 +228,8 @@ function buildWisp(): Rig {
     s.rotation.z = 0.5;
     shards.add(s);
   }
-  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: new THREE.Color(1.5, 0.7, 2.6), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-  glow.scale.setScalar(1.7);
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: new THREE.Color(0.35, 0.18, 0.7), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+  glow.scale.setScalar(1.0);
   // A wispy tail of dark tatters.
   const tail = mesh(cached('wtail', () => new THREE.ConeGeometry(0.22, 0.9, 5, 3, true).translate(0, -0.45, 0)), shell, 0, -0.1, 0, false);
   body.add(core, plates, shards, glow, tail);
@@ -236,8 +238,8 @@ function buildWisp(): Rig {
 
 function buildShaman(): Rig {
   const u: MonsterUniforms = { uFlash: { value: 0 }, uFrost: { value: 0 }, uDissolve: { value: 0 } };
-  const robe = monsterMaterial('#3d4a2f', u, { rough: 1, double: true });
-  const hide = monsterMaterial('#6b5238', u, { rough: 1 });
+  const robe = monsterMaterial('#566b3c', u, { rough: 1, double: true });
+  const hide = monsterMaterial('#8f6e4a', u, { rough: 1 });
   const bone = monsterMaterial('#e6dcc3', u, { rough: 0.7 });
   const group = new THREE.Group();
   const body = new THREE.Group();
@@ -369,14 +371,12 @@ export class Monster implements SpellTarget {
     this.barFill = new THREE.Sprite(new THREE.SpriteMaterial({ color: '#7fe26a', transparent: true, opacity: 0, depthWrite: false, fog: false }));
     this.barBg.scale.set(w + 0.08, 0.17, 1);
     this.barFill.scale.set(w, 0.1, 1);
-    this.barFill.center.set(0, 0.5);
     this.barFill.userData.w = w;
     for (const b of [this.barBg, this.barFill]) {
       b.renderOrder = 12;
+      b.position.y = st.height + st.fly + 0.45;
       this.rig.group.add(b);
     }
-    this.barBg.position.y = st.height + st.fly + 0.45;
-    this.barFill.position.set(-w / 2, st.height + st.fly + 0.45, 0);
     this.place();
   }
 
@@ -614,7 +614,10 @@ export class Monster implements SpellTarget {
     bm.opacity += (show * 0.75 - bm.opacity) * Math.min(1, dt * 8);
     fm.opacity += (show - fm.opacity) * Math.min(1, dt * 8);
     const f = Math.max(0, this.hp / this.maxHp);
-    this.barFill.scale.x = Math.max(0.001, (this.barFill.userData.w as number) * f);
+    // The fill shrinks toward its left end: move the sprite's anchor so that end stays put.
+    const ff = Math.max(0.02, f);
+    this.barFill.scale.x = (this.barFill.userData.w as number) * ff;
+    this.barFill.center.x = 1 / (2 * ff);
     fm.color.setHSL(f * 0.33, 0.75, 0.52);
     if (frozen) fm.color.set('#8fdcff');
 

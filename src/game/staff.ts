@@ -175,8 +175,9 @@ export class Staff {
 
   constructor() {
     const g = this.group;
-    const woodMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0 });
-    const bronze = new THREE.MeshStandardMaterial({ color: '#c08a3e', roughness: 0.34, metalness: 0.9 });
+    // A little self-light keeps the staff readable with the sun behind the player.
+    const woodMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0, emissive: new THREE.Color('#4a2e18'), emissiveIntensity: 0.55 });
+    const bronze = new THREE.MeshStandardMaterial({ color: '#c08a3e', roughness: 0.34, metalness: 0.9, emissive: new THREE.Color('#5a3a12'), emissiveIntensity: 0.6 });
     const leather = new THREE.MeshStandardMaterial({ color: '#3a2418', roughness: 0.9 });
     const shaft = new THREE.Mesh(twistedShaft(1.42, -0.9), woodMat);
     g.add(shaft);
@@ -258,8 +259,8 @@ export class Staff {
           float swirl = n3(p + vec3(0.0, uTime * 1.3, 0.0)) * 0.6 + n3(p * 2.1 - vec3(uTime, 0.0, uTime * 0.7)) * 0.4;
           vec3 col = mix(uC1, uC2, smoothstep(0.35, 0.8, swirl));
           float core = pow(ndv, 1.5);
-          float k = 1.5 + uPower * 2.6;
-          gl_FragColor = vec4(col * (0.5 + core * k + swirl * 0.9) + uC2 * pow(ndv, 9.0) * (1.2 + uPower * 2.0), 1.0);
+          float k = 0.8 + uPower * 2.4;
+          gl_FragColor = vec4(col * (0.4 + core * k + swirl * 0.7) + uC2 * pow(ndv, 9.0) * (0.5 + uPower * 1.8), 1.0);
         }`,
     });
     this.orbCore = new THREE.Mesh(new THREE.IcosahedronGeometry(0.038, 3), this.orbMat);
@@ -329,8 +330,10 @@ export class Staff {
     const axis = new THREE.Vector3();
     if (f.orbTarget) {
       // Floating by the hand: upright, leaning a little toward the middle of the view.
+      // The shaft leans away from the hand, toward the nearer side of the screen, so it
+      // never runs down behind the arm.
       orb.copy(f.orbTarget);
-      axis.set(-f.orbTarget.x * 0.35, 1, -0.16).normalize();
+      axis.set(-0.5 * Math.tanh(f.orbTarget.x * 5 + 0.4), 1, -0.12).normalize();
     } else {
       orb.copy(REST_ORB);
       orb.x += f.sway * 0.014;
@@ -357,7 +360,7 @@ export class Staff {
     this.orbShell.rotation.y += dt * (0.6 + k * 3);
     this.orbShell.rotation.x += dt * 0.35;
     this.orbMat.uniforms.uTime.value = f.time;
-    this.orbMat.uniforms.uPower.value = k + this.flourish * 0.6 + this.flare.material.opacity;
+    this.orbMat.uniforms.uPower.value = k * 0.55 + this.flourish * 0.4 + this.flare.material.opacity * 0.6;
     (this.orbShell.material as THREE.MeshPhysicalMaterial).emissive.copy(this.shownC1);
     this.spin += dt * (0.9 + k * 7 + this.flourish * 9);
     const open = 1 + k * 0.32 + this.flourish * 0.3 + Math.max(0, this.kickX) * 2.2;
@@ -365,9 +368,9 @@ export class Staff {
     this.ring2.scale.setScalar(open);
     this.ring1.rotation.set(0.5 + Math.sin(f.time * 0.7) * 0.15, this.spin, 0.25);
     this.ring2.rotation.set(-0.9 + this.flourish * 2, -this.spin * 1.6, 1.1 + Math.cos(f.time * 0.9) * 0.2);
-    this.ringColor.copy(this.shownC1).lerp(this.shownC2, 0.25).multiplyScalar(1.5 + k * 2.2);
-    this.glow.material.color.copy(this.shownC1).multiplyScalar(0.45 + k * 1.1);
-    this.glow.scale.setScalar(0.17 + k * 0.16 + Math.sin(f.time * 4.3) * 0.006);
+    this.ringColor.copy(this.shownC1).lerp(this.shownC2, 0.25).multiplyScalar(1.25 + k * 0.9);
+    this.glow.material.color.copy(this.shownC1).multiplyScalar(0.3 + k * 0.4);
+    this.glow.scale.setScalar(0.15 + k * 0.16 + Math.sin(f.time * 4.3) * 0.006);
     this.flare.material.color.copy(this.shownC2).multiplyScalar(1.4);
     this.flare.material.opacity = Math.max(0, this.flare.material.opacity - dt * 5);
     this.flare.scale.setScalar(0.2 + (1 - this.flare.material.opacity) * 0.35);

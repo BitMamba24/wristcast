@@ -49,7 +49,7 @@ export function blast(ctx: SpellContext, at: THREE.Vector3, o: BlastOptions = {}
     flames.emit({ count: 26 * n, pos: at, spread: 1.2 * scale, color: '#d9c2ff', color2: '#7a4dff', endColor: '#1a0a3a', intensity: 1.5, size: 1.5 * scale, life: 0.6, speed: 7 * scale, drag: 3.5, grow: 1.4 });
     sparks.emit({ count: 90 * n, pos: at, spread: 0.6, color: '#ffffff', color2: '#9a6bff', intensity: 3, size: 0.12, life: 1.5, speed: 16 * scale, gravity: 4, drag: 0.8 });
   } else {
-    flames.emit({ count: 30 * n, pos: at, spread: 1.2 * scale, color: '#ffc867', color2: '#ff7a22', endColor: '#5a1204', intensity: 1.25, size: 1.5 * scale, life: 0.65, speed: 6.5 * scale, drag: 3.5, grow: 1.4 });
+    flames.emit({ count: 30 * n, pos: at, spread: 1.2 * scale, color: '#ffc867', color2: '#ff7a22', endColor: '#5a1204', intensity: scale > 1.5 ? 0.8 : 1.15, size: 1.5 * scale, life: 0.65, speed: 6.5 * scale, drag: 3.5, grow: 1.4 });
     sparks.emit({ count: 50 * n, pos: at, spread: 0.6, color: '#ffe08a', color2: '#ff6a1a', intensity: 1.8, size: 0.3, life: 0.4, speed: 10 * scale, drag: 4 });
     sparks.emit({ count: 70 * n, pos: at, spread: 0.5, color: '#ffcf6b', color2: '#ff3d00', intensity: 3, size: 0.1, life: 1.8, speed: 13 * scale, gravity: 9, drag: 0.6 });
   }
