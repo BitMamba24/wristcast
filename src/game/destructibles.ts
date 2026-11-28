@@ -57,11 +57,11 @@ export class Destructibles {
   constructor() {
     this.material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.88, metalness: 0 });
     this.frozenMaterial = new THREE.MeshStandardMaterial({
-      vertexColors: true,
+      vertexColors: false,
       flatShading: true,
       roughness: 0.2,
       metalness: 0.1,
-      color: new THREE.Color('#9fdcff'),
+      color: new THREE.Color('#b4e2ff'),
       emissive: new THREE.Color('#2a6c9a'),
       emissiveIntensity: 0.55,
       transparent: true,

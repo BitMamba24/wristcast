@@ -216,6 +216,12 @@ const p2 = await ctx.newPage();
 const camErrors = [];
 p2.on('console', (m) => m.type() === 'error' && camErrors.push(m.text()));
 p2.on('pageerror', (e) => camErrors.push(String(e)));
+const assets = {};
+p2.on('response', (r) => {
+  const u = r.url();
+  if (u.endsWith('.wasm') || u.endsWith('.task') || u.includes('vision_wasm')) assets[u.split('/').pop()] = r.status();
+  if (r.status() >= 400) camErrors.push(`HTTP ${r.status()} ${u}`);
+});
 await p2.goto(url, { waitUntil: 'load' });
 await p2.evaluate(() => window.__wristcast.ready());
 await p2.click('#btn-camera');
@@ -228,6 +234,8 @@ for (let i = 0; i < 60; i++) {
 const startStatus = await p2.textContent('#start-status');
 check(!!cs?.tracker && cs.tracker.frames > 20, `fake webcam: tracker ran ${cs?.tracker?.frames ?? 0} detections (delegate ${cs?.tracker?.delegate}, ${cs?.tracker?.detectMs?.toFixed(1)} ms) ${startStatus ? 'status: ' + startStatus : ''}`);
 await p2.screenshot({ path: join(outDir, '08-fake-webcam.jpg'), type: 'jpeg', quality: 80 });
+console.log('tracker assets:', JSON.stringify(assets));
+check(assets['hand_landmarker.task'] === 200 && Object.entries(assets).some(([k, v]) => k.endsWith('.wasm') && v === 200), 'MediaPipe wasm and hand model load with HTTP 200');
 const realCamErrors = camErrors.filter((e) => !/INFO:|Created TensorFlow Lite/.test(e));
 check(realCamErrors.length === 0, `fake webcam console errors: ${realCamErrors.length}${realCamErrors.length ? '\n  ' + realCamErrors.join('\n  ') : ''}`);
 await cam.close();
