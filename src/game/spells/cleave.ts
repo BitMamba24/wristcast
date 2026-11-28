@@ -206,7 +206,7 @@ export class Cleave implements Spell {
       sparks.emit({ count: 22, pos: m.pos, spread: m.radius, color: '#ffffff', color2: COLOR, intensity: 4, size: 0.14, life: 0.5, speed: 5, gravity: 4 });
     }
     if (count || slashed) {
-      ctx.sfx.crack(Math.min(2, (count + slashed) / 4));
+      ctx.sfx.crack(Math.min(2, (count + slashed) / 4), hit[0]?.mesh.position ?? null);
       ctx.addShake(0.15);
       ctx.post.kick(0.15);
     }

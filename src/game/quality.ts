@@ -26,7 +26,7 @@ export function settingsFor(q: Quality, devicePixelRatio = 1): QualitySettings {
   const dpr = Math.max(1, devicePixelRatio);
   switch (q) {
     case 'high':
-      return { pixelRatio: Math.min(dpr, 1.5), msaa: 4, shadowMap: 4096, shadowRadius: 3, ao: true, bloom: true, grass: 1, flowers: 1, fancyGrade: true, particles: 1 };
+      return { pixelRatio: Math.min(dpr, 1.4), msaa: 4, shadowMap: 4096, shadowRadius: 3, ao: true, bloom: true, grass: 1, flowers: 1, fancyGrade: true, particles: 1 };
     case 'medium':
       return { pixelRatio: Math.min(dpr, 1.25), msaa: 4, shadowMap: 2048, shadowRadius: 2, ao: false, bloom: true, grass: 0.55, flowers: 0.7, fancyGrade: true, particles: 0.8 };
     default:

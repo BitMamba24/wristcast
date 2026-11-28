@@ -57,13 +57,19 @@ export class Sfx {
   private lastVariant = new Map<string, string>();
   private lastPlayed = new Map<string, number>();
   private voices = 0;
+  private meter: AnalyserNode | null = null;
+  private meterBuf = new Float32Array(512);
+  /** Loudest output sample since the last takePeak() (0..1). */
+  private peak = 0;
+  /** How many sounds have been started. */
+  played = 0;
   private base = '';
   muted = false;
   volume = 0.8;
   /** Samples decoded so far / known (for the HUD and tests). */
   loaded = 0;
   total = 0;
-  private ambient: { wind: LoopHandle; birds: LoopHandle; water: LoopHandle } | null = null;
+  private ambient: { wind: LoopHandle; birds: LoopHandle; water: LoopHandle; crackle: LoopHandle } | null = null;
 
   constructor() {
     try {
@@ -95,6 +101,10 @@ export class Sfx {
     limiter.attack.value = 0.002;
     limiter.release.value = 0.18;
     this.master.connect(limiter).connect(ctx.destination);
+    // A meter after the limiter: the tests read it to prove sound really comes out.
+    this.meter = ctx.createAnalyser();
+    this.meter.fftSize = 512;
+    limiter.connect(this.meter);
     this.dry = ctx.createGain();
     this.dry.connect(this.master);
     const conv = ctx.createConvolver();
@@ -199,10 +209,20 @@ export class Sfx {
     if (this.master && this.ctx && !this.muted) this.master.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.03);
   }
 
+  takePeak() {
+    const p = this.peak;
+    this.peak = 0;
+    return p;
+  }
+
   /** Where the player's ears are. Call every frame. */
   setListener(pos: THREE.Vector3, fwd: THREE.Vector3) {
     const ctx = this.ctx;
     if (!ctx) return;
+    if (this.meter) {
+      this.meter.getFloatTimeDomainData(this.meterBuf);
+      for (let i = 0; i < this.meterBuf.length; i += 4) this.peak = Math.max(this.peak, Math.abs(this.meterBuf[i]));
+    }
     const l = ctx.listener;
     if (l.positionX) {
       const t = ctx.currentTime;
@@ -222,6 +242,8 @@ export class Sfx {
   }
 
   private pick(stem: string): AudioBuffer | null {
+    // A full file name (with its number) asks for that take.
+    if (/_\d+$/.test(stem) && this.buffers.has(stem)) return this.buffers.get(stem)!;
     const list = this.variants.get(stem);
     if (!list) return this.buffers.get(stem) ?? null;
     const ready = list.filter((n) => this.buffers.has(n));
@@ -249,6 +271,16 @@ export class Sfx {
 
   /** Plays one sample (a random take of `name`). Returns false when it is not available. */
   play(name: string, o: PlayOptions = {}): boolean {
+    try {
+      return this.start(name, o);
+    } catch (e) {
+      // Sound must never break the game.
+      console.warn('sound failed', name, e);
+      return false;
+    }
+  }
+
+  private start(name: string, o: PlayOptions): boolean {
     const ctx = this.ctx;
     if (!ctx || !this.dry || !this.wet || ctx.state !== 'running') return false;
     const buf = this.pick(name);
@@ -277,14 +309,15 @@ export class Sfx {
       s.gain.value = send;
       node.connect(s).connect(this.wet);
     }
+    this.voices++;
+    this.played++;
+    src.onended = () => this.voices--;
+    src.start(t, Math.min(o.offset ?? 0, Math.max(0, buf.duration - 0.1)));
     if (o.duration) {
       g.gain.setValueAtTime(level, t + o.duration);
       g.gain.linearRampToValueAtTime(0, t + o.duration + 0.15);
       src.stop(t + o.duration + 0.2);
     }
-    this.voices++;
-    src.onended = () => this.voices--;
-    src.start(t, o.offset ?? 0);
     return true;
   }
 
@@ -384,13 +417,18 @@ export class Sfx {
       wind: this.loop('amb_wind_loop', { gain: 0.3, reverb: 0 }),
       birds: this.loop('amb_birds_loop', { gain: 0.16, reverb: 0.1 }),
       water: this.loop('amb_water_loop', { gain: 0, reverb: 0.05 }),
+      crackle: this.loop('fire_crackle_loop', { gain: 0, reverb: 0.1 }),
     };
   }
 
-  /** `water` 0..1: how close the river or lake is. `height` lifts the wind on hilltops. */
-  setAmbience(water: number, speed: number, height: number) {
+  /**
+   * `water` 0..1: how close the river or lake is. `height` lifts the wind on hilltops.
+   * `burning` 0..1: how hot the grass under the player is (crackle of a grass fire).
+   */
+  setAmbience(water: number, speed: number, height: number, burning = 0) {
     const a = this.ambient;
     if (!a) return;
+    a.crackle.setGain(0.55 * burning, 0.4);
     a.water.setGain(0.5 * water * water, 0.3);
     a.wind.setGain(0.24 + Math.min(0.3, height * 0.012) + Math.min(0.12, speed * 0.012), 0.5);
   }
@@ -486,18 +524,31 @@ export class Sfx {
   fireLaunch(pos?: THREE.Vector3 | null) {
     const ok = this.play('fire_whoosh', { pos, gain: 0.9, reverb: 0.3 });
     this.play('magic_whoosh', { pos, gain: 0.4, rate: 0.8 });
+    this.tone('sine', 90, 50, 0.35, 0.18 * this.dist(pos));
     if (!ok) this.noise(0.45, 'bandpass', 400, 1500, 0.3, 0.8, 0.03);
   }
 
-  /** A burning thing in flight (fireball, meteor, tornado). */
+  /** A burning thing in flight (fireball, tornado): a roar with crackle on top. */
   fireLoop(pos: THREE.Vector3, gain = 0.8): LoopHandle {
-    return this.loop('fire_loop', { pos, gain, reverb: 0.2 });
+    const roar = this.loop('fire_loop', { pos, gain, reverb: 0.2 });
+    const crackle = this.loop('fire_crackle_loop', { pos, gain: gain * 0.6, rate: 1.1, reverb: 0.15 });
+    return {
+      get alive() {
+        return roar.alive;
+      },
+      setGain: (g, t) => (roar.setGain(g, t), crackle.setGain(g * 0.6, t)),
+      setRate: (r, t) => (roar.setRate(r, t), crackle.setRate(r * 1.1, t)),
+      setPos: (p) => (roar.setPos(p), crackle.setPos(p)),
+      stop: (f) => (roar.stop(f), crackle.stop(f)),
+    };
   }
 
   explosion(pos?: THREE.Vector3 | null, scale = 1) {
     const big = scale > 1.3;
     const ok = this.play(big ? 'explosion_big' : 'explosion', { pos, gain: Math.min(1.5, 0.95 + scale * 0.2), rate: big ? 0.9 : 1 / Math.sqrt(Math.max(0.6, scale)), reverb: 0.55 });
     if (big) this.play('explosion', { pos, gain: 1, rate: 0.75, reverb: 0.5 });
+    // Low end first: the weight of a blast is below 120 Hz.
+    this.play('explosion_sub', { pos, gain: 1.1, rate: 0.9 / Math.sqrt(Math.max(0.7, scale)), reverb: 0.25 });
     this.play('thump_deep', { pos, gain: 0.9, rate: 0.9, reverb: 0.3 });
     this.play('fire_whoosh', { pos, gain: 0.5, rate: 0.6, delay: 0.05, reverb: 0.5 });
     this.play('debris_rattle', { pos, gain: 0.5, delay: 0.3 + Math.random() * 0.15, reverb: 0.3 });
@@ -509,8 +560,10 @@ export class Sfx {
   }
 
   frost(pos?: THREE.Vector3 | null) {
-    const ok = this.play('frost_wind', { pos, gain: 0.8, reverb: 0.4 });
+    const ok = this.play('frost_wind', { pos, gain: 0.8, reverb: 0.4, duration: 1.7, offset: Math.random() * 6 });
     this.play('ice_shimmer', { pos, gain: 0.6, reverb: 0.6 });
+    // Crystalline sparkle on top: small bells, pitched up, a few milliseconds apart.
+    for (let i = 0; i < 4; i++) this.play('rune_chime_2', { pos, gain: 0.22, rate: 1.7 + i * 0.28, rateVar: 0.03, delay: i * 0.07, reverb: 0.7 });
     this.play('ice_crack', { pos, gain: 0.5, delay: 0.25, rateVar: 0.12, reverb: 0.5 });
     this.play('magic_whoosh', { pos, gain: 0.35, rate: 1.6 });
     if (!ok) this.noise(0.9, 'highpass', 3000, 9000, 0.18, 0.5, 0.05);
@@ -531,13 +584,17 @@ export class Sfx {
 
   /** Rune circles forming in the sky: a rising drone and three chimes. */
   meteorCall(pos: THREE.Vector3) {
-    this.play('choir_drone', { pos, gain: 1, reverb: 0.7, rate: 0.9 });
-    for (let i = 0; i < 3; i++) this.play('rune_chime', { pos, gain: 0.7, delay: 0.1 + i * 0.42, rate: 0.75 + i * 0.19, rateVar: 0.01, reverb: 0.7 });
+    // Two voices a fifth apart, then three bells rising as the circles open.
+    this.play('choir_drone', { pos, gain: 0.9, reverb: 0.8, rate: 1, rateVar: 0, duration: 2.4 });
+    this.play('choir_drone_2', { pos, gain: 0.8, reverb: 0.8, rate: 1.5, rateVar: 0, duration: 2.4 });
+    this.play('suction', { pos, gain: 0.6, reverb: 0.5, rate: 1.9 });
+    for (let i = 0; i < 4; i++) this.play('rune_chime_3', { pos, gain: 0.6, delay: 0.05 + i * 0.22, rate: 0.7 + i * 0.17, rateVar: 0.01, reverb: 0.7 });
     this.tone('sine', 55, 110, 1.7, 0.2 * this.dist(pos));
   }
 
   meteorFall(pos: THREE.Vector3) {
-    this.play('meteor_whoosh', { pos, gain: 1, reverb: 0.4 });
+    this.play('meteor_whoosh', { pos, gain: 1, reverb: 0.4, rate: 1.6 });
+    this.play('meteor_whistle', { pos, gain: 0.5, rate: 2.2, reverb: 0.4 });
     this.play('fire_whoosh', { pos, gain: 0.7, rate: 0.55 });
   }
 
@@ -551,12 +608,15 @@ export class Sfx {
   /** Black hole: a sub-bass hum that climbs while it feeds. Returns the loop to move and stop. */
   singularityHum(pos: THREE.Vector3): LoopHandle {
     this.play('suction', { pos, gain: 0.9, reverb: 0.4 });
-    return this.loop('drone_low', { pos, gain: 1, rate: 0.7, reverb: 0.4 });
+    this.play('magic_whoosh_3', { pos, gain: 0.5, rate: 0.6, reverb: 0.5 });
+    return this.loop('drone_low', { pos, gain: 1.3, rate: 0.7, reverb: 0.4 });
   }
 
   singularityCollapse(pos: THREE.Vector3) {
-    this.play('suction', { pos, gain: 0.9, rate: 1.6, reverb: 0.3 });
+    this.play('suction_2', { pos, gain: 0.9, rate: 2.2, reverb: 0.3 });
     this.play('thump_deep', { pos, gain: 1.3, rate: 0.7, delay: 0.3, reverb: 0.6 });
+    this.play('explosion_sub', { pos, gain: 1.2, rate: 0.7, delay: 0.3, reverb: 0.4 });
+    this.play('explosion', { pos, gain: 0.7, rate: 0.7, delay: 0.32, reverb: 0.6 });
     this.tone('sine', 150, 24, 0.9, 0.8 * this.dist(pos), 0.28);
   }
 
@@ -578,7 +638,8 @@ export class Sfx {
   // ------------------------------------------------------------------ monsters
 
   monsterStep(pos: THREE.Vector3) {
-    this.play('stomp', { pos, gain: 0.9, rateVar: 0.12, reverb: 0.3 });
+    // The low-pass takes the metal out of the heavier takes: stone on earth.
+    this.play('stomp', { pos, gain: 1.1, rateVar: 0.12, reverb: 0.3, lowpass: 520, rate: 0.85 });
   }
   monsterGrowl(kind: string, pos: THREE.Vector3) {
     if (kind === 'wisp') this.play('wisp', { pos, gain: 0.5, rateVar: 0.2, reverb: 0.5 });

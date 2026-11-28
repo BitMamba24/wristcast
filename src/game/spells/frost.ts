@@ -35,7 +35,7 @@ export class Frost implements Spell {
     const wave = new FrostWave(aim.origin.clone(), dir.normalize(), range, angle);
     ctx.scene.add(wave.mesh);
     this.waves.push({ wave, done: new Set(), last: 0, power });
-    ctx.sfx.frost();
+    ctx.sfx.frost(aim.origin);
     ctx.stats.freezes++;
   }
 
@@ -65,6 +65,7 @@ export class Frost implements Spell {
         if (p.frozen || w.done.has(p) || p.dieAt < Infinity || !inCone(p.mesh.position, p.radius)) continue;
         w.done.add(p);
         d0.freeze(p);
+        ctx.sfx.freezeHit(p.mesh.position);
         ice.emit({ count: 5, pos: p.mesh.position, spread: p.radius, color: '#ffffff', color2: '#9fe0ff', intensity: 3, size: 0.22, life: 1.0, speed: 0.6 });
         if (Math.random() < 0.3) mist.emit({ count: 1, pos: p.mesh.position, spread: p.radius, color: '#e6f6ff', size: p.radius * 2, life: 2.2, speed: 0.2, grow: 1.2 });
       }

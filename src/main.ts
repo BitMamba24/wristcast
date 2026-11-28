@@ -440,7 +440,7 @@ window.__wristcast = {
     handRigged: game.hand.rigged,
     handLoadError: game.hand.loadError,
     textures: sharedUniforms.uTexOn.value === 1,
-    audio: { ready: game.sfx.ready, loaded: game.sfx.loaded, total: game.sfx.total, muted: game.sfx.muted, volume: game.sfx.volume },
+    audio: { ready: game.sfx.ready, loaded: game.sfx.loaded, total: game.sfx.total, muted: game.sfx.muted, volume: game.sfx.volume, played: game.sfx.played },
     tracker: tracker ? { frames: tracker.frames, delegate: tracker.delegate, detectMs: tracker.detectMs, hand: !!tracker.latest } : null,
   }),
   /** Feed a synthetic hand pose into the real gesture pipeline (cx, cy: image coords 0..1). */
@@ -496,6 +496,8 @@ window.__wristcast = {
   god: (on: boolean) => {
     game.player.invulnerable = on;
   },
+  /** Loudest output sample since the last call (after the limiter). */
+  audioPeak: () => game.sfx.takePeak(),
   grassAt: (x: number, z: number) => game.env.grassState.at(x, z),
   groundError: () => {
     // Physics ground vs the heightmap at the player's feet (should be ~0 when standing).

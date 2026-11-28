@@ -512,7 +512,7 @@ export class Game implements SpellContext {
     this.sfx.setListener(this.camera.position, new THREE.Vector3(f.x, f.y, f.z));
     if (this.frameNo % 20 === 0) {
       const water = 1 - smooth(3, 45, Math.min(riverDistance(pl.pos.x, pl.pos.z), lakeDistance(pl.pos.x, pl.pos.z)));
-      this.sfx.setAmbience(water, pl.speed, pl.pos.y);
+      this.sfx.setAmbience(water, pl.speed, pl.pos.y, this.env.grassState.at(pl.pos.x, pl.pos.z).heat);
     }
     // Render-only: blend moving pieces between the last two physics steps.
     const alpha = Math.min(1, this.accumulator * 60);

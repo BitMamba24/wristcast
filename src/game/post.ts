@@ -72,8 +72,8 @@ export class PostFX {
     this.gtao = new GTAOPass(scene, camera, 2, 2);
     this.gtao.output = GTAOPass.OUTPUT.Default;
     this.gtao.blendIntensity = 0.85;
-    this.gtao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.6, thickness: 1.2, scale: 1, samples: 12, distanceFallOff: 1 });
-    this.gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
+    this.gtao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.6, thickness: 1.2, scale: 1, samples: 8, distanceFallOff: 1 });
+    this.gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 8 });
     // GTAO draws the scene again with one override material, which ignores transparency
     // and alpha cut-outs. Keep sprites, particles, additive effects and leaf cards out of
     // that pass, or they cast square dark halos.

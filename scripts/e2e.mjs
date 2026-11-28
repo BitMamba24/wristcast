@@ -527,6 +527,27 @@ check(s.errors.length === 0, `no errors inside the game loop (${s.errors.length}
 // ------------------------------------------------------------------ sound
 s = await until((st) => st.audio.total > 0 && st.audio.loaded === st.audio.total, 15000, 300);
 check(s.audio.ready && s.audio.total >= 60 && s.audio.loaded === s.audio.total, `sound engine is running with all samples decoded (${s.audio.loaded}/${s.audio.total})`);
+// Sound really comes out, and the limiter keeps it from clipping: a meteor on the doorstep.
+await recenter();
+await w('teleport', ...SPOT);
+await sleep(2500);
+await w('audioPeak'); // start a fresh measuring window
+await sleep(1500);
+const quiet = await w('audioPeak');
+const played0 = (await state()).audio.played;
+await page.keyboard.press('Digit4');
+await page.evaluate(() => (window.__wristcast.game.player.view.pitch = -0.3));
+await page.mouse.down();
+await sleep(1200);
+await page.mouse.up();
+await sleep(3200);
+const loud = await w('audioPeak');
+s = await state();
+check(s.audio.played > played0 + 8, `spells play layered samples (${s.audio.played - played0} sounds for one meteor)`);
+check(loud > 0.2 && loud <= 1.0, `sound reaches the output and stays under full scale (ambience peak ${quiet.toFixed(3)}, meteor peak ${loud.toFixed(3)})`);
+check(quiet > 0.002 && quiet < loud * 0.6, 'ambience (wind, birds) plays quietly under the spells');
+await page.keyboard.press('KeyR');
+await w('clearMonsters');
 await page.keyboard.press('KeyM');
 check((await state()).audio.muted === true && (await page.textContent('#sound')) === 'Sound off', 'M mutes');
 await page.keyboard.press('KeyM');

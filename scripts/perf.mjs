@@ -1,9 +1,9 @@
-// Frame-time measurement in a visible (headed) Chromium window: idle, and the heaviest case
-// (freeze a house, then a fireball into it). Optional: no stored quality, to see what the
-// first-run auto pick settles on.
+// Frame-time measurement in a visible (headed) Chromium window: standing in the meadow, then
+// a heavy fight (12 monsters hunting the player while frost, a fire tornado, a meteor, a
+// singularity and fireballs go off next to the village). Optional: no stored quality, to see
+// what the first-run auto pick settles on.
 //
-// Usage: node scripts/perf.mjs <url> [--quality high|medium|low|auto] [--dpr 2] [--runs 3]
-
+// Usage: node scripts/perf.mjs <url> [--quality high|medium|low|auto] [--dpr 2] [--runs 1]
 import { chromium } from 'playwright-core';
 
 const args = process.argv.slice(2);
@@ -19,28 +19,34 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const stats = (ft) => {
   const s = [...ft].sort((a, b) => a - b);
   const q = (x) => Math.round(s[Math.min(s.length - 1, Math.floor(s.length * x))] * 10) / 10;
-  return { p50: q(0.5), p95: q(0.95), max: q(1), fps: Math.round(1000 / q(0.5)) };
+  const mean = ft.reduce((a, b) => a + b, 0) / ft.length;
+  return { p50: q(0.5), p95: q(0.95), p99: q(0.99), max: q(1), fps: Math.round(1000 / q(0.5)), meanFps: Math.round(1000 / mean), over16ms: `${Math.round((ft.filter((x) => x > 17.5).length / ft.length) * 1000) / 10}%` };
 };
 
 for (let run = 1; run <= runs; run++) {
-  const browser = await chromium.launch({ headless: false, args: ['--ignore-gpu-blocklist', '--use-angle=metal', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'] });
+  const browser = await chromium.launch({ headless: false, args: ['--ignore-gpu-blocklist', '--use-angle=metal', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--autoplay-policy=no-user-gesture-required'] });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: dpr });
   if (quality !== 'auto') await page.addInitScript((q) => localStorage.setItem('wristcast.quality', q), quality);
   await page.goto(url, { waitUntil: 'load' });
   await page.evaluate(() => window.__wristcast.ready());
   await page.click('#btn-mouse');
-  const frames = (n) =>
-    page.evaluate((n) => new Promise((res) => {
-      const ft = [];
-      let last = performance.now();
-      const tick = (t) => {
-        ft.push(t - last);
-        last = t;
-        if (ft.length < n) requestAnimationFrame(tick);
-        else res(ft.slice(3));
-      };
-      requestAnimationFrame(tick);
-    }), n);
+  const w = (fn, ...a) => page.evaluate(([f, a]) => window.__wristcast[f](...a), [fn, a]);
+  /** Records every frame time until stopped. */
+  const record = () => page.evaluate(() => {
+    window.__ft = [];
+    window.__rec = true;
+    let last = performance.now();
+    const tick = (t) => {
+      window.__ft.push(t - last);
+      last = t;
+      if (window.__rec) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  const stop = () => page.evaluate(() => {
+    window.__rec = false;
+    return window.__ft.slice(3);
+  });
   if (quality === 'auto') {
     await sleep(9000);
     const s = await page.evaluate(() => window.__wristcast.state());
@@ -48,22 +54,45 @@ for (let run = 1; run <= runs; run++) {
     await browser.close();
     continue;
   }
+  await page.mouse.click(720, 450);
   await sleep(3000);
-  const idle = stats(await frames(300));
-  // Heaviest case: freeze the long house, then throw a fireball into it.
-  await page.keyboard.press('3');
-  let b = await page.evaluate(() => window.__wristcast.building('Long house'));
-  await page.mouse.move(b.x, b.y);
-  await page.mouse.down();
-  await sleep(900);
-  await page.mouse.up();
-  await sleep(1500);
-  await page.keyboard.press('2');
-  b = await page.evaluate(() => window.__wristcast.building('Long house'));
-  const heavyP = frames(360);
-  await page.mouse.click(b.x, b.y);
-  const heavy = stats(await heavyP);
+  await record();
+  await sleep(3000);
+  const idle = stats(await stop());
+
+  // The heavy fight.
+  await w('clearMonsters');
+  await w('god', true);
+  await w('teleport', 0, 24, 0);
+  for (const [k, d, s] of [['golem', 16, -5], ['golem', 20, 6], ['shaman', 24, 0], ['shaman', 22, -10], ['wisp', 10, 3], ['wisp', 11, -2], ['wisp', 13, 6], ['wisp', 9, -6], ['wisp', 14, 0], ['wisp', 12, 9], ['wisp', 15, -9], ['wisp', 16, 3]]) await w('spawn', k, d, s, true);
+  await sleep(500);
+  await record();
+  const cast = async (key, building, holdMs) => {
+    await page.keyboard.press(key);
+    await w('lookAtBuilding', building, 0.4);
+    if (holdMs) {
+      await page.mouse.down();
+      await sleep(holdMs);
+      await page.mouse.up();
+    } else await page.mouse.click(720, 450);
+  };
+  await cast('Digit3', 'Cottage', 900);
+  await sleep(500);
+  await cast('Digit6', 'Cottage');
+  await sleep(400);
+  await cast('Digit4', 'Tower', 1100);
+  await sleep(300);
+  await cast('Digit5', 'Blue cottage', 900);
+  await page.keyboard.press('Digit2');
+  for (const b of ['Cottage', 'Green cottage', 'Tower', 'Long house', 'Cottage', 'Blue cottage']) {
+    await w('lookAtBuilding', b, 0.4);
+    await page.mouse.click(720, 450);
+    await sleep(420);
+  }
+  await cast('Digit1', 'Tower');
+  await sleep(3500);
+  const fight = stats(await stop());
   const s = await page.evaluate(() => window.__wristcast.state());
-  console.log(JSON.stringify({ run, quality: s.quality, dpr, idleMs: idle, explosionMs: heavy, shatters: s.shatters, pieces: s.pieces }));
+  console.log(JSON.stringify({ run, quality: s.quality, dpr, renderer: s.renderer, idleMs: idle, fightMs: fight, pieces: s.pieces, monstersLeft: s.monsters.total, kills: s.kills, explosions: s.explosions, debris: s.debris, cpuMs: s.cpuMs }));
   await browser.close();
 }

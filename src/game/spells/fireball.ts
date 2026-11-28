@@ -5,8 +5,10 @@ import * as THREE from 'three';
 import { makeFireballMesh } from '../effects';
 import { blast, warmBlast } from './explosion';
 import type { Aim, Spell, SpellContext } from './types';
+import type { LoopHandle } from '../audio';
 
 interface Ball {
+  sound: LoopHandle | null;
   mesh: THREE.Group;
   vel: THREE.Vector3;
   age: number;
@@ -40,8 +42,10 @@ export class Fireball implements Spell {
     // Fly from the staff toward the aimed point, not parallel to the eye ray.
     const dir = aim.point.clone().sub(aim.origin);
     if (dir.lengthSq() < 4) dir.copy(aim.dir);
-    this.balls.push({ mesh, vel: dir.normalize().multiplyScalar(SPEED), age: 0, traveled: 0 });
-    ctx.sfx.fireLaunch();
+    // Only the newest two roar: more overlapping loops is just noise.
+    const sound = this.balls.filter((b) => b.sound).length < 2 ? ctx.sfx.fireLoop(aim.origin, 0.7) : null;
+    this.balls.push({ sound, mesh, vel: dir.normalize().multiplyScalar(SPEED), age: 0, traveled: 0 });
+    ctx.sfx.fireLaunch(aim.origin);
     ctx.stats.fireballs++;
   }
 
@@ -76,6 +80,7 @@ export class Fireball implements Spell {
         }
       }
       f.mesh.position.add(step);
+      f.sound?.setPos(f.mesh.position);
       f.traveled += len;
       const gp = f.mesh.position;
       if (!at && gp.y < ctx.groundHeight(gp.x, gp.z) + 0.2) at = gp.clone();
@@ -85,6 +90,7 @@ export class Fireball implements Spell {
       if (Math.random() < 0.5) smoke.emit({ count: 1, pos: gp, spread: 0.2, color: '#5a5048', color2: '#7a7066', size: 0.6, life: 1.2, speed: 0.3, grow: 2.5, gravity: -0.5 });
       if (at || f.traveled > 220 || f.age > 7) {
         ctx.scene.remove(f.mesh);
+        f.sound?.stop(0.15);
         this.pool.push(f.mesh);
         this.balls.splice(i, 1);
         if (at) blast(ctx, at, { radius: 6.5, damage: 48, burn: 5, ejecta: 3 });
@@ -95,6 +101,7 @@ export class Fireball implements Spell {
   reset(ctx: SpellContext) {
     for (const f of this.balls) {
       ctx.scene.remove(f.mesh);
+      f.sound?.stop(0.1);
       this.pool.push(f.mesh);
     }
     this.balls = [];

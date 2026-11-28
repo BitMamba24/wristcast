@@ -738,7 +738,7 @@ function campList(): Camp[] {
   const site = (n: string) => SITES.find((s) => s.name === n)!;
   const at = (s: { x: number; z: number }, spawn: [MonsterKind, number][]): Camp => ({ x: s.x, z: s.z, spawn, refill: 0 });
   return [
-    at({ x: 30, z: 52 }, [['wisp', 4]]),
+    at({ x: 42, z: 64 }, [['wisp', 4]]),
     at({ x: -40, z: -42 }, [['golem', 1]]),
     at({ x: 44, z: -36 }, [['shaman', 1], ['wisp', 2]]),
     at(site('Golem quarry'), [['golem', 2], ['shaman', 1]]),
