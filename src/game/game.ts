@@ -537,7 +537,10 @@ export class Game implements SpellContext {
     const pl = this.player;
 
     // The hand near a screen edge turns the view (webcam play).
-    if (this.handAiming && !pl.dead) {
+    // Not while a two-hand spell is held: hands raised over the head sit at the top edge of
+    // the picture, and would tip the view up at the sky for the whole charge.
+    const twoHeld = bareHands(this.spell) === 2 && (this.charging === 'hand' || this.handsRaised || this.handsTogether);
+    if (this.handAiming && !pl.dead && !twoHeld) {
       const turn = edgeTurn(this.aimNdc.x, this.aimNdc.y);
       pl.view.yaw += turn.yaw * dt;
       pl.view.pitch = clampPitch(pl.view.pitch + turn.pitch * dt);

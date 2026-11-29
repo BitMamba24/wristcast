@@ -604,9 +604,11 @@ const holdBoth = async (ms, cy) => {
 await holdBoth(700, 0.62);
 s = await state();
 check(s.spell === 'star' && !s.handsRaised && !s.action.startsWith('Charging'), `two hands held low do not gather the star (${s.action})`);
+const beforeRaise = (await state()).player;
 await holdBoth(1500, 0.26);
 s = await state();
 check(s.handsRaised && s.action.startsWith('Charging') && s.hands.shown === 2, `both hands raised gather the star (${s.action})`);
+check(Math.abs(s.player.pitch - beforeRaise.pitch) < 0.02 && Math.abs(s.player.yaw - beforeRaise.yaw) < 0.02, `hands at the top of the picture do not tip the view while the star is gathered (pitch ${beforeRaise.pitch} -> ${s.player.pitch})`);
 await holdBoth(500, 0.62);
 s = await state();
 check(s.stars === two0 + 1, `lowering the hands throws it (${s.stars})`);
@@ -778,6 +780,21 @@ check((await page.textContent('#dev .slot[data-slot="growth.cast"] .file')).incl
 await page.setInputFiles('#dev input[type=file][data-slot="meteor.impact"]', { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
 await sleep(300);
 check(!(await state()).dev.sounds.includes('meteor.impact'), 'a file of the wrong type is refused');
+// A loop slot loops the custom file: the tornado's wind.
+await page.setInputFiles('#dev input[type=file][data-slot="tornado.cast"]', { name: 'wind.wav', mimeType: 'audio/wav', buffer: testWav });
+s = await until((st) => st.dev.live.includes('tornado.cast'), 5000, 100);
+await w('audioPeak');
+plays0 = s.audio.overridePlays;
+await page.click('#dev button[data-play="tornado.cast"]');
+await sleep(1500);
+devPeak = await w('audioPeak');
+s = await state();
+check(s.audio.overridePlays === plays0 + 1 && devPeak > 0.15, `a custom file in a loop slot plays, once, as the loop (${s.audio.overridePlays - plays0} start, peak ${devPeak.toFixed(3)})`);
+await sleep(300);
+await w('audioPeak');
+await sleep(500);
+check((await w('audioPeak')) > 0.1, 'and it is still sounding two seconds later (0.4 s file, looped)');
+await page.click('#dev button[data-reset="tornado.cast"]');
 // Volume and name.
 await page.evaluate(() => { const r = document.querySelector('#dev input[data-volume="growth.cast"]'); r.value = '1.5'; r.dispatchEvent(new Event('input', { bubbles: true })); });
 await page.fill('#dev input[data-name="growth"]', '  Green   Thumb ');
