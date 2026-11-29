@@ -10,6 +10,8 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { AI_CONFIG, newBrain, think, type AIState, type Brain, type MonsterKind } from './monsterAI';
 import { Shockwave } from './effects';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { addOutline, outlineMaterial } from './toon';
 import type { DamageKind, DebrisApi, GrassApi, SpellParticles, SpellTarget } from './spells/types';
 import type { Player } from './player';
 import { SPAWN, WALK_LIMIT } from './world/heightmap';
@@ -51,80 +53,114 @@ interface MonsterUniforms {
   uDissolve: { value: number };
 }
 
-/** Lit material with a hit flash, an icy coat and a noise dissolve (uniforms per monster). */
-function monsterMaterial(color: THREE.ColorRepresentation, u: MonsterUniforms, opts: { rough?: number; flat?: boolean; emissive?: THREE.ColorRepresentation; double?: boolean } = {}) {
-  const m = new THREE.MeshStandardMaterial({
-    color, roughness: opts.rough ?? 0.92, metalness: 0, flatShading: opts.flat ?? true,
-    emissive: new THREE.Color(opts.emissive ?? '#000000'), side: opts.double ? THREE.DoubleSide : THREE.FrontSide,
-  });
+interface MonsterLook {
+  /** 0..1: how much moss grows on the upward faces. */
+  moss?: number;
+  /** 0..1: glowing veins in the stone. */
+  veins?: number;
+  rough?: number;
+}
+
+/**
+ * Rounded, painted stone with moss and tiny flowers on whatever faces up and veins of light
+ * in the cracks, plus a hit flash and a noise dissolve (uniforms per monster).
+ */
+function monsterMaterial(color: THREE.ColorRepresentation, u: MonsterUniforms, look: MonsterLook = {}) {
+  const m = new THREE.MeshStandardMaterial({ color, roughness: look.rough ?? 0.95, metalness: 0 });
+  const own = { uMoss: { value: look.moss ?? 0.8 }, uVeins: { value: look.veins ?? 0.3 }, uTime: timeUniform };
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, u);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObj;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position;');
+    Object.assign(sh.uniforms, u, own);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vObj; varying float vUpN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position; vUpN = normalize(mat3(modelMatrix) * normal).y;');
     sh.fragmentShader = sh.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
-        uniform float uFlash, uFrost, uDissolve; varying vec3 vObj;
+        uniform float uFlash, uFrost, uDissolve, uMoss, uVeins, uTime; varying vec3 vObj; varying float vUpN;
         float mHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
         float mNoise(vec3 p) {
           vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(mix(mHash(i), mHash(i + vec3(1,0,0)), f.x), mix(mHash(i + vec3(0,1,0)), mHash(i + vec3(1,1,0)), f.x), f.y),
                      mix(mix(mHash(i + vec3(0,0,1)), mHash(i + vec3(1,0,1)), f.x), mix(mHash(i + vec3(0,1,1)), mHash(i + vec3(1,1,1)), f.x), f.y), f.z);
-        }`,
+        }
+        float mVein = 0.0;`,
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
         float dn = mNoise(vObj * 4.2) * 0.7 + mNoise(vObj * 11.0) * 0.3;
         if (uDissolve > 0.001 && dn < uDissolve) discard;
-        diffuseColor.rgb *= 0.86 + 0.28 * mNoise(vObj * 6.0);
+        // Painted stone: broad soft patches, no speckle.
+        diffuseColor.rgb *= 0.9 + 0.2 * smoothstep(0.35, 0.65, mNoise(vObj * 2.2));
+        // Moss on everything that faces up, with a ragged edge and tiny flowers in it.
+        float mossN = mNoise(vObj * 3.1) * 0.65 + mNoise(vObj * 9.0) * 0.35;
+        float moss = smoothstep(0.3, 0.38, vUpN + (mossN - 0.5) * 1.1) * uMoss;
+        vec3 mossCol = mix(vec3(0.17, 0.52, 0.13), vec3(0.42, 0.74, 0.18), smoothstep(0.4, 0.6, mNoise(vObj * 5.0 + 2.0)));
+        diffuseColor.rgb = mix(diffuseColor.rgb, mossCol, moss);
+        vec3 cell = floor(vObj * 9.0);
+        float fl = step(0.9, mHash(cell)) * smoothstep(0.42, 0.2, length(fract(vObj * 9.0) - 0.5)) * step(0.6, moss);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(1.0, 0.5, 0.78), vec3(1.0, 0.97, 0.7), step(0.5, mHash(cell + 3.0))), fl);
+        // Veins of light in the cracks of the bare stone.
+        mVein = smoothstep(0.014, 0.004, abs(mNoise(vObj * 2.6 + 7.0) - 0.5)) * smoothstep(0.45, 0.6, mNoise(vObj * 1.3 + 2.0)) * uVeins * (1.0 - moss);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.84, 1.0), uFrost * 0.82);`,
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         // A little self-light, so a monster with the sun behind it is not a black shape.
-        totalEmissiveRadiance += diffuseColor.rgb * 0.2;
+        totalEmissiveRadiance += diffuseColor.rgb * 0.16;
+        totalEmissiveRadiance += vec3(0.25, 1.5, 1.05) * mVein * (0.75 + 0.25 * sin(uTime * 2.0 + vObj.y * 3.0));
         totalEmissiveRadiance += vec3(1.6, 1.5, 1.4) * uFlash;
         totalEmissiveRadiance += vec3(0.2, 0.5, 0.9) * uFrost * (0.15 + pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.5));
         if (uDissolve > 0.001) totalEmissiveRadiance += vec3(0.7, 3.2, 1.4) * smoothstep(uDissolve + 0.1, uDissolve, dn);`,
       );
   };
-  m.customProgramCacheKey = () => 'monster';
+  m.customProgramCacheKey = () => 'monster2';
   return m;
 }
+/** Seconds, for the pulse of the veins (set by the manager every frame). */
+const timeUniform = { value: 0 };
 
 function glowMaterial(r: number, g: number, b: number) {
   return new THREE.MeshBasicMaterial({ color: new THREE.Color(r, g, b), fog: false });
 }
 
 const geoCache = new Map<string, THREE.BufferGeometry>();
-/** A lumpy boulder (jittered icosahedron). */
-function rock(seed: number, sx: number, sy: number, sz: number, detail = 1) {
-  const key = `rock${seed},${sx},${sy},${sz},${detail}`;
-  let g = geoCache.get(key);
-  if (g) return g;
-  g = new THREE.IcosahedronGeometry(1, detail);
-  const gp = g.getAttribute('position') as THREE.BufferAttribute;
-  for (let i = 0; i < gp.count; i++) {
-    const x = gp.getX(i), y = gp.getY(i), z = gp.getZ(i);
-    const h = Math.sin(x * 12.9898 * (seed + 1) + y * 78.233 + z * 37.719 * seed) * 43758.5453;
-    const k = 0.82 + 0.34 * (h - Math.floor(h));
-    gp.setXYZ(i, x * k * sx, y * k * sy, z * k * sz);
-  }
-  g.computeVertexNormals();
-  geoCache.set(key, g);
-  return g;
-}
 function cached<T extends THREE.BufferGeometry>(key: string, make: () => T): T {
   let g = geoCache.get(key) as T | undefined;
   if (!g) geoCache.set(key, (g = make()));
   return g;
 }
+/** A river-worn boulder: a smooth ball with a few big soft lumps, never a facet. */
+function rock(seed: number, sx: number, sy: number, sz: number, detail = 4) {
+  return cached(`rock${seed},${sx},${sy},${sz},${detail}`, () => {
+    const g = new THREE.IcosahedronGeometry(1, detail);
+    const gp = g.getAttribute('position') as THREE.BufferAttribute;
+    const gn = g.getAttribute('normal') as THREE.BufferAttribute;
+    const f = (x: number, y: number, z: number) => {
+      const a = Math.sin(x * 2.1 + seed * 1.7) * Math.cos(y * 1.9 + seed) + Math.sin(z * 2.3 - seed * 0.6) * Math.cos(x * 1.3 + y * 1.1);
+      const b = Math.sin(x * 4.7 + y * 3.9 + seed * 2.3) * Math.sin(z * 4.3 - seed);
+      return 1 + 0.085 * a + 0.03 * b;
+    };
+    for (let i = 0; i < gp.count; i++) {
+      const x = gp.getX(i), y = gp.getY(i), z = gp.getZ(i);
+      const k = f(x, y, z);
+      gp.setXYZ(i, x * k * sx, y * k * sy, z * k * sz);
+      // Normal of the ellipsoid: close enough under such gentle lumps, and always smooth.
+      const nx = x / sx, ny = y / sy, nz = z / sz;
+      const l = Math.hypot(nx, ny, nz) || 1;
+      gn.setXYZ(i, nx / l, ny / l, nz / l);
+    }
+    g.deleteAttribute('uv');
+    g.computeBoundingSphere();
+    return g;
+  });
+}
 
 interface Rig {
   group: THREE.Group;
-  mats: THREE.MeshStandardMaterial[];
+  mats: THREE.Material[];
   u: MonsterUniforms;
   /** Named pivots the animation moves. */
   parts: Record<string, THREE.Object3D>;
@@ -132,8 +168,11 @@ interface Rig {
   glows: THREE.Object3D[];
 }
 
-const EYE_GREEN = glowMaterial(1.2, 4.2, 1.6);
-const CRYSTAL = glowMaterial(0.5, 2.4, 1.6);
+const EYE_GLOW = glowMaterial(1.4, 4.6, 2.4);
+const CORE_GLOW = glowMaterial(0.9, 3.6, 2.6);
+const CORE_WHITE = glowMaterial(3.2, 4.2, 3.6);
+const PETALS = [glowMaterial(1.0, 0.5, 0.78), glowMaterial(1.0, 0.95, 0.62), glowMaterial(0.98, 0.98, 1.0)];
+const INK_MAT = outlineMaterial({ width: 0.0026, min: 3, far: 400 });
 
 function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, shadow = true) {
   const m = new THREE.Mesh(geo, mat);
@@ -143,69 +182,149 @@ function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 
   return m;
 }
 
+/** A small flower: a stem, five round petals and a heart. */
+function flowerGeo() {
+  return cached('petals', () => {
+    const parts: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      const p = new THREE.SphereGeometry(0.055, 7, 5);
+      p.scale(1, 0.35, 0.75);
+      p.translate(0.06, 0, 0);
+      p.rotateY(a);
+      parts.push(p);
+    }
+    const g = mergeGeometries(parts)!;
+    g.translate(0, 0.16, 0);
+    return g;
+  });
+}
+function stemGeo() {
+  return cached('stem', () => {
+    const g = new THREE.CylinderGeometry(0.008, 0.012, 0.16, 5);
+    g.translate(0, 0.08, 0);
+    return g;
+  });
+}
+function tuftGeo() {
+  return cached('tuft', () => {
+    // A clump of round leaves, like the bushes of the valley.
+    const parts: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 4; i++) {
+      const a = i * 1.7;
+      const p = new THREE.IcosahedronGeometry(i === 0 ? 0.2 : 0.14, 2);
+      p.translate(i === 0 ? 0 : Math.cos(a) * 0.14, i === 0 ? 0.12 : 0.07, i === 0 ? 0 : Math.sin(a) * 0.14);
+      parts.push(p);
+    }
+    const g = mergeGeometries(parts)!;
+    g.deleteAttribute('uv');
+    return g;
+  });
+}
+
 function buildGolem(): Rig {
   const u: MonsterUniforms = { uFlash: { value: 0 }, uFrost: { value: 0 }, uDissolve: { value: 0 } };
-  const stone = monsterMaterial('#a39f92', u);
-  const dark = monsterMaterial('#7d786c', u);
-  const moss = monsterMaterial('#5f9a34', u, { rough: 1 });
+  const stone = monsterMaterial('#bdb7ab', u, { moss: 0.9, veins: 0.5 });
+  const pale = monsterMaterial('#d2ccbf', u, { moss: 0.55, veins: 0.25 });
+  const dark = monsterMaterial('#8e8a86', u, { moss: 0.3, veins: 0.7 });
+  const leaf = monsterMaterial('#4fae3a', u, { moss: 0, veins: 0, rough: 1 });
+  const stemMat = monsterMaterial('#3c8a30', u, { moss: 0, veins: 0 });
   const group = new THREE.Group();
   const body = new THREE.Group();
   body.position.y = 1.55;
   group.add(body);
-  // Torso: a big boulder leaning forward, with a mossy back and shoulders.
-  const torso = mesh(rock(3, 1.25, 1.1, 0.95), stone, 0, 0.75, 0);
-  torso.rotation.x = 0.22;
-  const belly = mesh(rock(5, 0.95, 0.7, 0.8), dark, 0, 0.0, 0.05);
-  const back = mesh(rock(7, 1.2, 0.5, 0.75), moss, 0, 1.35, -0.3);
-  back.rotation.x = -0.35;
-  const sprouts = new THREE.Group();
-  const sproutGeo = cached('sprout', () => new THREE.ConeGeometry(0.07, 0.5, 5));
-  const capGeo = cached('cap', () => new THREE.SphereGeometry(0.16, 7, 4, 0, Math.PI * 2, 0, Math.PI / 2));
+  const inked: THREE.Mesh[] = [];
+  const part = (geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0) => {
+    const m = mesh(geo, mat, x, y, z);
+    inked.push(m);
+    return m;
+  };
+  /** Moss tufts and flowers growing out of a stone, on its upper side. */
+  const garden = (on: THREE.Object3D, spots: [number, number, number, number][], flowers = true) => {
+    spots.forEach(([x, y, z, k], i) => {
+      const t = mesh(tuftGeo(), leaf, x, y, z, false);
+      t.scale.setScalar(k);
+      t.rotation.y = i * 2.1;
+      inked.push(t);
+      on.add(t);
+      if (!flowers) return;
+      for (let f = 0; f < 2; f++) {
+        const a = i * 1.9 + f * 2.7;
+        const fx = x + Math.cos(a) * 0.2 * k, fz = z + Math.sin(a) * 0.2 * k;
+        const st = mesh(stemGeo(), stemMat, fx, y + 0.05 * k, fz, false);
+        const pt = mesh(flowerGeo(), PETALS[(i + f) % 3], fx, y + 0.05 * k, fz, false);
+        st.scale.setScalar(1.5 * k);
+        pt.scale.setScalar(1.5 * k);
+        pt.rotation.set(Math.cos(a) * 0.3, a, Math.sin(a) * 0.3);
+        on.add(st, pt);
+      }
+    });
+  };
+
+  // Torso: one great rounded boulder leaning forward, a lighter chest plate, a mossy back.
+  const torso = part(rock(3, 1.3, 1.15, 1.02), stone, 0, 0.78, 0);
+  torso.rotation.x = 0.2;
+  const chest = part(rock(4, 0.95, 0.8, 0.5), pale, 0, 0.72, 0.62);
+  const belly = part(rock(5, 0.98, 0.72, 0.84), dark, 0, 0.0, 0.05);
+  const hump = part(rock(7, 1.08, 0.62, 0.8), stone, 0, 1.42, -0.32);
+  hump.rotation.x = -0.3;
+  garden(body, [[-0.55, 1.98, -0.3, 1.5], [0.5, 2.0, -0.42, 1.7], [0.0, 2.06, -0.6, 1.3], [-0.2, 1.9, 0.1, 0.9], [0.85, 1.75, -0.1, 1.0]]);
+  // The core: a ball of light set deep in the chest, ringed with small stones.
+  const core = mesh(cached('core', () => new THREE.SphereGeometry(0.27, 20, 14)), CORE_GLOW, 0, 0.74, 1.08, false);
+  core.scale.set(1, 1, 0.45);
+  const coreHeart = mesh(cached('coreHeart', () => new THREE.SphereGeometry(0.13, 14, 10)), CORE_WHITE, 0, 0.74, 1.16, false);
+  coreHeart.scale.set(1, 1, 0.5);
   for (let i = 0; i < 7; i++) {
-    const a = i * 2.4;
-    const s = mesh(i % 3 === 0 ? capGeo : sproutGeo, moss, Math.cos(a) * 0.7, 1.72 + (i % 2) * 0.1, -0.35 + Math.sin(a) * 0.35, false);
-    s.rotation.set(Math.sin(a) * 0.4, a, Math.cos(a) * 0.4);
-    sprouts.add(s);
+    const a = (i / 7) * Math.PI * 2 + 0.3;
+    const s = part(rock(41 + i, 0.13, 0.13, 0.11, 2), i % 2 ? dark : stone, Math.cos(a) * 0.36, 0.74 + Math.sin(a) * 0.36, 1.06);
+    body.add(s);
   }
-  // A crystal heart glowing in a crack of the chest.
-  const heart = mesh(cached('heart', () => new THREE.OctahedronGeometry(0.26, 0)), CRYSTAL, 0, 0.75, 0.88, false);
-  heart.scale.set(0.7, 1.3, 0.5);
-  // Head: a small boulder sunk between the shoulders, two deep-set glowing eyes.
+  // Head: a round stone sunk between the shoulders, a heavy brow, two big glowing eyes.
   const head = new THREE.Group();
-  head.position.set(0, 1.55, 0.45);
-  head.add(mesh(rock(11, 0.5, 0.45, 0.5), stone));
-  head.add(mesh(rock(13, 0.52, 0.16, 0.4), moss, 0, 0.36, -0.05, false));
-  const eyeGeo = cached('eye', () => new THREE.SphereGeometry(0.07, 8, 6));
-  const eyeL = mesh(eyeGeo, EYE_GREEN, -0.19, 0.03, 0.42, false);
-  const eyeR = mesh(eyeGeo, EYE_GREEN, 0.19, 0.03, 0.42, false);
+  head.position.set(0, 1.62, 0.5);
+  head.add(part(rock(11, 0.56, 0.5, 0.54), pale));
+  const brow = part(rock(13, 0.6, 0.2, 0.42), stone, 0, 0.36, 0.06);
+  brow.rotation.x = 0.18;
+  head.add(brow);
+  head.add(part(rock(15, 0.34, 0.2, 0.3), dark, 0, -0.3, 0.2));
+  const eyeGeo = cached('eye', () => new THREE.SphereGeometry(0.105, 14, 10));
+  const eyeL = mesh(eyeGeo, EYE_GLOW, -0.22, 0.0, 0.5, false);
+  const eyeR = mesh(eyeGeo, EYE_GLOW, 0.22, 0.0, 0.5, false);
+  for (const e of [eyeL, eyeR]) e.scale.set(1, 1.2, 0.6);
   head.add(eyeL, eyeR);
-  body.add(torso, belly, back, sprouts, heart, head);
+  garden(head, [[0.05, 0.5, -0.1, 1.1], [-0.3, 0.42, -0.2, 0.8]]);
+  body.add(torso, chest, belly, hump, core, coreHeart, head);
   const parts: Record<string, THREE.Object3D> = { body, head, torso };
-  // Arms: long, with boulder fists that hang to the knees.
+  // Arms: great round shoulders, long forearms and fists like river boulders.
   for (const side of [-1, 1]) {
     const arm = new THREE.Group();
-    arm.position.set(side * 1.3, 1.15, 0.1);
-    arm.add(mesh(rock(17 + side, 0.45, 0.42, 0.45), moss, side * 0.05, 0.05, 0));
-    arm.add(mesh(rock(19 + side, 0.36, 0.7, 0.36), stone, side * 0.12, -0.75, 0));
+    arm.position.set(side * 1.34, 1.18, 0.1);
+    arm.add(part(rock(17 + side, 0.56, 0.52, 0.56), stone, side * 0.05, 0.06, 0));
+    arm.add(part(rock(19 + side, 0.36, 0.66, 0.38), dark, side * 0.12, -0.72, 0));
+    garden(arm, [[side * 0.1, 0.52, -0.05, 1.5], [side * 0.3, 0.4, 0.2, 0.9]]);
     const fore = new THREE.Group();
     fore.position.set(side * 0.18, -1.35, 0.05);
-    fore.add(mesh(rock(23 + side, 0.4, 0.6, 0.42), dark, 0, -0.35, 0));
-    fore.add(mesh(rock(29 + side, 0.62, 0.55, 0.62), stone, 0, -1.0, 0.05));
+    fore.add(part(rock(23 + side, 0.46, 0.62, 0.48), pale, 0, -0.34, 0));
+    fore.add(part(rock(29 + side, 0.66, 0.6, 0.68), stone, 0, -1.02, 0.05));
+    // Knuckles.
+    for (let k = 0; k < 3; k++) fore.add(part(rock(51 + k, 0.2, 0.2, 0.2, 2), dark, (k - 1) * 0.34, -1.36, 0.42));
     arm.add(fore);
     body.add(arm);
     parts[side < 0 ? 'armL' : 'armR'] = arm;
     parts[side < 0 ? 'foreL' : 'foreR'] = fore;
   }
-  // Legs: short and thick.
+  // Legs: short and thick, on broad round feet.
   for (const side of [-1, 1]) {
     const leg = new THREE.Group();
-    leg.position.set(side * 0.6, 1.3, 0);
-    leg.add(mesh(rock(31 + side, 0.45, 0.6, 0.45), dark, 0, -0.45, 0));
-    leg.add(mesh(rock(37 + side, 0.55, 0.36, 0.7), stone, 0, -1.05, 0.12));
+    leg.position.set(side * 0.62, 1.3, 0);
+    leg.add(part(rock(31 + side, 0.5, 0.62, 0.5), dark, 0, -0.45, 0));
+    leg.add(part(rock(37 + side, 0.62, 0.36, 0.78), stone, 0, -1.06, 0.14));
+    for (let k = 0; k < 3; k++) leg.add(part(rock(61 + k, 0.17, 0.15, 0.2, 2), pale, (k - 1) * 0.3, -1.2, 0.82));
     group.add(leg);
     parts[side < 0 ? 'legL' : 'legR'] = leg;
   }
-  return { group, mats: [stone, dark, moss], u, parts, glows: [heart, eyeL, eyeR] };
+  for (const m of inked) addOutline(m, INK_MAT);
+  return { group, mats: [stone, pale, dark, leaf, stemMat], u, parts, glows: [core, coreHeart, eyeL, eyeR] };
 }
 
 // ------------------------------------------------------------------ one monster
@@ -237,6 +356,8 @@ export class Monster implements SpellTarget {
   private air = 0;
   private airV = 0;
   private hitFlag = false;
+  /** Stands still (review shots). */
+  freeze = false;
   private barBg: THREE.Sprite;
   private barFill: THREE.Sprite;
   private barShow = 0;
@@ -370,7 +491,7 @@ export class Monster implements SpellTarget {
       dt,
     );
     this.hitFlag = false;
-    const frozen = false;
+    const frozen = this.freeze;
 
     // Movement wish.
     let wx = 0, wz = 0;
@@ -388,7 +509,7 @@ export class Monster implements SpellTarget {
       wz = Math.cos(this.brain.heading);
     }
     const wl = Math.hypot(wx, wz);
-    let speed = intent.speed;
+    let speed = this.freeze ? 0 : intent.speed;
     if (wl > 1e-3) {
       wx /= wl;
       wz /= wl;
@@ -441,7 +562,7 @@ export class Monster implements SpellTarget {
 
     // Health bar: faces the camera by itself (sprites), shows after a hit or when alerted.
     this.barShow = Math.max(0, this.barShow - dt);
-    const show = this.barShow > 0 || dist < 60 ? 1 : 0;
+    const show = 0; // the slim bar at the top of the screen carries its health
     const bm = this.barBg.material, fm = this.barFill.material;
     bm.opacity += (show * 0.75 - bm.opacity) * Math.min(1, dt * 8);
     fm.opacity += (show - fm.opacity) * Math.min(1, dt * 8);
@@ -572,6 +693,7 @@ export class Monsters {
   update(dt: number, time: number) {
     const d = this.deps;
     const pl = d.player;
+    timeUniform.value = time;
     for (let i = this.list.length - 1; i >= 0; i--) {
       const m = this.list[i];
       if (m.gone) {

@@ -7,6 +7,9 @@
 // hand stands in.
 
 import * as THREE from 'three';
+import { addOutline, outlineMaterial } from './toon';
+
+const HAND_INK = outlineMaterial({ width: 0.0034, min: 0.25, far: 60 });
 import type { Vec3 } from '../tracking/gestures';
 import { FingerTrail, glowTexture } from './effects';
 import { imageToNdc } from './aim';
@@ -56,6 +59,7 @@ export class Hand3D {
   private opacity = 0;
   private material: THREE.MeshStandardMaterial;
   private rig: Rig | null = null;
+  private shells: THREE.Object3D[] = [];
   private solution = makeSolution();
   private hasTarget = false;
   private mirror = 1;
@@ -184,6 +188,7 @@ export class Hand3D {
         m.material = skin;
         m.frustumCulled = false;
         m.renderOrder = 30;
+        if (m.isSkinnedMesh) this.shells.push(addOutline(m, HAND_INK));
       }
     });
     const sleeve = makeSleeve();
@@ -303,6 +308,7 @@ export class Hand3D {
   private updateRig(dt: number) {
     const rig = this.rig!;
     rig.skin.opacity = this.opacity;
+    for (const sh of this.shells) sh.visible = this.opacity > 0.85;
     if (!this.hasTarget) return;
     const sol = this.solution;
     const k = this.snapNext ? 1 : 1 - Math.exp(-dt * 26);

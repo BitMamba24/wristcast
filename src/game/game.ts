@@ -16,6 +16,7 @@ import { SUN_DIR } from './environment';
 import { createSpells, DwellSelector, type Aim, type Spell, type SpellContext, type SpellId, type SpellTarget } from './spells';
 import { clearBlasts, updateBlasts } from './spells/explosion';
 import { PostFX } from './post';
+import { inkUniforms, patchToon } from './toon';
 import { LAYER, loadMaterialTextures, patchHeightFog, sharedUniforms } from './materials';
 import { AutoQuality, loadQuality, lower, saveQuality, settingsFor, type Quality, type QualitySettings } from './quality';
 import { Hand3D } from './hand3d';
@@ -175,6 +176,8 @@ export class Game implements SpellContext {
   private lastYaw = 0;
   private turnRate = 0;
   private deadTilt = 0;
+  /** Review shots only: raises the eye this many metres. */
+  eyeLift = 0;
 
   spell: SpellId = 'fireball';
   private charge = 0;
@@ -231,8 +234,8 @@ export class Game implements SpellContext {
     this.renderer.setPixelRatio(this.qualitySettings.pixelRatio);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.0;
+    // Tone mapping happens in the final post pass (see post.ts).
+    this.renderer.toneMapping = THREE.NoToneMapping;
     this.camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.03, 1600);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
@@ -245,6 +248,7 @@ export class Game implements SpellContext {
 
   async init() {
     patchHeightFog();
+    patchToon();
     const base = import.meta.env.BASE_URL;
     // Heavy assets load in the background; the scene works with flat tints and a simple
     // hand until they arrive.
@@ -370,6 +374,11 @@ export class Game implements SpellContext {
     for (const ps of this.particleSystems()) ps.budget = s.particles;
     this.vol.budget = s.volume;
     this.vol.setFine(s.fancyGrade);
+    // Ink round the world's shapes costs a second pass over them: off on Low.
+    this.scene.traverse((o) => {
+      if (o.userData.world && o.userData.outline) o.visible = s.ink >= 2;
+    });
+    inkUniforms.uInkScale.value = s.ink > 0 ? 1 : 0;
     this.debris.limit = Math.round(DEBRIS_MAX * (s.particles >= 1 ? 1 : s.particles >= 0.8 ? 0.7 : 0.45));
     this.resize();
   }
@@ -481,6 +490,7 @@ export class Game implements SpellContext {
   private placeCamera(dt: number) {
     const pl = this.player;
     pl.eye(this.camera.position);
+    this.camera.position.y += this.eyeLift;
     // Fallen: the view sinks and rolls to the side.
     this.deadTilt += ((pl.dead ? 1 : 0) - this.deadTilt) * Math.min(1, dt * 3);
     this.camera.position.y -= this.deadTilt * 1.1;
@@ -608,6 +618,9 @@ export class Game implements SpellContext {
     const alpha = Math.min(1, this.accumulator * 60);
     this.destructibles.interpolate(alpha);
     this.debris.render(alpha);
+    // Sun shafts show while the sun is on (or just off) screen.
+    const sunUv = this.uvOf(this.sunTmp.copy(this.camera.position).addScaledVector(SUN_DIR, 500));
+    this.post.setSun(sunUv.u, sunUv.v, sunUv.strength * (1 - this.storm));
     this.post.render(dt, this.time);
     this.stepAutoQuality(dt);
   }
@@ -958,6 +971,7 @@ export class Game implements SpellContext {
   }
 
   private ndcTmp = new THREE.Vector3();
+  private sunTmp = new THREE.Vector3();
   /** Where a world point is on screen (uv), and how much of it is in view (0..1). */
   private uvOf(p: { x: number; y: number; z: number }) {
     const v = this.ndcTmp.set(p.x, p.y, p.z).applyMatrix4(this.camera.matrixWorldInverse);

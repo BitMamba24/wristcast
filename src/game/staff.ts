@@ -8,6 +8,7 @@
 // just above the palm, so the staff follows wherever the hand goes.
 
 import * as THREE from 'three';
+import { addOutline, outlineMaterial } from './toon';
 import { glowTexture } from './effects';
 import { bandGeometry, runeBandMaterial } from './runes';
 import type { SpellId, SpellParticles } from './spells/types';
@@ -192,7 +193,9 @@ export class Staff {
     const woodMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0, emissive: new THREE.Color('#4a2e18'), emissiveIntensity: 0.55 });
     const bronze = new THREE.MeshStandardMaterial({ color: '#c08a3e', roughness: 0.34, metalness: 0.9, emissive: new THREE.Color('#5a3a12'), emissiveIntensity: 0.6 });
     const leather = new THREE.MeshStandardMaterial({ color: '#3a2418', roughness: 0.9 });
+    const ink = outlineMaterial({ width: 0.0034, min: 0.25, far: 60 });
     const shaft = new THREE.Mesh(twistedShaft(1.42, -0.9), woodMat);
+    addOutline(shaft, ink);
     g.add(shaft);
     // Bronze bindings, each a pair of rings with a narrow band between.
     for (const y of [0.3, 0.43, -0.12]) {
@@ -240,6 +243,7 @@ export class Staff {
       const cols = new Float32Array(n * 3);
       for (let k = 0; k < n; k++) cols.set(k % 7 < 3 ? [0.36, 0.23, 0.13] : [0.2, 0.12, 0.07], k * 3);
       claw.geometry.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+      addOutline(claw, ink);
       head.add(claw);
       const tip = new THREE.Mesh(new THREE.ConeGeometry(0.006, 0.03, 5), bronze);
       tip.position.copy(pts[4]).add(new THREE.Vector3(-dir.x * 0.012, 0.012, -dir.z * 0.012));

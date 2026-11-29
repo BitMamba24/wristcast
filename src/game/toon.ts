@@ -1,0 +1,169 @@
+// The drawn look: sunlight falls in a few flat bands instead of a smooth gradient, and solid
+// things get an ink line round them.
+//
+// Bands: one patch to three's shared lighting chunk, so every lit material in the game
+// (ground, buildings, trees, the giant, hands, staff) is banded the same way at no cost.
+// A material opts out with `defines.NO_TOON` (grass does: a field of blades reads better soft).
+//
+// Ink: an "inverted hull". The same geometry is drawn again, back faces only, pushed out
+// along its normals and painted dark. The push grows with distance, so the line keeps
+// about the same width on screen, and fades out far away where it would only shimmer.
+
+import * as THREE from 'three';
+
+let patched = false;
+export function patchToon() {
+  if (patched) return;
+  patched = true;
+  const C = THREE.ShaderChunk as unknown as Record<string, string>;
+  const from = 'vec3 irradiance = dotNL * directLight.color;';
+  if (!C.lights_physical_pars_fragment.includes(from)) {
+    console.warn('toon: the lighting chunk changed; bands are off');
+    return;
+  }
+  C.lights_physical_pars_fragment = C.lights_physical_pars_fragment.replace(
+    from,
+    `#ifndef NO_TOON
+      // Shade, half light, full light: two soft-edged steps.
+      dotNL = smoothstep( 0.0, 0.07, dotNL ) * 0.58 + smoothstep( 0.4, 0.48, dotNL ) * 0.42;
+    #endif
+    ${from}`,
+  );
+}
+
+export const INK = new THREE.Color('#1c1626');
+
+/** Shared by every outline: 0 switches the ink off (quality tiers), 1 is full width. */
+export const inkUniforms = {
+  uInkScale: { value: 1 },
+  uInk: { value: INK },
+};
+
+export interface OutlineOptions {
+  /** Line width as a share of the distance (about pixels / 1000 at 900 px tall). */
+  width?: number;
+  /** The line never gets thinner than this many metres up close... */
+  min?: number;
+  /** ...and stops growing at this distance, then fades to nothing by `far`. */
+  far?: number;
+  /** Extra uniforms and GLSL: declarations, and code run on `transformed` before the push. */
+  uniforms?: Record<string, THREE.IUniform>;
+  pars?: string;
+  displace?: string;
+  /** Use the `aOutN` attribute (smoothed normals) instead of the shading normals. */
+  smooth?: boolean;
+  color?: THREE.Color;
+}
+
+export function outlineMaterial(o: OutlineOptions = {}): THREE.ShaderMaterial {
+  const m = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    fog: true,
+    defines: o.smooth ? { USE_OUTN: '' } : {},
+    uniforms: {
+      ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+      uInkScale: inkUniforms.uInkScale,
+      uInk: { value: o.color ?? INK },
+      uWidth: { value: o.width ?? 0.0022 },
+      uMin: { value: o.min ?? 0.6 },
+      uFar: { value: o.far ?? 150 },
+      ...(o.uniforms ?? {}),
+    },
+    vertexShader: /* glsl */ `
+      #include <common>
+      #include <skinning_pars_vertex>
+      #include <fog_pars_vertex>
+      uniform float uWidth, uMin, uFar, uInkScale;
+      #ifdef USE_OUTN
+        attribute vec3 aOutN;
+      #endif
+      ${o.pars ?? ''}
+      void main() {
+        #include <beginnormal_vertex>
+        #ifdef USE_OUTN
+          objectNormal = aOutN;
+        #endif
+        #include <skinbase_vertex>
+        #include <skinnormal_vertex>
+        #include <defaultnormal_vertex>
+        #ifdef FLIP_SIDED
+          transformedNormal = -transformedNormal; // three flips normals for back faces; the push is outward
+        #endif
+        #include <begin_vertex>
+        ${o.displace ?? ''}
+        #include <skinning_vertex>
+        #include <project_vertex>
+        float d = -mvPosition.z;
+        float w = uWidth * clamp(d, uMin, uFar * 0.5) * (1.0 - smoothstep(uFar * 0.5, uFar, d)) * uInkScale;
+        mvPosition.xyz += normalize(transformedNormal) * w;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uInk;
+      #include <fog_pars_fragment>
+      void main() {
+        gl_FragColor = vec4(uInk, 1.0);
+        #include <fog_fragment>
+      }`,
+  });
+  return m;
+}
+
+/**
+ * Adds `aOutN`: normals averaged over every vertex at the same place, so the hull of a
+ * flat-shaded (split-vertex) mesh does not come apart at its edges.
+ */
+export function addSmoothNormals(g: THREE.BufferGeometry, eps = 1e-3) {
+  const pos = g.getAttribute('position') as THREE.BufferAttribute;
+  const nor = g.getAttribute('normal') as THREE.BufferAttribute;
+  const acc = new Map<string, [number, number, number]>();
+  const keys: string[] = new Array(pos.count);
+  const k = 1 / eps;
+  for (let i = 0; i < pos.count; i++) {
+    const key = `${Math.round(pos.getX(i) * k)},${Math.round(pos.getY(i) * k)},${Math.round(pos.getZ(i) * k)}`;
+    keys[i] = key;
+    const a = acc.get(key);
+    if (a) {
+      a[0] += nor.getX(i);
+      a[1] += nor.getY(i);
+      a[2] += nor.getZ(i);
+    } else acc.set(key, [nor.getX(i), nor.getY(i), nor.getZ(i)]);
+  }
+  const out = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const a = acc.get(keys[i])!;
+    const l = Math.hypot(a[0], a[1], a[2]) || 1;
+    out.set([a[0] / l, a[1] / l, a[2] / l], i * 3);
+  }
+  g.setAttribute('aOutN', new THREE.BufferAttribute(out, 3));
+  return g;
+}
+
+/**
+ * The ink shell of a mesh, added as its child so it follows it. Instanced meshes share
+ * their instance matrices with the shell.
+ */
+export function addOutline<T extends THREE.Mesh>(src: T, mat: THREE.ShaderMaterial): THREE.Mesh {
+  let shell: THREE.Mesh;
+  const inst = src as unknown as THREE.InstancedMesh;
+  const skin = src as unknown as THREE.SkinnedMesh;
+  if (inst.isInstancedMesh) {
+    const s = new THREE.InstancedMesh(src.geometry, mat, inst.count);
+    s.instanceMatrix = inst.instanceMatrix;
+    s.count = inst.count;
+    s.boundingSphere = inst.boundingSphere;
+    shell = s;
+  } else if (skin.isSkinnedMesh) {
+    const s = new THREE.SkinnedMesh(src.geometry, mat);
+    s.bind(skin.skeleton, skin.bindMatrix);
+    shell = s;
+  } else shell = new THREE.Mesh(src.geometry, mat);
+  shell.castShadow = false;
+  shell.receiveShadow = false;
+  shell.frustumCulled = src.frustumCulled;
+  shell.userData.noAO = true;
+  shell.userData.outline = true;
+  src.add(shell);
+  return shell;
+}

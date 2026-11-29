@@ -1,26 +1,26 @@
-// Post-processing: HDR scene -> ambient occlusion (High) -> bloom -> tone mapping ->
-// colour grade, vignette and chromatic aberration. Bloom uses a threshold near 1, so only
-// things brighter than white (spell effects, the sun disc, glowing windows) bloom.
+// Post-processing: HDR scene -> ambient occlusion (High) -> bloom -> one final pass: sun
+// shafts, a soft ceiling on brightness, tone mapping (Khronos Neutral, which keeps colours
+// saturated), the colour grade, speed lines, impact frames, vignette. Bloom uses a threshold
+// of 1, so only things brighter than white (spell effects, the sun, lit windows) glow.
 
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import type { Pass } from 'three/addons/postprocessing/Pass.js';
 import type { QualitySettings } from './quality';
 import type { Grade } from './reaction';
 
 const GradeShader = {
-  name: 'WristcastGrade',
+  name: 'WristcastFinal',
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     uAberration: { value: 0 },
-    uVignette: { value: 0.32 },
+    uVignette: { value: 0.2 },
     uTime: { value: 0 },
-    uGrain: { value: 0.025 },
+    uGrain: { value: 0.02 },
     uFlash: { value: new THREE.Vector3(0, 0, 0) },
     uTint: { value: new THREE.Vector3(1, 1, 1) },
     uSat: { value: 1 },
@@ -29,14 +29,24 @@ const GradeShader = {
     uLens: { value: new THREE.Vector4(0.5, 0.5, 0, 1) },
     /** Centre (uv), amount. */
     uBlur: { value: new THREE.Vector3(0.5, 0.5, 0) },
+    uExposure: { value: 1 },
+    /** How far above white a pixel may go before the tone curve (keeps spells from whiting out). */
+    uCap: { value: 1.1 },
+    /** Impact frame: amount (0..1), 1 = inverted. */
+    uImpact: { value: new THREE.Vector2(0, 0) },
+    /** Speed lines at the screen edges (0..1). */
+    uSpeed: { value: 0 },
+    /** The sun on screen (uv) and how strongly its shafts show. */
+    uSun: { value: new THREE.Vector3(0.5, 0.5, 0) },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
     void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
-    uniform float uAberration, uVignette, uTime, uGrain;
-    uniform vec3 uFlash, uTint, uBlur;
+    uniform float uAberration, uVignette, uTime, uGrain, uExposure, uCap, uSpeed;
+    uniform vec3 uFlash, uTint, uBlur, uSun;
+    uniform vec2 uImpact;
     uniform float uSat, uHaze;
     uniform vec4 uLens;
     varying vec2 vUv;
@@ -45,6 +55,29 @@ const GradeShader = {
       vec2 i = floor(p), f = fract(p);
       f = f * f * (3.0 - 2.0 * f);
       return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+    }
+    // Khronos PBR Neutral: keeps hue and saturation up to bright values, unlike ACES.
+    vec3 neutral(vec3 color) {
+      const float startCompression = 0.76;
+      const float desaturation = 0.15;
+      float x = min(color.r, min(color.g, color.b));
+      float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+      color -= offset;
+      float peak = max(color.r, max(color.g, color.b));
+      if (peak < startCompression) return color;
+      float d = 1.0 - startCompression;
+      float newPeak = 1.0 - d * d / (peak + d - startCompression);
+      color *= newPeak / peak;
+      float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
+      return mix(color, vec3(newPeak), g);
+    }
+    vec3 toDisplay(vec3 hdr) {
+      hdr = max(hdr, 0.0) * uExposure;
+      // Soft ceiling: however bright a spell burns, it keeps its colour instead of going white.
+      float p = max(hdr.r, max(hdr.g, hdr.b));
+      if (p > 1.0) hdr *= (1.0 + (p - 1.0) / (1.0 + (p - 1.0) / uCap)) / p;
+      vec3 c = neutral(hdr);
+      return pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));
     }
     void main() {
       vec2 c = vUv - 0.5;
@@ -61,24 +94,35 @@ const GradeShader = {
       }
       // Wind haze: the air shimmers sideways.
       if (uHaze > 0.001) uv.x += (vnoise(vec2(uv.y * 26.0, uTime * 3.0 + uv.x * 2.0)) - 0.5) * 0.004 * uHaze;
-      vec3 col;
+      vec3 hdr;
       if (uAberration > 0.0005) {
         vec2 off = c * uAberration;
-        col = vec3(texture2D(tDiffuse, uv - off).r, texture2D(tDiffuse, uv).g, texture2D(tDiffuse, uv + off).b);
-      } else col = texture2D(tDiffuse, uv).rgb;
+        hdr = vec3(texture2D(tDiffuse, uv - off).r, texture2D(tDiffuse, uv).g, texture2D(tDiffuse, uv + off).b);
+      } else hdr = texture2D(tDiffuse, uv).rgb;
       // Radial blur toward a point: the blink after a big impact.
       if (uBlur.z > 0.002) {
         vec2 to = (uBlur.xy - uv) * uBlur.z * 0.16;
-        vec3 acc = col;
+        vec3 acc = hdr;
         for (int i = 1; i <= 5; i++) acc += texture2D(tDiffuse, uv + to * (float(i) / 5.0)).rgb;
-        col = acc / 6.0;
+        hdr = acc / 6.0;
       }
-      // Gentle S-curve and warm, saturated stylized grade (display space).
-      col = mix(col, col * col * (3.0 - 2.0 * col), 0.28);
+      // Sun shafts: bright sky smeared away from the sun, blocked by whatever stands in it.
+      if (uSun.z > 0.003) {
+        vec2 to = (uSun.xy - uv);
+        float fall = 1.0 - smoothstep(0.0, 0.95, length(to * vec2(uLens.w, 1.0)));
+        vec3 rays = vec3(0.0);
+        float jitter = hash(vUv * 311.0) * 0.03;
+        for (int i = 0; i < 10; i++) {
+          vec3 s = texture2D(tDiffuse, uv + to * ((float(i) + jitter * 10.0) / 10.0) * 0.9).rgb;
+          rays += max(s - 1.15, 0.0) * (1.0 - float(i) / 12.0);
+        }
+        hdr += rays * 0.11 * fall * uSun.z * vec3(1.0, 0.93, 0.78);
+      }
+      vec3 col = toDisplay(hdr);
+      // Clean, saturated grade (display space): a light S-curve, vivid colour, neutral whites.
+      col = mix(col, col * col * (3.0 - 2.0 * col), 0.22);
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(l), col, 1.1);
-      col *= vec3(1.03, 1.0, 0.95);
-      col += vec3(0.012, 0.006, 0.0) * (1.0 - l); // lifted, warm shadows
+      col = mix(vec3(l), col, 1.16);
       // The spell mood: tint, exposure (folded into the tint) and saturation.
       col *= uTint;
       col = mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, uSat);
@@ -87,8 +131,30 @@ const GradeShader = {
         col = mix(col, vec3(0.74, 0.68, 0.62), streak * 0.3 * uHaze);
       }
       col += uFlash;
+      // Speed lines: white wedges streaking in from the screen edges, redrawn 20 times a second.
+      if (uSpeed > 0.003) {
+        vec2 p = c * vec2(uLens.w, 1.0);
+        float ang = atan(p.y, p.x);
+        float r = length(p);
+        float tick = floor(uTime * 20.0);
+        float cells = 64.0;
+        float id = floor(ang / 6.2832 * cells);
+        float n = hash(vec2(id, tick));
+        float n2 = hash(vec2(id + 31.0, tick * 1.7));
+        float across = abs(fract(ang / 6.2832 * cells) - 0.5) * 2.0;
+        float reach = 0.34 + n2 * 0.3 - uSpeed * 0.1;
+        float taper = smoothstep(reach, reach + 0.42, r);
+        float line = step(0.62, n) * smoothstep(taper * 0.9, taper * 0.9 - 0.25, across) * taper;
+        col = mix(col, vec3(1.0), clamp(line, 0.0, 1.0) * uSpeed);
+      }
+      // Impact frame: for an instant the picture is pure ink and paper.
+      if (uImpact.x > 0.003) {
+        float bw = smoothstep(0.34, 0.42, l + (hash(floor(vUv * vec2(240.0, 150.0))) - 0.5) * 0.04);
+        if (uImpact.y > 0.5) bw = 1.0 - bw;
+        col = mix(col, vec3(bw), uImpact.x);
+      }
       // Vignette
-      float v = smoothstep(0.85, 0.2, length(c * vec2(1.15, 1.0)));
+      float v = smoothstep(0.9, 0.25, length(c * vec2(1.15, 1.0)));
       col *= mix(1.0 - uVignette, 1.0, v);
       col += (hash(vUv * 913.0 + uTime) - 0.5) * uGrain;
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
@@ -100,7 +166,6 @@ export class PostFX {
   private renderPass: RenderPass;
   private gtao: GTAOPass;
   private bloom: UnrealBloomPass;
-  private output: OutputPass;
   private grade: ShaderPass;
   private bokeh: Pass | null = null;
   private aberration = 0;
@@ -152,13 +217,16 @@ export class PostFX {
     // AO at half resolution: it is soft anyway, and this quarters the extra scene render.
     const gtaoSetSize = this.gtao.setSize.bind(this.gtao);
     this.gtao.setSize = (w: number, h: number) => gtaoSetSize(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.38, 0.95);
-    this.output = new OutputPass();
+    // Bloom is a soft halo on things brighter than white, not a white-out: a low strength,
+    // and the bright pass never sees more than a little above white.
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.3, 0.32, 1.0);
+    const hp = (this.bloom as unknown as { materialHighPassFilter: THREE.ShaderMaterial }).materialHighPassFilter;
+    hp.fragmentShader = hp.fragmentShader.replace('gl_FragColor = mix( outputColor, texel, alpha );', 'float pk = max( texel.r, max( texel.g, texel.b ) );\n\t\t\tif ( pk > 2.4 ) texel.rgb *= 2.4 / pk;\n\t\t\tgl_FragColor = mix( outputColor, texel, alpha );');
+    hp.needsUpdate = true;
     this.grade = new ShaderPass(GradeShader);
     this.composer.addPass(this.renderPass);
     this.composer.addPass(this.gtao);
     this.composer.addPass(this.bloom);
-    this.composer.addPass(this.output);
     this.composer.addPass(this.grade);
     this.apply(settings);
   }
@@ -167,8 +235,9 @@ export class PostFX {
     this.aoEnabled = s.ao;
     this.gtao.enabled = s.ao;
     this.bloom.enabled = s.bloom;
-    this.grade.uniforms.uGrain.value = s.fancyGrade ? 0.022 : 0;
+    this.grade.uniforms.uGrain.value = s.fancyGrade ? 0.016 : 0;
     this.fancy = s.fancyGrade;
+    this.rays = s.rays;
     const rt = this.composer.renderTarget1;
     if (rt.samples !== s.msaa) {
       rt.samples = s.msaa;
@@ -224,6 +293,32 @@ export class PostFX {
   private moodBlur = 0;
   private moodAt = new THREE.Vector2(0.5, 0.5);
 
+  private impactAmount = 0;
+  private impactInverted = false;
+  private speed = 0;
+  private sunU = 0.5;
+  private sunV = 0.5;
+  private sunK = 0;
+  private rays = true;
+
+  /** The impact frame for this render: `amount` 0..1, black on white or white on black. */
+  setImpact(amount: number, inverted: boolean) {
+    this.impactAmount = amount;
+    this.impactInverted = inverted;
+  }
+
+  /** Speed lines at the screen edges (0..1), set every frame. */
+  setSpeed(amount: number) {
+    this.speed = THREE.MathUtils.clamp(amount, 0, 1);
+  }
+
+  /** Where the sun is on screen (uv) and how much of its shafts to draw (0 = off screen). */
+  setSun(u: number, v: number, strength: number) {
+    this.sunU = u;
+    this.sunV = v;
+    this.sunK = strength;
+  }
+
   /** Clears every transient (R key, respawn). */
   calm() {
     this.aberration = 0;
@@ -244,6 +339,9 @@ export class PostFX {
     u.uAberration.value = this.aberration * 0.012;
     u.uTime.value = time % 100;
     u.uFlash.value.copy(this.flash);
+    u.uImpact.value.set(this.impactAmount, this.impactInverted ? 1 : 0);
+    u.uSpeed.value = this.fancy ? this.speed : this.speed * 0.6;
+    u.uSun.value.set(this.sunU, this.sunV, this.rays ? this.sunK : 0);
     this.composer.render(dt);
   }
 
