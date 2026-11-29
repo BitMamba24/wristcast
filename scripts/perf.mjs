@@ -14,7 +14,7 @@ const opt = (k, d) => {
   const i = args.indexOf(k);
   return i >= 0 ? args[i + 1] : d;
 };
-const url = args.find((a) => a.startsWith('http')) ?? 'http://localhost:4317/wristcast/';
+const url = args.find((a) => a.startsWith('http')) ?? 'http://localhost:4317/';
 const quality = opt('--quality', 'high');
 const dpr = Number(opt('--dpr', '2'));
 const runs = Number(opt('--runs', '1'));

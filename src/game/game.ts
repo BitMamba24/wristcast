@@ -859,7 +859,8 @@ export class Game implements SpellContext {
       if (this.strokeSource !== 'mouse') this.aimNdc.set(0, 0);
     }
     const a = this.aim;
-    a.eye.copy(this.camera.position);
+    // From the steady eye, not the shaken camera: a blast must not move where the next cast lands.
+    this.player.eye(a.eye);
     a.dir.copy(this.rayDir(this.strokeSource === 'mouse' ? new THREE.Vector2(0, 0) : this.aimNdc));
     const FAR = 140;
     let dist = FAR;

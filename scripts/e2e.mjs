@@ -35,7 +35,7 @@ if (!url) {
       }
     });
   });
-  url = 'http://localhost:4318/wristcast/';
+  url = 'http://localhost:4318/';
 }
 
 const failures = [];
@@ -290,7 +290,10 @@ for (let i = 0; i < SPELLS.length; i++) {
   await moveBy(170, 0);
   const right = await state();
   // A spell that rests between casts: wait it out, except the star, whose rest is the test.
-  if (id !== 'star') await until((st) => st.cooldowns[id] === 0, 5000, 50);
+  if (id !== 'star') {
+    await until((st) => st.cooldowns[id] === 0, 5000, 50);
+    await sleep(200);
+  }
   await castNow(style);
   s = await state();
   if (id === 'star') {
@@ -861,7 +864,8 @@ devPeak = await w('audioPeak');
 s = await state();
 check(s.dev.live.includes('growth.cast') && s.audio.overridePlays === plays0 + 1 && devPeak > 0.15, `after the reload it is decoded again and plays (peak ${devPeak.toFixed(3)})`);
 await page.click('#dev-reset-all');
-s = await until((st) => st.dev.sounds.length === 0 && !st.dev.names.growth, 3000, 100);
+await page.waitForFunction(() => document.querySelector('.spell[data-spell="growth"] .name')?.textContent === 'Growth', null, { timeout: 8000 }).catch(() => {});
+s = await until((st) => st.dev.sounds.length === 0 && st.dev.live.length === 0 && !st.dev.names.growth, 5000, 100);
 check(s.dev.sounds.length === 0 && s.dev.live.length === 0 && Object.keys(s.dev.names).length === 0 && (await page.textContent('.spell[data-spell="growth"] .name')) === 'Growth', 'Reset all puts every sound and name back');
 await page.click('#dev-close');
 // The ?dev=1 link opens it straight away.

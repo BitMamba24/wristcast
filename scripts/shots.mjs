@@ -15,7 +15,7 @@ const opt = (k, d) => {
   const i = args.indexOf(k);
   return i >= 0 ? args[i + 1] : d;
 };
-const url = args.find((a) => a.startsWith('http')) ?? 'http://localhost:4317/wristcast/';
+const url = args.find((a) => a.startsWith('http')) ?? 'http://localhost:4317/';
 const outDir = opt('--out', 'e2e-out/shots');
 const only = opt('--only', 'staff,meteor,hole,tornado,grass,monsters,fight,hill,hand').split(',');
 const quality = opt('--quality', 'high');

@@ -11,9 +11,10 @@ if (!build) {
   }
 }
 
-// GitHub Pages serves the project at /wristcast/. Override with BASE=/ for other hosts.
+// Served from the root of its own domain (game.sulnius.com, see public/CNAME). Set
+// BASE=/some/path/ to build for a sub-folder, such as a github.io project page.
 export default defineConfig({
-  base: process.env.BASE ?? '/wristcast/',
+  base: process.env.BASE ?? '/',
   define: { __BUILD__: JSON.stringify(build) },
   build: { target: 'es2022', chunkSizeWarningLimit: 6000 },
   test: { environment: 'node', include: ['tests/**/*.test.ts'] },

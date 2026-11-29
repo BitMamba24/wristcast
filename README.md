@@ -5,7 +5,7 @@ laptop webcam (or with mouse and keys). You carry a staff across a valley of mea
 forests, a river and a lake, ruins and camps, and cast eleven spells at monsters, at the
 grass and at the buildings.
 
-Live: https://bitmamba24.github.io/wristcast/
+Live: https://game.sulnius.com
 
 Working name; rename freely.
 
@@ -119,7 +119,7 @@ so and the changes last until the page is closed.
 
 ```sh
 npm install
-npm run dev        # http://localhost:5173/wristcast/
+npm run dev        # http://localhost:5173/
 npm test           # unit tests
 npm run build      # typecheck + production build
 npm run e2e        # Chromium run of the whole game (build first)
