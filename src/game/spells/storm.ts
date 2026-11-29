@@ -173,8 +173,9 @@ export class StormEdge implements Spell {
     ctx.vol.emit({ count: 4, pos: at, spread: 0.8, speed: 3, size: 0.9, grow: 1.2, life: 1.1, heat: 0, drag: 2, buoyancy: 1, fadeAt: 0.25, color: '#6a6660' });
     ctx.flash.color.set(GOLD);
     ctx.flash.position.copy(at).y += 1;
-    ctx.flash.intensity = 30;
-    ctx.flash.distance = 34;
+    // The strike is at arm's length: a light this close must be modest or it bleaches the view.
+    ctx.flash.intensity = 9;
+    ctx.flash.distance = 26;
     this.after = 0.7;
     this.afterAt.copy(at);
     ctx.impact(at, 0.3, [1, 0.85, 0.45]);

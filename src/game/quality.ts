@@ -30,6 +30,8 @@ export interface QualitySettings {
   scenery: number;
   /** Pooled physics pieces for broken trees and fences. */
   shards: number;
+  /** Loose rubble casts shadows (each piece is one more draw in the shadow pass). */
+  rubbleShadows: boolean;
 }
 
 /**
@@ -52,11 +54,11 @@ function baseSettings(q: Quality, devicePixelRatio: number): QualitySettings {
   const dpr = Math.max(1, devicePixelRatio);
   switch (q) {
     case 'high':
-      return { pixelRatio: Math.min(dpr, 1.3), msaa: 4, shadowMap: 4096, shadowRadius: 3, ao: true, bloom: true, grass: 1, flowers: 1, fancyGrade: true, particles: 1, volume: 1, ink: 2, rays: true, scenery: 1, shards: 420 };
+      return { pixelRatio: Math.min(dpr, 1.3), msaa: 4, shadowMap: 4096, shadowRadius: 3, ao: true, bloom: true, grass: 1, flowers: 1, fancyGrade: true, particles: 1, volume: 1, ink: 2, rays: true, scenery: 1, shards: 420, rubbleShadows: true };
     case 'medium':
-      return { pixelRatio: Math.min(dpr, 1.25), msaa: 4, shadowMap: 2048, shadowRadius: 2, ao: false, bloom: true, grass: 0.55, flowers: 0.7, fancyGrade: true, particles: 0.8, volume: 0.75, ink: 2, rays: true, scenery: 0.8, shards: 280 };
+      return { pixelRatio: Math.min(dpr, 1.25), msaa: 4, shadowMap: 2048, shadowRadius: 2, ao: false, bloom: true, grass: 0.55, flowers: 0.7, fancyGrade: true, particles: 0.8, volume: 0.75, ink: 2, rays: true, scenery: 0.8, shards: 280, rubbleShadows: true };
     default:
-      return { pixelRatio: 1, msaa: 0, shadowMap: 1024, shadowRadius: 1, ao: false, bloom: true, grass: 0.22, flowers: 0.4, fancyGrade: false, particles: 0.5, volume: 0.45, ink: 1, rays: false, scenery: 0.55, shards: 160 };
+      return { pixelRatio: 1, msaa: 0, shadowMap: 1024, shadowRadius: 1, ao: false, bloom: true, grass: 0.22, flowers: 0.4, fancyGrade: false, particles: 0.5, volume: 0.45, ink: 1, rays: false, scenery: 0.55, shards: 120, rubbleShadows: false };
   }
 }
 

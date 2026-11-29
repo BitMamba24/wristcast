@@ -404,6 +404,7 @@ export class Game implements SpellContext {
     setWorldInk(s.ink >= 2);
     inkUniforms.uInkScale.value = s.ink > 0 ? 1 : 0;
     this.shards.setLimit(s.shards);
+    this.destructibles.setLooseShadows(s.rubbleShadows);
     this.debris.limit = Math.round(DEBRIS_MAX * (s.particles >= 1 ? 1 : s.particles >= 0.8 ? 0.7 : 0.45));
     this.resize();
   }

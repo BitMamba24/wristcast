@@ -181,7 +181,9 @@ export class HandTracker {
     this.fast = on;
     this.minInterval = on ? 10 : 30;
     const track = this.stream?.getVideoTracks()[0];
-    void track?.applyConstraints({ frameRate: { ideal: on ? 60 : 30 } }).catch(() => undefined);
+    // (The size is asked for again: a new constraint set replaces the old one, and the hand's
+    // place on screen assumes the picture keeps its shape.)
+    void track?.applyConstraints({ width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: on ? 60 : 30 } }).catch(() => undefined);
   }
 
   stop() {

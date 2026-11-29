@@ -222,7 +222,10 @@ export class Destructibles {
       speed: 0,
     };
     this.pieces.set(id, piece);
-    if (dynamic) this.loose.add(piece);
+    if (dynamic) {
+      this.loose.add(piece);
+      if (!this.looseShadows) mesh.castShadow = false;
+    }
     return piece;
   }
 
@@ -301,6 +304,13 @@ export class Destructibles {
     if (count > 3) this.bake(b);
   }
 
+  /** Whether loose pieces cast shadows (a quality tier can switch it off). */
+  looseShadows = true;
+  setLooseShadows(on: boolean) {
+    this.looseShadows = on;
+    for (const p of this.loose) p.mesh.castShadow = on && p.volume > 0.02;
+  }
+
   /** Loose pieces, and how many of them are still moving (for tests and the report). */
   get looseCount() {
     return this.loose.size;
@@ -333,6 +343,7 @@ export class Destructibles {
     this.unbake(p.building);
     p.dynamic = true;
     this.loose.add(p);
+    if (!this.looseShadows) p.mesh.castShadow = false;
     p.prevPos.copy(p.mesh.position);
     p.curPos.copy(p.mesh.position);
     p.prevQuat.copy(p.mesh.quaternion);

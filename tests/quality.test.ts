@@ -74,4 +74,19 @@ describe('auto quality', () => {
     expect(a.frame(10, 2)).toBeNull();
     expect(run(a, 90, 5, 10)).toBe('ok');
   });
+
+  it('scales the drawn look and the destruction by tier', () => {
+    const hi = settingsFor('high', 2), med = settingsFor('medium', 2), lo = settingsFor('low', 2);
+    // Ink round the world's shapes and sun shafts are the first things Low gives up.
+    expect([hi.ink, med.ink, lo.ink]).toEqual([2, 2, 1]);
+    expect([hi.rays, med.rays, lo.rays]).toEqual([true, true, false]);
+    // Fewer pooled tree pieces and less scenery on each lower tier, never none.
+    expect(hi.shards).toBeGreaterThan(med.shards);
+    expect(med.shards).toBeGreaterThan(lo.shards);
+    expect(lo.shards).toBeGreaterThanOrEqual(100);
+    expect(hi.scenery).toBeGreaterThan(lo.scenery);
+    expect([hi.rubbleShadows, lo.rubbleShadows]).toEqual([true, false]);
+    // With the webcam running the sun shafts go on every tier (the tracker shares the GPU).
+    expect(settingsFor('high', 2, true).rays).toBe(false);
+  });
 });
