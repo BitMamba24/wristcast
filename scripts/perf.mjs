@@ -6,7 +6,7 @@
 // With --camera the webcam path runs too (Chrome's fake camera feeds MediaPipe every frame;
 // casts are then triggered through the game object, since there is no hand in that picture).
 //
-// Usage: node scripts/perf.mjs <url> [--quality high|medium|low|auto] [--dpr 2] [--runs 1] [--camera] [--uncapped]
+// Usage: node scripts/perf.mjs <url> [--quality high|medium|low|auto] [--dpr 2] [--runs 1] [--camera] [--fake-video hands.y4m] [--uncapped] [--new]
 import { chromium } from 'playwright-core';
 
 const args = process.argv.slice(2);
@@ -30,7 +30,7 @@ const stats = (ft) => {
 };
 
 for (let run = 1; run <= runs; run++) {
-  const browser = await chromium.launch({ headless: false, args: ['--ignore-gpu-blocklist', '--use-angle=metal', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--autoplay-policy=no-user-gesture-required', ...(uncapped ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : []), ...(camera ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] : [])] });
+  const browser = await chromium.launch({ headless: false, args: ['--ignore-gpu-blocklist', '--use-angle=metal', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--autoplay-policy=no-user-gesture-required', ...(uncapped ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : []), ...(camera ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', ...(opt('--fake-video', '') ? [`--use-file-for-fake-video-capture=${opt('--fake-video', '')}`] : [])] : [])] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: dpr, permissions: camera ? ['camera'] : [] });
   const page = await context.newPage();
   if (quality !== 'auto') await page.addInitScript((q) => localStorage.setItem('wristcast.quality', q), quality);
@@ -101,9 +101,18 @@ for (let run = 1; run <= runs; run++) {
     await sleep(420);
   }
   await cast('Digit1', 'Tower');
+  // --new: the four bare-hand spells on top (Vortex Orb, Storm Edge, Sunlance, Gathering Star).
+  if (args.includes('--new')) {
+    await cast('Minus', 'Tower', 2600);
+    await cast('Digit8', 'Cottage', 900);
+    await cast('Digit0', 'Green cottage', 1500);
+    await sleep(900);
+    await cast('Digit9', 'Cottage');
+    await cast('Digit8', 'Long house', 700);
+  }
   await sleep(3500);
   const fight = stats(await stop());
   const s = await page.evaluate(() => window.__wristcast.state());
-  console.log(JSON.stringify({ run, mode: s.mode, trackMs: s.tracker ? Math.round(s.tracker.detectMs * 10) / 10 : null, quality: s.quality, dpr, renderer: s.renderer, idleMs: idle, fightMs: fight, pieces: s.pieces, monstersLeft: s.monsters.total, kills: s.kills, explosions: s.explosions, debris: s.debris, cpuMs: s.cpuMs }));
+  console.log(JSON.stringify({ run, mode: s.mode, trackMs: s.tracker ? Math.round(s.tracker.detectMs * 10) / 10 : null, handsSeen: s.tracker ? s.tracker.hands ?? (s.tracker.hand ? 1 : 0) : null, quality: s.quality, dpr, renderer: s.renderer, idleMs: idle, fightMs: fight, pieces: s.pieces, monstersLeft: s.monsters.total, kills: s.kills, explosions: s.explosions, debris: s.debris, cpuMs: s.cpuMs }));
   await browser.close();
 }

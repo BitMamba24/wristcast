@@ -1,7 +1,9 @@
 import './style.css';
 import * as THREE from 'three';
 import { Game } from './game/game';
-import { spellForKey, type SpellId } from './game/spells';
+import { SPELL_KEYS, spellForKey, type SpellId } from './game/spells';
+import { DevMode } from './dev/panel';
+import { bareHands } from './game/handPoses';
 import type { HandTracker } from './tracking/tracker';
 import { GESTURE_NAMES } from './tracking/gestures';
 import { synthHand, toImageSpace, POSES, type PoseName } from './tracking/synth';
@@ -47,6 +49,10 @@ const ICONS: Record<SpellId, string> = {
   meteor: '<ellipse cx="24" cy="10" rx="17" ry="5" fill="none" stroke="currentColor" stroke-width="2" opacity="0.7"/><ellipse cx="24" cy="10" rx="9" ry="2.6" fill="none" stroke="currentColor" stroke-width="1.4" opacity="0.5"/><path d="M27 14 L22 30" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" opacity="0.6"/><path d="M32 16 L26 31" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" opacity="0.4"/><circle cx="21" cy="36" r="7" fill="currentColor"/>',
   singularity: '<ellipse cx="24" cy="25" rx="20" ry="7" fill="none" stroke="currentColor" stroke-width="2.6" transform="rotate(-18 24 25)"/><circle cx="24" cy="25" r="9.5" fill="#120a24" stroke="currentColor" stroke-width="2"/><path d="M5.5 31 Q24 40 43 19" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>',
   tornado: '<g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M8 9 Q24 4 40 9"/><path d="M11 17 Q25 12 37 17"/><path d="M15 25 Q25 21 33 26"/><path d="M19 33 Q25 30 29 34"/><path d="M22 41 Q24 39 26 41"/></g>',
+  vortex: '<circle cx="24" cy="24" r="6.5" fill="currentColor"/><g fill="none" stroke="currentColor" stroke-linecap="round"><path d="M24 11 A13 13 0 0 1 37 24" stroke-width="3"/><path d="M24 37 A13 13 0 0 1 11 24" stroke-width="3"/><path d="M40 12 A20 20 0 0 1 43 30" stroke-width="2" opacity="0.6"/><path d="M8 36 A20 20 0 0 1 5 18" stroke-width="2" opacity="0.6"/><path d="M14 7 A20 20 0 0 1 31 5" stroke-width="2" opacity="0.45"/><path d="M34 41 A20 20 0 0 1 17 43" stroke-width="2" opacity="0.45"/></g>',
+  storm: '<path d="M30 4 L15 25 H24 L18 44 L35 21 H26 Z" fill="currentColor"/><g stroke="currentColor" stroke-width="2.2" stroke-linecap="round" opacity="0.55"><path d="M4 14 H13"/><path d="M3 24 H10"/><path d="M5 34 H14"/></g>',
+  sunlance: '<circle cx="11" cy="24" r="7" fill="currentColor"/><path d="M18 19 H45 V29 H18 Z" fill="currentColor" opacity="0.8"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.55"><path d="M22 13 H44"/><path d="M22 35 H44"/><path d="M11 10 V13"/><path d="M11 35 V38"/></g>',
+  star: '<path d="M24 5 L28 20 L43 24 L28 28 L24 43 L20 28 L5 24 L20 20 Z" fill="currentColor"/><g fill="currentColor" opacity="0.65"><circle cx="9" cy="9" r="2"/><circle cx="40" cy="10" r="1.6"/><circle cx="39" cy="39" r="2"/><circle cx="8" cy="38" r="1.6"/></g>',
   growth: '<path d="M24 43 V22" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M24 26 Q10 26 8 11 Q22 11 24 26 Z" fill="currentColor"/><path d="M24 20 Q38 19 41 6 Q27 6 24 20 Z" fill="currentColor" opacity="0.7"/><path d="M16 43 H32" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" opacity="0.6"/>',
 };
 
@@ -102,8 +108,9 @@ game.spells.forEach((sp, i) => {
   b.className = 'spell';
   b.dataset.spell = sp.id;
   b.style.setProperty('--c', sp.color);
-  b.title = `${sp.name} (key ${i + 1}, or hold the "${GESTURE_NAMES[sp.gesture]}" gesture)`;
-  b.innerHTML = `<span class="ring"></span><svg viewBox="0 0 48 48" aria-hidden="true">${ICONS[sp.id]}</svg><span class="key">${i + 1}</span><span class="name">${sp.name}</span>`;
+  const key = SPELL_KEYS[i] ?? '';
+  b.title = `${sp.name} (key ${key}, or hold the "${GESTURE_NAMES[sp.gesture]}" gesture)`;
+  b.innerHTML = `<span class="ring"></span><svg viewBox="0 0 48 48" aria-hidden="true">${ICONS[sp.id]}</svg><span class="key">${key}</span><span class="name">${sp.name}</span><span class="cd"></span>`;
   b.addEventListener('click', () => {
     game.sfx.unlock();
     game.setSpell(sp.id);
@@ -112,6 +119,31 @@ game.spells.forEach((sp, i) => {
   });
   spellbar.appendChild(b);
 });
+
+/** Spell names can be changed in developer mode: redraw them on the bar. */
+function renderSpellNames() {
+  game.spells.forEach((sp, i) => {
+    const b = spellbar.querySelector<HTMLButtonElement>(`.spell[data-spell="${sp.id}"]`);
+    if (!b) return;
+    (b.querySelector('.name') as HTMLElement).textContent = sp.name;
+    b.title = `${sp.name} (key ${SPELL_KEYS[i] ?? ''}, or hold the "${GESTURE_NAMES[sp.gesture]}" gesture)`;
+  });
+}
+// Hidden developer mode: backquote, or ?dev=1.
+const dev = new DevMode(game, renderSpellNames, () => {
+  // Where the mouse looks without a lock (?nolock), stop looking: the panel needs it.
+  if (freeLook && game.looking) {
+    game.looking = false;
+    syncLook();
+  }
+});
+if (new URLSearchParams(location.search).get('dev') === '1') void dev.toggle(true);
+// Stored custom sounds need the sound engine, which starts on the first key or click.
+const devSounds = window.setInterval(() => {
+  if (!game.sfx.ready) return;
+  window.clearInterval(devSounds);
+  void dev.decodeStored();
+}, 300);
 
 function showHint(text: string, ms: number) {
   centerHint.textContent = text;
@@ -199,6 +231,13 @@ function releaseKeys() {
   syncMove();
 }
 window.addEventListener('keydown', (e) => {
+  if (e.code === 'Backquote' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    releaseKeys();
+    if (game.mode !== 'none') game.pointerUp();
+    void dev.toggle();
+    return;
+  }
   if (game.mode === 'none' || e.metaKey || e.ctrlKey || e.altKey) return;
   game.sfx.unlock();
   // Physical keys (e.code): Shift+1 must still be "1" while sprinting.
@@ -394,6 +433,15 @@ setInterval(() => {
   ($('#kills') as HTMLElement).textContent = String(pl.kills);
   const c = game.monsterMgr.counts();
   ($('#counts') as HTMLElement).textContent = `${c.chasing ? `${c.chasing} hunting you · ` : ''}${c.total} in the valley · ${Math.round(d.destruction() * 100)}% of buildings wrecked`;
+  // Recharging spells show the seconds left on their button.
+  document.querySelectorAll<HTMLButtonElement>('.spell').forEach((b) => {
+    const left = game.spells.find((sp) => sp.id === b.dataset.spell)?.cooldownLeft?.() ?? 0;
+    b.classList.toggle('cooling', left > 0.9);
+    const cd = b.querySelector('.cd');
+    if (cd) cd.textContent = left > 0.9 ? String(Math.ceil(left)) : '';
+  });
+  // Two hands are looked for only while a two-hand spell is picked (it costs twice as much).
+  void tracker?.setHands(bareHands(game.spell) === 2 ? 2 : 1);
   const det = tracker ? ` · track ${tracker.detectMs.toFixed(1)} ms` : '';
   syncQuality();
   ($('#fps') as HTMLElement).textContent = `${Math.round(game.fps)} fps${det}`;
@@ -435,7 +483,12 @@ window.__wristcast = {
     wave: game.monsterMgr.wave,
     grassArea: game.env.grassState.areas(),
     debris: game.debris.active,
-    vfx: { puffs: game.vol.alive, shards: game.shards.active, fires: game.fires.count, mood: round(game.moods.total(), 1000), storm: round(game.storm, 1000), lights: game.fireLights.lights.filter((l) => l.intensity > 0.05).length },
+    cooldowns: Object.fromEntries(game.spells.map((sp) => [sp.id, round(sp.cooldownLeft?.() ?? 0)])),
+    handsTogether: game.handsTogether,
+    handsRaised: game.handsRaised,
+    hands: { bare: round(game.bare), shown: [game.hand, game.hand2].filter((h) => h.visibleTarget).length, staff: game.staff.visible, palms: game.palms.length },
+    fov: round(game.camera.fov),
+    vfx: { puffs: game.vol.alive, shards: game.shards.active, bolts: game.bolts.alive, fires: game.fires.count, mood: round(game.moods.total(), 1000), storm: round(game.storm, 1000), lights: game.fireLights.lights.filter((l) => l.intensity > 0.05).length },
     lod: game.env.lodCounts(),
     trees: game.env.treeCount,
     errors: game.errors.slice(),
@@ -449,17 +502,21 @@ window.__wristcast = {
     handLoadError: game.hand.loadError,
     textures: sharedUniforms.uTexOn.value === 1,
     pointerLock: everLocked ? 'locked' : freeLook ? 'free look' : 'not tried',
-    audio: { ready: game.sfx.ready, loaded: game.sfx.loaded, total: game.sfx.total, muted: game.sfx.muted, volume: game.sfx.volume, played: game.sfx.played },
-    tracker: tracker ? { frames: tracker.frames, delegate: tracker.delegate, detectMs: tracker.detectMs, hand: !!tracker.latest } : null,
+    dev: dev.state(),
+    audio: { overridePlays: game.sfx.overridePlays, ready: game.sfx.ready, loaded: game.sfx.loaded, total: game.sfx.total, muted: game.sfx.muted, volume: game.sfx.volume, played: game.sfx.played },
+    tracker: tracker ? { frames: tracker.frames, delegate: tracker.delegate, detectMs: tracker.detectMs, hand: !!tracker.latest, hands: tracker.latest ? (tracker.latest.second ? 2 : 1) : 0, looksFor: tracker.hands } : null,
   }),
   /** Feed a synthetic hand pose into the real gesture pipeline (cx, cy: image coords 0..1). */
-  inject: (pose: PoseName, cx = 0.5, cy = 0.55, size = 0.18, seed = 1, left = false) => {
+  inject: (pose: PoseName, cx = 0.5, cy = 0.55, size = 0.18, seed = 1, left = false, second: [number, number] | null = null) => {
     if (!(pose in POSES)) throw new Error(`unknown pose ${pose}`);
     const right = synthHand(pose, { seed, maxRotation: 0.15, noise: 0.005 });
     // A left hand is the mirror image of a right one. The label is left at 'Right' on purpose:
     // the hand's own geometry has to win.
     const world = left ? right.map((p) => ({ x: -p.x, y: p.y, z: p.z })) : right;
-    game.injectHand(toImageSpace(world, cx, cy, size), world, 'Right');
+    // `second`: where an open second hand is in the picture (for the two-hand spell).
+    const otherWorld = second ? synthHand('open', { seed: seed + 7, maxRotation: 0.1, noise: 0.004 }).map((p) => ({ x: -p.x, y: p.y, z: p.z })) : undefined;
+    const other = second && otherWorld ? toImageSpace(otherWorld, second[0], second[1], size) : undefined;
+    game.injectHand(toImageSpace(world, cx, cy, size), world, 'Right', other, otherWorld);
     drawSkeleton(toImageSpace(world, cx, cy, size));
   },
   clearHand: () => {

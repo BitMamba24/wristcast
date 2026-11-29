@@ -1,6 +1,6 @@
 // End-to-end run in Chromium. Plays the game the way a player with a mouse and keyboard
 // does (real key presses, mouse moves and clicks): look around, walk, sprint, jump, aim left
-// and right and cast each of the seven spells, wreck buildings, kill each monster type, get
+// and right and cast each of the eleven spells, wreck buildings, kill each monster type, get
 // hurt, die and respawn, reset. Then the gesture pipeline with synthetic hand landmarks, the
 // quality levels, the phone-width start screen and the webcam pipeline with Chrome's fake
 // camera. Fails (exit 1) on any failed check, console error or WebGL warning.
@@ -97,8 +97,9 @@ if (expectBuild) check(s.build === expectBuild, `the page is build ${expectBuild
 
 // ------------------------------------------------------------------ the world
 check(initialPieces > 400, `villages, camps and ruins are built (${initialPieces} pieces)`);
-check(s.spells.length === 7, `seven spells in the book (${s.spells.join(', ')})`);
-check((await page.locator('#spellbar .spell').count()) === 7, 'spell bar shows seven icons');
+check(s.spells.length === 11, `eleven spells in the book (${s.spells.join(', ')})`);
+check((await page.locator('#spellbar .spell').count()) === 11, 'spell bar shows eleven icons');
+check(await page.evaluate(() => { const b = document.querySelector('#spellbar').getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth; }), 'the spell bar fits the window');
 check(s.trees > 600, `forests are planted (${s.trees} trees)`);
 check(s.lod[0] > 0 && s.lod[1] > 0 && s.lod[2] > 0 && s.lod[0] + s.lod[1] + s.lod[2] === 100, `terrain chunks use three levels of detail (${s.lod.join(' / ')})`);
 check(s.monsters.golem > 0 && s.monsters.wisp > 0 && s.monsters.shaman > 0, `camps hold all three monster types (${JSON.stringify(s.monsters)})`);
@@ -263,17 +264,21 @@ const castNow = async (style) => {
   await sleep(250);
 };
 /** What each spell should put on screen besides sparks. */
-const VFX = { fireball: 'fire', freeze: 'ice', meteor: 'fire', singularity: 'dark matter', tornado: 'fire' };
+const VFX = { fireball: 'fire', freeze: 'ice', meteor: 'fire', singularity: 'dark matter', tornado: 'fire', vortex: 'wind', storm: 'lightning', sunlance: 'fire', star: 'fire' };
+/** Spells whose mood is too brief to poll for. */
+const NO_MOOD = ['fireball', 'vortex', 'storm'];
 const SPELLS = [
   ['cleave', 'stroke', 'cuts'], ['fireball', 'instant', 'fireballs'], ['freeze', 'charge', 'freezes'], ['meteor', 'charge', 'meteors'],
   ['singularity', 'charge', 'singularities'], ['tornado', 'instant', 'tornadoes'], ['growth', 'charge', 'growths'],
+  ['vortex', 'charge', 'vortexes'], ['storm', 'instant', 'storms'], ['sunlance', 'charge', 'sunlances'], ['star', 'charge', 'stars'],
 ];
+const KEYS = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0', 'Minus'];
 for (let i = 0; i < SPELLS.length; i++) {
   const [id, style, stat] = SPELLS[i];
   await w('teleport', ...SPOT);
   await page.evaluate(() => (window.__wristcast.game.player.view.pitch = -0.12));
   await recenter();
-  await page.keyboard.press(`Digit${i + 1}`);
+  await page.keyboard.press(KEYS[i]);
   const before = (await state())[stat];
   await moveBy(-170, 0);
   const left = await state();
@@ -284,16 +289,21 @@ for (let i = 0; i < SPELLS.length; i++) {
   await recenter();
   await moveBy(170, 0);
   const right = await state();
+  // A spell that rests between casts: wait it out, except the star, whose rest is the test.
+  if (id !== 'star') await until((st) => st.cooldowns[id] === 0, 5000, 50);
   await castNow(style);
   s = await state();
-  check(s.spell === id && s[stat] === before + 2, `${id}: key ${i + 1} selects it, casts left and right (${stat} +${s[stat] - before})`);
+  if (id === 'star') {
+    check(s.spell === id && s[stat] === before + 1 && s.cooldowns.star > 10, `${id}: key ${KEYS[i]} selects it; it casts once, then rests (${stat} +${s[stat] - before}, ${s.cooldowns.star} s left)`);
+    check((await page.textContent('.spell[data-spell="star"] .cd')).trim() !== '', 'the spell bar shows the seconds left');
+  } else check(s.spell === id && s[stat] === before + 2, `${id}: key ${KEYS[i]} selects it, casts left and right (${stat} +${s[stat] - before})`);
   check(aimSide(left) < -2 && aimSide(right) > 2 && left.player.yaw > right.player.yaw, `${id}: aims where the mouse points (left ${aimSide(left).toFixed(1)} m, right ${aimSide(right).toFixed(1)} m)`);
   // The effects: every spell must run its solid fire / ice / screen mood without an error.
-  const fx = await until((st) => st.vfx.puffs + st.vfx.shards > 0 || !VFX[id], 2500);
+  const fx = await until((st) => st.vfx.puffs + st.vfx.shards + st.vfx.bolts > 0 || !VFX[id], 2500, 40);
   if (VFX[id]) {
-    check(fx.vfx.puffs + fx.vfx.shards > 0, `${id}: solid ${VFX[id]} is drawn (${fx.vfx.puffs} puffs, ${fx.vfx.shards} crystals)`);
+    check(fx.vfx.puffs + fx.vfx.shards + fx.vfx.bolts > 0, `${id}: solid ${VFX[id]} is drawn (${fx.vfx.puffs} puffs, ${fx.vfx.shards} crystals, ${fx.vfx.bolts} bolts)`);
   }
-  if (VFX[id] && id !== 'fireball') {
+  if (VFX[id] && !NO_MOOD.includes(id)) {
     // A lone fireball only warms the picture for a moment; the big spells hold a mood.
     const mood = await until((st) => st.vfx.mood > 0.2, 3000, 50);
     check(mood.vfx.mood > 0.2, `${id}: the screen answers (mood ${mood.vfx.mood}, storm ${mood.vfx.storm})`);
@@ -304,12 +314,22 @@ for (let i = 0; i < SPELLS.length; i++) {
     await shot('06-tornado.jpg');
   }
 }
+// The four newest spells are cast with bare hands: the staff goes away and comes back.
+await page.keyboard.press('Digit8');
+s = await until((st) => st.hands.bare > 0.9 && st.hands.shown === 1 && st.hands.palms === 1, 3000, 50);
+check(s.hands.shown === 1 && !s.hands.staff && s.hands.palms === 1, `Vortex Orb: one bare hand, no staff (${JSON.stringify(s.hands)})`);
+await page.keyboard.press('Digit0');
+s = await until((st) => st.hands.shown === 2, 3000, 50);
+check(s.hands.shown === 2 && !s.hands.staff, `Sunlance: two bare hands (${JSON.stringify(s.hands)})`);
+await page.keyboard.press('Digit2');
+s = await until((st) => st.hands.bare < 0.1 && st.hands.staff, 3000, 50);
+check(s.hands.staff && s.hands.shown === 0, `back on a staff spell the hands go and the staff returns (${JSON.stringify(s.hands)})`);
 // What the spells left behind.
 s = await until((st) => st.explosions >= 6 && st.grassArea.lush > 50, 9000);
 check(s.explosions >= 6, `fireballs, meteors and singularities all end in a blast (${s.explosions} explosions)`);
 check(s.grassArea.burnt > 60, `fire burns the grass (${s.grassArea.burnt} m2 burnt)`);
 check(s.grassArea.lush > 50, `growth leaves lush grass (${s.grassArea.lush} m2)`);
-check(s.casts === 14, `every cast was counted (${s.casts})`);
+check(s.casts === 21, `every cast was counted (${s.casts})`);
 check(s.pointerLock !== 'not tried', `mouse look ran through: ${s.pointerLock}`);
 // Growth regrows a burn and heals. Start clean: a tornado still wandering from the round
 // above would burn the same grass again.
@@ -318,10 +338,11 @@ await page.keyboard.press('KeyR');
 await w('clearMonsters');
 await w('god', true);
 s = await state();
-check(castsSoFar === 14 && s.tornadoes === 0 && s.grassArea.burnt === 0, 'R ends spells in flight and restores the grass');
+check(castsSoFar === 21 && s.tornadoes === 0 && s.grassArea.burnt === 0, 'R ends spells in flight and restores the grass');
 await sleep(120);
 s = await state();
-check(s.vfx.puffs === 0 && s.vfx.shards === 0 && s.vfx.fires === 0 && s.vfx.mood === 0 && s.vfx.storm === 0, `R clears smoke, crystals, grass fires and the screen mood (${JSON.stringify(s.vfx)})`);
+check(s.cooldowns.star === 0 && s.cooldowns.sunlance === 0, `R ends every spell's rest (${JSON.stringify(s.cooldowns)})`);
+check(s.vfx.puffs === 0 && s.vfx.shards === 0 && s.vfx.bolts === 0 && s.vfx.fires === 0 && s.vfx.mood === 0 && s.vfx.storm === 0, `R clears smoke, crystals, grass fires and the screen mood (${JSON.stringify(s.vfx)})`);
 await w('teleport', ...SPOT);
 await recenter();
 await page.keyboard.press('Digit2');
@@ -537,12 +558,62 @@ s = await state();
 check(s.player.yaw < SPOT[2] - 0.15, `a hand at the screen edge turns the view that way (yaw ${SPOT[2]} -> ${s.player.yaw})`);
 await hold('open', 300);
 // Every spell has a select gesture.
-for (const [pose, id] of [['two', 'fireball'], ['three', 'freeze'], ['rock', 'meteor'], ['pinky', 'singularity'], ['side', 'tornado'], ['down', 'growth'], ['point', 'cleave']]) {
+for (const [pose, id] of [['two', 'fireball'], ['three', 'freeze'], ['rock', 'meteor'], ['pinky', 'singularity'], ['side', 'tornado'], ['down', 'growth'], ['twoSide', 'vortex'], ['threeSide', 'storm'], ['rockSide', 'sunlance'], ['pinkySide', 'star'], ['point', 'cleave']]) {
   await hold(pose, 1100);
   s = await state();
   check(s.spell === id, `holding the "${pose}" gesture selects ${id} (${s.spell})`);
 }
 await shot('11-hand-staff.jpg');
+// The two-hand spell: both hands together gather the light, parting them fires the beam.
+await hold('rockSide', 1100);
+let two0 = (await state()).sunlances;
+const holdTwo = async (ms) => {
+  const t0 = Date.now();
+  let seed = 1;
+  while (Date.now() - t0 < ms) {
+    await page.evaluate(([sd]) => window.__wristcast.inject('open', 0.56, 0.6, 0.18, sd, false, [0.4, 0.6]), [seed++]);
+    await sleep(33);
+  }
+};
+await holdTwo(1300);
+s = await state();
+check(s.spell === 'sunlance' && s.handsTogether && s.action.includes('part your hands'), `two hands held together charge the Sunlance (${s.action})`);
+check(s.hands.shown === 2 && !s.hands.staff, `both hands are drawn and the staff is put away (${JSON.stringify(s.hands)})`);
+await hold('open', 500, 0.56, 0.6);
+s = await state();
+check(s.sunlances === two0 + 1, `parting the hands fires the beam (${s.sunlances})`);
+await until((st) => st.cooldowns.sunlance === 0, 5000, 50);
+// With one hand in view the two-hand spell says what it needs, and does not charge.
+await hold('open', 900, 0.5, 0.6);
+s = await state();
+check(s.action.includes('both hands') && s.sunlances === two0 + 1 && s.hands.shown === 1, `one hand alone gets a hint, not a charge (${s.action})`);
+// Gathering Star: both hands raised gather it, lowering them throws it.
+await hold('pinkySide', 1100);
+two0 = (await state()).stars;
+const holdBoth = async (ms, cy) => {
+  const t0 = Date.now();
+  let seed = 1;
+  while (Date.now() - t0 < ms) {
+    await page.evaluate(([sd, y]) => window.__wristcast.inject('open', 0.62, y, 0.16, sd, false, [0.36, y]), [seed++, cy]);
+    await sleep(33);
+  }
+};
+await holdBoth(700, 0.62);
+s = await state();
+check(s.spell === 'star' && !s.handsRaised && !s.action.startsWith('Charging'), `two hands held low do not gather the star (${s.action})`);
+await holdBoth(1500, 0.26);
+s = await state();
+check(s.handsRaised && s.action.startsWith('Charging') && s.hands.shown === 2, `both hands raised gather the star (${s.action})`);
+await holdBoth(500, 0.62);
+s = await state();
+check(s.stars === two0 + 1, `lowering the hands throws it (${s.stars})`);
+// Let the biggest blast in the game clear before the timing-sensitive palm push below.
+await until((st) => st.vfx.puffs < 30, 30000, 250);
+// One hand far from the other is not "together".
+await page.evaluate(() => window.__wristcast.inject('open', 0.8, 0.6, 0.14, 3, false, [0.2, 0.6]));
+await sleep(120);
+check(!(await state()).handsTogether, 'two hands held apart do not charge it');
+await hold('open', 300);
 // Charge spells: fist, then open.
 await hold('three', 1100);
 let n0 = (await state()).freezes;
@@ -667,6 +738,71 @@ s = await state();
 check(!s.audio.muted && Math.abs(s.audio.volume - 0.35) < 0.01, `the volume slider sets the level (${s.audio.volume})`);
 await page.fill('#volume', '80');
 
+// ------------------------------------------------------------------ developer mode
+// Hidden until asked for; a custom sound in a slot replaces the default, a spell can be renamed.
+check((await page.locator('#dev').count()) === 0, 'developer mode is not in the page until it is asked for');
+await page.keyboard.press('Backquote');
+await page.waitForSelector('#dev.open', { timeout: 5000 });
+s = await state();
+check(s.dev.open && (await page.evaluate(() => document.pointerLockElement === null)), 'backquote opens developer mode and frees the mouse');
+check((await page.locator('#dev .slot').count()) >= 20 && (await page.locator('#dev input[data-name]').count()) === 11, 'it lists every spell with a name field and its sound slots');
+/** A 0.4 s 880 Hz tone as a 16-bit mono WAV. */
+const testWav = (() => {
+  const rate = 22050, n = Math.floor(rate * 0.4);
+  const b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin((i / rate) * 880 * 2 * Math.PI) * 0.7 * 32767 * Math.min(1, i / 200, (n - i) / 200)), 44 + i * 2);
+  return b;
+})();
+await page.setInputFiles('#dev input[type=file][data-slot="growth.cast"]', { name: 'test-tone.wav', mimeType: 'audio/wav', buffer: testWav });
+s = await until((st) => st.dev.live.includes('growth.cast'), 5000, 100);
+check(s.dev.live.includes('growth.cast') && s.dev.sounds.includes('growth.cast') && (await page.textContent('#dev .slot[data-slot="growth.cast"] .file')) === 'test-tone.wav', `a wav chosen for a slot is decoded and stored (${JSON.stringify(s.dev.sounds)}, persistent ${s.dev.persistent})`);
+await sleep(600);
+await w('audioPeak');
+await sleep(500);
+const devQuiet = await w('audioPeak');
+let plays0 = (await state()).audio.overridePlays;
+await page.click('#dev button[data-play="growth.cast"]');
+await sleep(450);
+let devPeak = await w('audioPeak');
+s = await state();
+check(s.audio.overridePlays === plays0 + 1 && devPeak > 0.15 && devPeak > devQuiet * 2, `Play sounds the custom file through the output (peak ${devPeak.toFixed(3)} against ${devQuiet.toFixed(3)} before)`);
+// A file that is not sound is refused, and the slot keeps what it had.
+await page.setInputFiles('#dev input[type=file][data-slot="growth.cast"]', { name: 'broken.wav', mimeType: 'audio/wav', buffer: Buffer.from('this is not a wav file at all') });
+await sleep(500);
+check((await page.textContent('#dev .slot[data-slot="growth.cast"] .file')).includes('could not be read') && (await state()).dev.live.includes('growth.cast'), 'a file that is not sound is refused with a message');
+await page.setInputFiles('#dev input[type=file][data-slot="meteor.impact"]', { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+await sleep(300);
+check(!(await state()).dev.sounds.includes('meteor.impact'), 'a file of the wrong type is refused');
+// Volume and name.
+await page.evaluate(() => { const r = document.querySelector('#dev input[data-volume="growth.cast"]'); r.value = '1.5'; r.dispatchEvent(new Event('input', { bubbles: true })); });
+await page.fill('#dev input[data-name="growth"]', '  Green   Thumb ');
+await page.press('#dev input[data-name="growth"]', 'Tab');
+// The name is stored first, then drawn: wait for the bar itself.
+await page.waitForFunction(() => document.querySelector('.spell[data-spell="growth"] .name')?.textContent === 'Green Thumb', null, { timeout: 4000 }).catch(() => {});
+s = await state();
+check(s.dev.names.growth === 'Green Thumb' && s.dev.volumes['growth.cast'] === 1.5 && (await page.textContent('.spell[data-spell="growth"] .name')) === 'Green Thumb', `renaming a spell changes the spell bar (${await page.textContent('.spell[data-spell="growth"] .name')}); slot volume ${s.dev.volumes['growth.cast']}`);
+// Typing in the panel is not playing: no spell switch, no walking.
+const spellBefore = s.spell, walkedBefore = s.player.walked;
+await page.type('#dev input[data-name="meteor"]', 'w2s3');
+await page.fill('#dev input[data-name="meteor"]', '');
+s = await state();
+check(s.spell === spellBefore && s.player.walked === walkedBefore, 'typing in a name field does not reach the game');
+await page.keyboard.press('Escape');
+await sleep(200);
+check(!(await state()).dev.open && (await page.locator('#dev.open').count()) === 0, 'Escape closes it');
+// In play: casting the spell uses the custom file.
+await recenter();
+await page.keyboard.press('Digit7');
+plays0 = (await state()).audio.overridePlays;
+await page.mouse.down();
+await sleep(700);
+await page.mouse.up();
+await sleep(300);
+s = await state();
+check(s.audio.overridePlays === plays0 + 1 && s.growths > 0, `casting the renamed spell plays the custom sound in the game (${s.audio.overridePlays - plays0} custom play)`);
+
 // ------------------------------------------------------------------ assets and quality levels
 for (let i = 0; i < 20 && !(s.handRigged && s.textures); i++) {
   await sleep(250);
@@ -709,6 +845,33 @@ await page.evaluate(() => window.__wristcast.ready());
 s = await state();
 check(s.quality === 'low' && !s.autoQuality, `quality choice persists across reloads (${s.quality})`);
 await page.evaluate(() => window.__wristcast.setQuality('high'));
+// Developer mode's sound and name are still there after the reload (IndexedDB), and play.
+await page.waitForFunction(() => document.querySelector('.spell[data-spell="growth"] .name')?.textContent === 'Green Thumb', null, { timeout: 4000 }).catch(() => {});
+s = await until((st) => st.dev.sounds.includes('growth.cast'), 4000, 100);
+check(s.dev.sounds.includes('growth.cast') && s.dev.names.growth === 'Green Thumb' && s.dev.volumes['growth.cast'] === 1.5 && (await page.textContent('.spell[data-spell="growth"] .name')) === 'Green Thumb', `the custom sound, its volume and the name survive a reload (${JSON.stringify(s.dev.sounds)}, ${JSON.stringify(s.dev.names)})`);
+await page.keyboard.press('Backquote');
+await page.waitForSelector('#dev.open', { timeout: 5000 });
+s = await until((st) => st.dev.live.includes('growth.cast'), 6000, 100);
+await sleep(400);
+await w('audioPeak');
+plays0 = s.audio.overridePlays;
+await page.click('#dev button[data-play="growth.cast"]');
+await sleep(450);
+devPeak = await w('audioPeak');
+s = await state();
+check(s.dev.live.includes('growth.cast') && s.audio.overridePlays === plays0 + 1 && devPeak > 0.15, `after the reload it is decoded again and plays (peak ${devPeak.toFixed(3)})`);
+await page.click('#dev-reset-all');
+s = await until((st) => st.dev.sounds.length === 0 && !st.dev.names.growth, 3000, 100);
+check(s.dev.sounds.length === 0 && s.dev.live.length === 0 && Object.keys(s.dev.names).length === 0 && (await page.textContent('.spell[data-spell="growth"] .name')) === 'Growth', 'Reset all puts every sound and name back');
+await page.click('#dev-close');
+// The ?dev=1 link opens it straight away.
+await page.goto(url + '?dev=1', { waitUntil: 'load' });
+await page.evaluate(() => window.__wristcast.ready());
+await page.waitForSelector('#dev.open', { timeout: 5000 });
+s = await state();
+check(s.dev.open && s.dev.sounds.length === 0, '?dev=1 opens developer mode; nothing is left over after Reset all');
+await page.goto(url, { waitUntil: 'load' });
+await page.evaluate(() => window.__wristcast.ready());
 
 // ------------------------------------------------------------------ phone width look
 await page.setViewportSize({ width: 375, height: 812 });
@@ -756,6 +919,17 @@ await sleep(1000);
 await p2.keyboard.up('KeyW');
 cs = await p2.evaluate(() => window.__wristcast.state());
 check(cs.mode === 'camera' && Math.hypot(cs.player.x - cp0.x, cs.player.z - cp0.z) > 3, `webcam mode: W A S D still walks (${Math.hypot(cs.player.x - cp0.x, cs.player.z - cp0.z).toFixed(1)} m)`);
+// The real tracker looks for one hand, and for two only while a two-hand spell is picked.
+check(cs.tracker.looksFor === 1, `the tracker looks for one hand by default (${cs.tracker.looksFor})`);
+const frames0 = cs.tracker.frames;
+await p2.keyboard.press('Digit0');
+await sleep(1600);
+cs = await p2.evaluate(() => window.__wristcast.state());
+check(cs.spell === 'sunlance' && cs.tracker.looksFor === 2 && cs.tracker.frames > frames0 + 5, `picking a two-hand spell switches the tracker to two hands and it keeps running (${cs.tracker.frames - frames0} more detections)`);
+await p2.keyboard.press('Digit2');
+await sleep(900);
+cs = await p2.evaluate(() => window.__wristcast.state());
+check(cs.tracker.looksFor === 1, 'and back to one hand for the other spells');
 await p2.screenshot({ path: join(outDir, '13-fake-webcam.jpg'), type: 'jpeg', quality: 80 });
 console.log('tracker assets:', JSON.stringify(assets));
 check(assets['hand_landmarker.task'] === 200 && Object.entries(assets).some(([k, v]) => k.endsWith('.wasm') && v === 200), 'MediaPipe wasm and hand model load with HTTP 200');

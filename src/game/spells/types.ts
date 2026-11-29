@@ -9,9 +9,10 @@ import type { Sfx } from '../audio';
 import type { GestureLabel } from '../../tracking/gestures';
 import type { VolumeFx } from '../volume';
 import type { IceShards } from '../shards';
+import type { Bolts } from '../bolts';
 import type { MoodId } from '../reaction';
 
-export type SpellId = 'cleave' | 'fireball' | 'freeze' | 'meteor' | 'singularity' | 'tornado' | 'growth';
+export type SpellId = 'cleave' | 'fireball' | 'freeze' | 'meteor' | 'singularity' | 'tornado' | 'growth' | 'vortex' | 'storm' | 'sunlance' | 'star';
 
 /**
  * How a spell is cast.
@@ -83,6 +84,8 @@ export interface SpellContext {
   vol: VolumeFx;
   /** Standing ice crystals. */
   shards: IceShards;
+  /** Lightning. */
+  bolts: Bolts;
   destructibles: Destructibles;
   post: PostFX;
   sfx: Sfx;
@@ -98,6 +101,8 @@ export interface SpellContext {
   mood(id: MoodId, weight: number, at?: THREE.Vector3): void;
   /** Asks for one of the pooled fire lights this frame. */
   light(pos: THREE.Vector3, color: THREE.ColorRepresentation, intensity: number, distance: number): void;
+  /** Widens the view for a moment (speed): 1 = a hard kick. Eases back by itself. */
+  fovKick(amount: number): void;
   /** A big hit at `at`: flash, radial blur and colour split, scaled by size and distance. */
   impact(at: THREE.Vector3, size: number, flash?: [number, number, number]): void;
   /** Counters the HUD and the tests read. */
@@ -105,7 +110,19 @@ export interface SpellContext {
   monsters: SpellTarget[];
   debris: DebrisApi;
   grass: GrassApi;
-  player: { pos: THREE.Vector3; heal(amount: number): void; hurt(amount: number, from?: THREE.Vector3): void };
+  player: {
+    pos: THREE.Vector3;
+    heal(amount: number): void;
+    hurt(amount: number, from?: THREE.Vector3): void;
+    /** Carries the player along a ground direction at `speed` m/s for `seconds` (walls still stop it). */
+    dash(dx: number, dz: number, speed: number, seconds: number): void;
+  };
+  /** The live aim (updated every frame): for spells that follow the reticle after the cast. */
+  aim: Aim;
+  /** True while a second hand is held next to the casting hand (webcam). */
+  handsTogether: boolean;
+  /** Camera-local palm points of the bare hands on show (none while the staff is out). */
+  palms: THREE.Vector3[];
   /** Breaks a frozen building piece into shards with effects. */
   shatterPiece(p: Piece, from: THREE.Vector3): void;
   /** Direction from the eye through a screen point (NDC). */
@@ -128,6 +145,14 @@ export interface Spell {
   areaRadius?(power: number): number;
   /** Objects whose shaders should be compiled before play (added and removed by the game). */
   warmUp?(ctx: SpellContext): THREE.Object3D[];
+  /** Seconds until the spell can be cast again (0 or absent = ready). */
+  cooldownLeft?(): number;
+  /** Called every frame while this spell is the selected one (idle effects on the staff). */
+  held?(ctx: SpellContext, aim: Aim, dt: number): void;
+  /** Called every frame while this spell is being charged (`level` 0..1). */
+  charging?(ctx: SpellContext, aim: Aim, level: number, dt: number): void;
+  /** The charge was dropped without a cast. */
+  chargeCancel?(ctx: SpellContext): void;
   /** Instant and charge spells. `power` is 0..1 (1 for instant spells). */
   cast?(ctx: SpellContext, aim: Aim, power: number): void;
   /** Stroke spells: screen-space line drawn by the hand or the mouse. */

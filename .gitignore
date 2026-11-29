@@ -10,3 +10,5 @@ assets-src/audio/**/*.mp3
 assets-src/audio/**/*.ogg
 assets-src/audio/**/*.wav
 assets-src/audio/**/*.zip
+# The owner's own recordings cannot be downloaded again: these originals are kept.
+!assets-src/audio/owner-elevenlabs/*.mp3

@@ -9,6 +9,7 @@ import { buildEnvironment, type Environment } from './environment';
 import { Particles } from './effects';
 import { VolumeFx } from './volume';
 import { IceShards } from './shards';
+import { Bolts } from './bolts';
 import { FireLights } from './lights';
 import { GrassFires } from './fires';
 import { MoodMixer, shakeAt, type MoodId } from './reaction';
@@ -27,9 +28,15 @@ import { Monster, Monsters, type MonsterDeps } from './monsters';
 import type { MonsterKind } from './monsterAI';
 import { AimSmoother, anglesToward, applyLook, clampPitch, edgeTurn, forward, handAimNdc, handScreenNdc, marchHeight, rayFromNdc } from './aim';
 import { GRID, lakeDistance, rapierHeights, riverDistance, smooth, WORLD_SIZE } from './world/heightmap';
-import { GestureRecognizer, PushDetector, type RecognizerState, type Vec3 } from '../tracking/gestures';
+import { GestureRecognizer, handsRaised, handsTogether, PushDetector, type RecognizerState, type Vec3 } from '../tracking/gestures';
+import { toImageSpace } from '../tracking/synth';
+import { bareHands, spellHandPoses } from './handPoses';
+import { imageToNdc } from './aim';
+import { palmCenter } from './hand3d';
 import { OneEuroPoints } from '../tracking/oneEuro';
 import type { HandFrame } from '../tracking/tracker';
+
+const BASE_FOV = 62;
 
 export interface GameEvents {
   onSpell(s: SpellId): void;
@@ -98,7 +105,7 @@ class GroundMarker {
   }
 }
 
-const STAT_KEYS = ['slices', 'cuts', 'explosions', 'freezes', 'shatters', 'fireballs', 'casts', 'meteors', 'singularities', 'tornadoes', 'growths', 'consumed', 'kills', 'kills_golem', 'kills_wisp', 'kills_shaman', 'damageDealt', 'damageTaken', 'monstersFrozen', 'thawed', 'mended'];
+const STAT_KEYS = ['slices', 'cuts', 'explosions', 'freezes', 'shatters', 'fireballs', 'casts', 'meteors', 'singularities', 'tornadoes', 'growths', 'vortexes', 'storms', 'sunlances', 'stars', 'consumed', 'kills', 'kills_golem', 'kills_wisp', 'kills_shaman', 'damageDealt', 'damageTaken', 'monstersFrozen', 'thawed', 'mended'];
 
 export class Game implements SpellContext {
   readonly renderer: THREE.WebGLRenderer;
@@ -107,6 +114,8 @@ export class Game implements SpellContext {
   readonly destructibles = new Destructibles();
   readonly sfx = new Sfx();
   readonly hand = new Hand3D();
+  /** The other hand: drawn for the two-hand spells. */
+  readonly hand2 = new Hand3D();
   readonly staff = new Staff();
   env!: Environment;
   readonly fx = {
@@ -121,6 +130,7 @@ export class Game implements SpellContext {
   };
   readonly vol = new VolumeFx(1500);
   readonly shards = new IceShards(320);
+  readonly bolts = new Bolts();
   readonly fireLights = new FireLights();
   readonly fires = new GrassFires();
   readonly moods = new MoodMixer();
@@ -175,6 +185,23 @@ export class Game implements SpellContext {
   spell: SpellId = 'cleave';
   private charge = 0;
   private charging: 'hand' | 'mouse' | null = null;
+  /** The hand charge was started by two hands held together (not by a fist). */
+  private chargeByTwo = false;
+  private castInCharge = false;
+  handsTogether = false;
+  /** Both hands are held up high (webcam). */
+  handsRaised = false;
+  /** A second hand is in the webcam picture. */
+  secondHand = false;
+  private secondSeenAt = -9;
+  private twoOkAt = -9;
+  private lastTwoNote = -9;
+  /** 0..1: the bare hands are out and the staff is put away. */
+  bare = 0;
+  /** 1 at a bare-hand cast, easing to 0: the thrust of the hands. */
+  private thrust = 0;
+  readonly palms: THREE.Vector3[] = [];
+  private fovPunch = 0;
   private chargeSound: LoopHandle | null = null;
 
   // hand pipeline
@@ -210,10 +237,10 @@ export class Game implements SpellContext {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
-    this.camera = new THREE.PerspectiveCamera(62, 1, 0.03, 1600);
+    this.camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.03, 1600);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
-    this.camera.add(this.hand.group, this.staff.group);
+    this.camera.add(this.hand.group, this.hand2.group, this.staff.group);
   }
 
   get monsters(): SpellTarget[] {
@@ -227,13 +254,14 @@ export class Game implements SpellContext {
     // hand until they arrive.
     void loadMaterialTextures(base, this.renderer.capabilities.getMaxAnisotropy() > 4 ? 8 : 4).catch((e) => console.warn('Textures failed to load', e));
     void this.hand.load(`${base}assets/hand-right.glb`);
+    void this.hand2.load(`${base}assets/hand-right.glb`);
     await RAPIER.init();
     this.destructibles.initPhysics();
     this.env = buildEnvironment(this.scene, this.renderer);
     this.destructibles.addTerrain(rapierHeights(this.env.world), GRID - 1, WORLD_SIZE, this.env.obstacles);
     this.debris = new Debris(this.destructibles.world);
     this.player = new Player(this.destructibles.world, (x, z) => this.env.world.height(x, z));
-    this.scene.add(this.destructibles.group, this.debris.mesh, ...this.particleSystems().map((p) => p.points), this.flash, ...this.fireLights.lights, this.vol.mesh, this.shards.mesh, this.marker.mesh);
+    this.scene.add(this.destructibles.group, this.debris.mesh, ...this.particleSystems().map((p) => p.points), this.flash, ...this.fireLights.lights, this.vol.mesh, this.shards.mesh, this.bolts.mesh, this.marker.mesh);
     this.post = new PostFX(this.renderer, this.scene, this.camera, this.qualitySettings);
     if (new URLSearchParams(location.search).has('dof')) void this.post.enableDof(30);
     this.destructibles.onRemove = (p) => {
@@ -301,6 +329,8 @@ export class Game implements SpellContext {
     this.vol.update(0, 0, this.camera, SUN_DIR, null);
     this.shards.spawn(at, new THREE.Vector3(0, 1, 0), 1, 1);
     this.shards.update(0.01, this.camera, SUN_DIR, null);
+    this.bolts.add(at, at.clone().add(new THREE.Vector3(1, 1, 0)));
+    this.bolts.update(0.001, this.camera);
     this.renderer.compile(this.scene, this.camera);
     this.post.render(0, 0);
     if (frozen && keep) frozen.mesh.material = keep;
@@ -310,6 +340,7 @@ export class Game implements SpellContext {
     this.debris.clear();
     this.vol.clear();
     this.shards.clear();
+    this.bolts.clear();
     this.marker.mesh.visible = false;
     for (const k of STAT_KEYS) this.stats[k] = 0;
   }
@@ -431,6 +462,7 @@ export class Game implements SpellContext {
     for (const ps of this.particleSystems()) ps.clear();
     this.vol.clear();
     this.shards.clear();
+    this.bolts.clear();
     this.fires.clear();
     this.fireLights.off();
     this.moods.reset();
@@ -483,6 +515,14 @@ export class Game implements SpellContext {
       this.camera.rotation.y += nx * s * 0.016;
       this.camera.rotation.z += nr * s * 0.03;
     }
+    if (this.fovPunch > 0 || this.camera.fov !== BASE_FOV) {
+      this.fovPunch = Math.max(0, this.fovPunch - dt * 2.2);
+      const fov = BASE_FOV + 16 * this.fovPunch * this.fovPunch * (3 - 2 * this.fovPunch);
+      if (Math.abs(fov - this.camera.fov) > 0.01) {
+        this.camera.fov = fov;
+        this.camera.updateProjectionMatrix();
+      }
+    }
     this.camera.updateMatrixWorld();
   }
 
@@ -525,17 +565,23 @@ export class Game implements SpellContext {
     if (steps === 3) this.accumulator = 0;
 
     this.monsterMgr.update(dt, this.time);
+    const spell = this.current;
+    if (this.mode !== 'none' && !pl.dead) {
+      spell.held?.(this, this.aim, dt);
+      if (this.charging) spell.charging?.(this, this.aim, Math.min(1, this.charge + dt / (spell.chargeTime ?? 1.1)), dt);
+    }
     for (const sp of this.spells) sp.update(this, dt);
     updateBlasts(this, dt);
-    const spell = this.current;
     if (this.charging) {
       this.charge = Math.min(1, this.charge + dt / (spell.chargeTime ?? 1.1));
       this.chargeSound?.setRate(0.75 + this.charge * 0.9, 0.05);
       this.events.onCharge(this.charge);
     }
-    this.hand.charge = this.charging === 'hand' ? this.charge : 0;
+    this.updateBareHands(dt);
+    this.hand.charge = this.charging === 'hand' && !bareHands(this.spell) ? this.charge : 0;
     this.hand.casting = this.strokeSource === 'hand' ? 1 : 0;
     this.hand.update(dt);
+    this.hand2.update(dt);
 
     // The staff: at rest by the right hip with the mouse, floating at the hand's aim point.
     let orbTarget: THREE.Vector3 | null = null;
@@ -544,8 +590,8 @@ export class Game implements SpellContext {
       const d = 0.4, th = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
       orbTarget = new THREE.Vector3(this.aimNdc.x * d * th * this.camera.aspect, (this.aimNdc.y - 0.06) * d * th, -d);
     }
-    this.staff.visible = !pl.dead;
-    this.staff.update(dt, { time: this.time, charge: this.charging ? this.charge : 0, sway: pl.sway, speed: pl.speed, turn: this.turnRate, orbTarget, followScale: 0.4 }, this.fx);
+    this.staff.visible = !pl.dead && this.bare < 0.97;
+    this.staff.update(dt, { time: this.time, charge: this.charging ? this.charge : 0, sway: pl.sway, speed: pl.speed, turn: this.turnRate, orbTarget: this.bare > 0.5 ? null : orbTarget, followScale: 0.4, stow: this.bare }, this.fx);
 
     // Area spells show where they will land.
     const radius = spell.areaRadius?.(this.charging ? this.charge : 0.35);
@@ -560,6 +606,7 @@ export class Game implements SpellContext {
     const fog = this.scene.fog as THREE.FogExp2 | null;
     this.vol.update(dt, this.time, this.camera, SUN_DIR, fog, 1 - 0.35 * this.storm);
     this.shards.update(dt, this.camera, SUN_DIR, fog);
+    this.bolts.update(dt, this.camera);
     const f = forward(pl.view);
     this.env.update(this.time, dt, this.camera, new THREE.Vector3(pl.pos.x + f.x * 16, pl.pos.y, pl.pos.z + f.z * 16));
     sharedUniforms.uTime.value = this.time;
@@ -604,6 +651,18 @@ export class Game implements SpellContext {
       this.aimNdc.set(this.aimSmooth.x, this.aimSmooth.y);
       this.hand.setLandmarks(img, world, this.camera, this.videoAspect, frame.handedness, handScreenNdc(this.aimNdc));
       this.handAiming = true;
+      this.handsTogether = handsTogether(frame.image, frame.second, this.videoAspect);
+      this.handsRaised = handsRaised(frame.image, frame.second);
+      this.secondHand = !!frame.second;
+      if (frame.second) this.secondSeenAt = this.time;
+      // The second hand is drawn for the two-hand spells, where it is in the picture
+      // relative to the first.
+      if (frame.second && bareHands(this.spell) === 2) {
+        const a = palmCenter(frame.image), b = palmCenter(frame.second);
+        const na = imageToNdc(a.x, a.y), nb = imageToNdc(b.x, b.y), at = handScreenNdc(this.aimNdc);
+        this.hand2.forceChirality(null);
+        this.hand2.setLandmarks(frame.second, frame.secondWorld ?? frame.second, this.camera, this.videoAspect, frame.handedness === 'Right' ? 'Left' : 'Right', { x: at.x + nb.x - na.x, y: at.y + nb.y - na.y });
+      } else this.hand2.hide();
       this.applyGesture(state, img, now);
     } else {
       this.lastHandTime = now;
@@ -615,6 +674,10 @@ export class Game implements SpellContext {
         this.hand.hide();
         this.push.reset();
         this.handAiming = false;
+        this.handsTogether = false;
+        this.handsRaised = false;
+        this.secondHand = false;
+        this.hand2.hide();
       }
       this.applyGesture(state, null, now);
     }
@@ -623,8 +686,54 @@ export class Game implements SpellContext {
     void dt;
   }
 
+  /** False (with a message) while the selected spell is recharging. */
+  private spellReady() {
+    const left = this.current.cooldownLeft?.() ?? 0;
+    if (left <= 0) return true;
+    if (this.time - this.lastCooldownNote > 1.2) {
+      this.lastCooldownNote = this.time;
+      this.events.onMessage(`${this.current.name} is gathering strength: ${Math.ceil(left)} s`, 1200);
+    }
+    return false;
+  }
+  private lastCooldownNote = -9;
+
+  /**
+   * The bare hands of the spells cast without the staff. With the webcam they are the
+   * player's own tracked hands; with the mouse they are posed from the spell's state.
+   * Either way the staff sinks away as they come up, and comes back when they go.
+   */
+  private updateBareHands(dt: number) {
+    const n = this.mode === 'none' || this.player.dead ? 0 : bareHands(this.spell);
+    this.bare += ((n ? 1 : 0) - this.bare) * Math.min(1, dt * 6);
+    if (this.bare < 0.002) this.bare = 0;
+    // The thrust holds while a beam is still burning, then relaxes.
+    const holding = n > 0 && this.spell === 'sunlance' && (this.current.cooldownLeft?.() ?? 0) > 0;
+    this.thrust = holding ? 1 : Math.max(0, this.thrust - dt * 1.9);
+    for (const h of [this.hand, this.hand2]) h.tipLight = !n;
+    this.palms.length = 0;
+    if (this.mode === 'mouse') {
+      if (!n) {
+        this.hand.hide();
+        this.hand2.hide();
+        return;
+      }
+      const poses = spellHandPoses(this.spell, { charge: this.charging ? this.charge : 0, cast: this.thrust, appear: this.bare, time: this.time });
+      const hands = [this.hand, this.hand2];
+      poses.forEach((p, i) => {
+        hands[i].forceChirality(p.right);
+        hands[i].setLandmarks(toImageSpace(p.world, 0.5, 0.5, p.size), p.world, this.camera, 1, p.right ? 'Right' : 'Left', p.ndc);
+      });
+      for (let i = poses.length; i < 2; i++) hands[i].hide();
+    } else this.hand.forceChirality(null);
+    if (!n) return;
+    for (const h of [this.hand, this.hand2]) if (h.visibleTarget) this.palms.push(h.palmPoint());
+  }
+
   private startCharge(source: 'hand' | 'mouse') {
     if (this.charging === source) return;
+    if (!this.spellReady()) return;
+    this.castInCharge = false;
     this.charging = source;
     this.charge = 0;
     this.chargeSound?.stop(0.1);
@@ -632,6 +741,8 @@ export class Game implements SpellContext {
   }
 
   private stopCharge() {
+    if (this.charging && !this.castInCharge) this.current.chargeCancel?.(this);
+    this.castInCharge = false;
     this.charging = null;
     this.charge = 0;
     this.chargeSound?.stop(0.15);
@@ -679,22 +790,48 @@ export class Game implements SpellContext {
       // An open palm pushed toward the screen.
       const isOpen = label === 'open';
       const size = img ? Math.hypot((img[9].x - img[0].x) * this.videoAspect, img[9].y - img[0].y) : 0;
-      if (this.push.update(isOpen, size, now)) {
+      if (this.push.update(isOpen, size, now) && this.spellReady()) {
         this.castNow(1);
         this.action = `${spell.name}!`;
       } else this.action = isOpen ? spell.hint.hand : spell.hint.ready;
     } else {
       // A fist charges, opening the hand releases.
-      if (label === 'fist') {
+      if (bareHands(spell.id) === 2) {
+        // Two-hand spells: Sunlance charges while both hands are held together, Gathering
+        // Star while both are raised; parting or lowering them lets it go. A hand that
+        // drops out of the picture for a moment does not count as letting go.
+        const want = spell.id === 'star' ? this.handsRaised : this.handsTogether;
+        if (want) this.twoOkAt = this.time;
+        const held = want || (this.charging === 'hand' && this.time - this.twoOkAt < 0.25);
+        const how = spell.id === 'star' ? ['raise both hands above your head', 'lower your hands to throw'] : ['bring both hands together', 'part your hands to fire'];
+        if (held) {
+          this.chargeByTwo = true;
+          this.startCharge('hand');
+          this.action = `Charging ${spell.name.toLowerCase()}: ${how[1]}`;
+        } else if (this.charging === 'hand') {
+          if (this.charge > 0.2) {
+            this.castNow(this.charge);
+            this.action = `${spell.name}!`;
+          }
+          this.stopCharge();
+        } else if (this.time - this.secondSeenAt > 0.4) {
+          this.action = `${spell.name} needs both hands: show your other hand`;
+          if (this.time - this.lastTwoNote > 4) {
+            this.lastTwoNote = this.time;
+            this.events.onMessage(`${spell.name} needs both hands in view`, 1800);
+          }
+        } else this.action = `${spell.name}: ${how[0]}`;
+      } else if (label === 'fist') {
+        this.chargeByTwo = false;
         this.startCharge('hand');
         this.action = `Charging ${spell.name.toLowerCase()}: open your hand to release`;
       } else if (this.charging === 'hand') {
-        if (openish && this.charge > 0.2) {
+        if ((openish || this.chargeByTwo) && this.charge > 0.2) {
           this.castNow(this.charge);
           this.action = `${spell.name}!`;
         }
         // 'unknown' is the hand half way between fist and open: keep the charge.
-        if (label !== 'unknown') this.stopCharge();
+        if (label !== 'unknown' || this.chargeByTwo) this.stopCharge();
       } else this.action = spell.hint.ready;
     }
   }
@@ -705,8 +842,8 @@ export class Game implements SpellContext {
   }
 
   /** Feeds a synthetic hand (used by tests and the debug hook). */
-  injectHand(image: Vec3[] | null, world: Vec3[] | null, handedness = 'Right') {
-    this.injected = image && world ? { image, world, handedness, time: performance.now() } : null;
+  injectHand(image: Vec3[] | null, world: Vec3[] | null, handedness = 'Right', second?: Vec3[], secondWorld?: Vec3[]) {
+    this.injected = image && world ? { image, world, handedness, time: performance.now(), second, secondWorld } : null;
   }
 
   // ---------------------------------------------------------------- aim + cast
@@ -762,10 +899,20 @@ export class Game implements SpellContext {
     } else a.ground.set(a.point.x, 0, a.point.z);
     a.ground.y = this.groundHeight(a.ground.x, a.ground.z);
     this.staff.orbWorld(a.origin);
+    // Bare-hand spells leave the hands: the palm, or the space between two palms.
+    if (this.bare > 0.5 && this.palms.length) {
+      a.origin.set(0, 0, 0);
+      for (const p of this.palms) a.origin.add(p);
+      a.origin.multiplyScalar(1 / this.palms.length);
+      a.origin.z -= 0.06;
+      a.origin.applyMatrix4(this.camera.matrixWorld);
+    }
   }
 
   private castNow(power: number) {
     if (this.player.dead) return;
+    this.castInCharge = true;
+    if (bareHands(this.spell)) this.thrust = 1;
     this.destructibles.snap();
     this.updateAim();
     this.current.cast?.(this, { eye: this.aim.eye.clone(), dir: this.aim.dir.clone(), origin: this.aim.origin.clone(), point: this.aim.point.clone(), ground: this.aim.ground.clone() }, power);
@@ -812,8 +959,9 @@ export class Game implements SpellContext {
       this.strokeSource = 'mouse';
       this.strokeCursor.set(0, 0);
       spell.strokeBegin?.(this, this.strokeCursor);
-    } else if (spell.style === 'instant') this.castNow(1);
-    else this.startCharge('mouse');
+    } else if (spell.style === 'instant') {
+      if (this.spellReady()) this.castNow(1);
+    } else this.startCharge('mouse');
   }
 
   pointerUp() {
@@ -834,6 +982,10 @@ export class Game implements SpellContext {
   addShake(amount: number, at?: THREE.Vector3, reach = 70) {
     const a = at ? shakeAt(amount, at.distanceTo(this.player.pos), reach) : amount;
     this.shake = Math.min(1, this.shake + a);
+  }
+
+  fovKick(amount: number) {
+    this.fovPunch = Math.min(1, Math.max(this.fovPunch, amount));
   }
 
   mood(id: MoodId, weight: number, at?: THREE.Vector3) {

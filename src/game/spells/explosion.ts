@@ -43,6 +43,10 @@ const tmpV = new THREE.Vector3();
 
 export interface FireburstOptions {
   arcane?: boolean;
+  /** Colour ramp of the fire (default: fire, or arcane when `arcane` is set). */
+  palette?: number;
+  /** Colour the puffs cool to. */
+  smoke?: string;
   /** Seconds of smoke column afterwards (0 = none). */
   linger?: number;
 }
@@ -54,8 +58,8 @@ export interface FireburstOptions {
 export function fireburst(ctx: SpellContext, at: THREE.Vector3, size: number, o: FireburstOptions = {}) {
   const vol = ctx.vol;
   const arcane = !!o.arcane;
-  const palette = arcane ? PALETTE.arcane : PALETTE.fire;
-  const smoke = arcane ? '#3a2d58' : '#6b635c';
+  const palette = o.palette ?? (arcane ? PALETTE.arcane : PALETTE.fire);
+  const smoke = o.smoke ?? (arcane ? '#3a2d58' : '#6b635c');
   const hot = 1.5;
   const burn = 0.75 + size * 0.11;
   const life = 2.4 + size * 0.36;

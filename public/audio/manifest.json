@@ -497,6 +497,48 @@
       "duration": 14.0,
       "loop": true,
       "channels": 2
+    },
+    "vortex_orb": {
+      "file": "vortex_orb.m4a",
+      "duration": 4.8,
+      "loop": false,
+      "channels": 1
+    },
+    "vortex_orb_loop": {
+      "file": "vortex_orb_loop.m4a",
+      "duration": 1.8,
+      "loop": true,
+      "channels": 1
+    },
+    "storm_edge_loop": {
+      "file": "storm_edge_loop.m4a",
+      "duration": 3.0,
+      "loop": true,
+      "channels": 1
+    },
+    "storm_edge_strike": {
+      "file": "storm_edge_strike.m4a",
+      "duration": 3.0,
+      "loop": false,
+      "channels": 1
+    },
+    "sunlance_charge": {
+      "file": "sunlance_charge.m4a",
+      "duration": 6.2,
+      "loop": false,
+      "channels": 1
+    },
+    "sunlance_beam": {
+      "file": "sunlance_beam.m4a",
+      "duration": 5.24,
+      "loop": false,
+      "channels": 1
+    },
+    "gathering_star": {
+      "file": "gathering_star.m4a",
+      "duration": 4.7,
+      "loop": false,
+      "channels": 1
     }
   }
 }

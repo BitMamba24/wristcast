@@ -4,7 +4,7 @@
 // Everything stays on the device: frames never leave the browser.
 
 import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
-import type { Vec3 } from './gestures';
+import { primaryHand, type Vec3 } from './gestures';
 
 export const MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -17,6 +17,9 @@ export interface HandFrame {
   /** Physical hand ('Right' or 'Left'), already corrected for MediaPipe's mirror assumption. */
   handedness: string;
   time: number;
+  /** Image and world landmarks of a second hand in view, if any (two-hand spells). */
+  second?: Vec3[];
+  secondWorld?: Vec3[];
 }
 
 export class HandTracker {
@@ -59,6 +62,9 @@ export class HandTracker {
       HandLandmarker.createFromOptions(fileset, {
         baseOptions: { modelAssetPath: MODEL_URL, delegate },
         runningMode: 'VIDEO',
+        // One hand, until a two-hand spell is picked (setHands). Measured on an M5 Pro:
+        // looking for two hands costs about 17 ms a camera frame against 9 ms for one, even
+        // with a single hand in view, because the palm detector then runs on every frame.
         numHands: 1,
         minHandDetectionConfidence: 0.55,
         minHandPresenceConfidence: 0.5,
@@ -90,7 +96,7 @@ export class HandTracker {
 
   /** Call once per animation frame. Detects only when the video has a new frame. */
   poll(now: number): boolean {
-    if (!this.landmarker || !this.running) return false;
+    if (!this.landmarker || !this.running || this.reconfiguring) return false;
     if (this.video.readyState < 2) return false;
     const vt = this.video.currentTime;
     if (vt === this.lastVideoTime) return false;
@@ -105,18 +111,48 @@ export class HandTracker {
     this.lastDetect = now;
     this.frames++;
     if (res.landmarks.length > 0) {
+      // With two hands in view MediaPipe's order can swap from frame to frame: keep casting
+      // with the hand whose wrist is nearest to the last casting wrist.
+      const k = primaryHand(res.landmarks.map((l) => l[0]), this.latest?.image[0] ?? null);
+      const other = res.landmarks.length > 1 ? res.landmarks[1 - k] : null;
       this.latest = {
-        image: res.landmarks[0].map((p) => ({ x: p.x, y: p.y, z: p.z })),
-        world: (res.worldLandmarks[0] ?? res.landmarks[0]).map((p) => ({ x: p.x, y: p.y, z: p.z })),
+        image: res.landmarks[k].map((p) => ({ x: p.x, y: p.y, z: p.z })),
+        world: (res.worldLandmarks[k] ?? res.landmarks[k]).map((p) => ({ x: p.x, y: p.y, z: p.z })),
         // MediaPipe labels handedness as if the image were mirrored (selfie view). We feed it
         // the raw webcam frame, so its labels are swapped; store the physical hand.
-        handedness: (res.handedness[0]?.[0]?.categoryName ?? 'Left') === 'Left' ? 'Right' : 'Left',
+        handedness: (res.handedness[k]?.[0]?.categoryName ?? 'Left') === 'Left' ? 'Right' : 'Left',
         time: now,
+        second: other ? other.map((p) => ({ x: p.x, y: p.y, z: p.z })) : undefined,
+        secondWorld: other ? (res.worldLandmarks[1 - k] ?? other).map((p) => ({ x: p.x, y: p.y, z: p.z })) : undefined,
       };
     } else {
       this.latest = null;
     }
     return true;
+  }
+
+  /** How many hands are being looked for (1 or 2). */
+  hands = 1;
+  private reconfiguring = false;
+  /** What the model is set to (it starts on one hand). */
+  private applied = 1;
+  /**
+   * Looks for one hand or two. Two only while a two-hand spell is selected: it nearly
+   * doubles the cost of every camera frame. Detection pauses while the model is reset.
+   */
+  async setHands(n: 1 | 2) {
+    if (n === this.applied && n === this.hands) return;
+    this.hands = n;
+    if (!this.landmarker || this.reconfiguring) return;
+    this.applied = n;
+    this.reconfiguring = true;
+    try {
+      await this.landmarker.setOptions({ numHands: n });
+    } catch {
+      /* keeps the old setting: one-hand play still works */
+    } finally {
+      this.reconfiguring = false;
+    }
   }
 
   stop() {

@@ -127,6 +127,14 @@ export class Player {
     const k = 1 - Math.exp(-dt * (this.grounded ? 12 : 2.5));
     this.vel.x += (mx * top - this.vel.x) * k;
     this.vel.z += (mz * top - this.vel.z) * k;
+    if (this.dashT > 0) {
+      // Dashing: the dash owns the horizontal speed, and hands back a walking pace at the end.
+      const v = Math.min(this.dashSpeed, this.dashT / Math.max(dt, 1e-4));
+      this.dashT -= v * dt;
+      if (this.dashT < 0.01) this.dashT = 0;
+      this.vel.x = this.dashV.x * v;
+      this.vel.z = this.dashV.z * v;
+    }
     this.vel.y -= GRAVITY * dt;
     if (input.jump && this.grounded) {
       this.vel.y = JUMP;
@@ -176,6 +184,23 @@ export class Player {
       this.walked += moved;
       if (Math.floor(this.bob / Math.PI) !== before) this.onStep?.();
     }
+  }
+
+  private dashV = new THREE.Vector3();
+  /** Metres of dash still to go. */
+  private dashT = 0;
+  private dashSpeed = 0;
+  /** Carries the player along the ground at a fixed speed for a moment; walls still stop it. */
+  dash(dx: number, dz: number, speed: number, seconds: number) {
+    const l = Math.hypot(dx, dz);
+    if (l < 1e-6 || this.dead) return;
+    this.dashV.set(dx / l, 0, dz / l);
+    this.dashSpeed = speed;
+    // Kept as a distance: a slow frame must not carry the player further than asked.
+    this.dashT = speed * seconds;
+  }
+  get dashing() {
+    return this.dashT > 0;
   }
 
   /** A shove (monster hits, blasts). */

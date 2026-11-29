@@ -33,6 +33,12 @@ export const MOODS = {
   singularity: { tint: [0.86, 0.84, 1.04], saturation: 0.45, exposure: 0.8, storm: 0.85, stormTint: [0.2, 0.16, 0.34], haze: 0, lens: 1, blur: 0.1 },
   frost: { tint: [0.86, 0.98, 1.16], saturation: 0.82, exposure: 1.04, storm: 0.3, stormTint: [0.72, 0.86, 1.0], haze: 0, lens: 0, blur: 0 },
   tornado: { tint: [1.04, 0.95, 0.88], saturation: 0.86, exposure: 0.9, storm: 0.75, stormTint: [0.42, 0.36, 0.36], haze: 1, lens: 0, blur: 0 },
+  /** Sunlance: everything bleaches toward hot gold, and the air shimmers. */
+  sun: { tint: [1.1, 1.02, 0.86], saturation: 1.06, exposure: 1.02, storm: 0.25, stormTint: [1.0, 0.8, 0.5], haze: 0.75, lens: 0, blur: 0.06 },
+  /** Gathering Star: the valley dims so the star is the light in it. */
+  star: { tint: [1.02, 0.92, 1.08], saturation: 0.88, exposure: 0.86, storm: 0.7, stormTint: [0.34, 0.22, 0.42], haze: 0, lens: 0, blur: 0 },
+  /** Storm Edge: the instant after the strike, drained and cold. */
+  spark: { tint: [1.06, 1.02, 0.9], saturation: 0.7, exposure: 1.08, storm: 0.4, stormTint: [0.5, 0.48, 0.42], haze: 0, lens: 0, blur: 0 },
   growth: { tint: [0.95, 1.08, 0.93], saturation: 1.12, exposure: 1.03, storm: 0, stormTint: [1, 1, 1], haze: 0, lens: 0, blur: 0 },
 } satisfies Record<string, Grade>;
 

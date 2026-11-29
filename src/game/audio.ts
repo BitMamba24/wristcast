@@ -44,6 +44,26 @@ const MUTE_KEY = 'wristcast.muted';
 const MAX_VOICES = 36;
 const DEAD_LOOP: LoopHandle = { setGain() {}, setRate() {}, setPos() {}, stop() {}, alive: false };
 
+/**
+ * Which sound event belongs to which developer-mode slot (see src/dev/overrides.ts). A
+ * custom file in a slot replaces everything that event plays; a slot volume scales it.
+ */
+export const SLOT_METHODS: Record<string, string> = {
+  'cleave.ready': 'blade', 'cleave.cast': 'slash',
+  'fireball.cast': 'fireLaunch', 'fireball.impact': 'explosion',
+  'freeze.cast': 'frost', 'freeze.impact': 'shatter',
+  'meteor.charge': 'meteorCall', 'meteor.cast': 'meteorFall', 'meteor.impact': 'meteorImpact',
+  'singularity.cast': 'singularityHum', 'singularity.impact': 'singularityCollapse',
+  'tornado.cast': 'tornadoLoop', 'growth.cast': 'growth',
+  'vortex.charge': 'vortexHold', 'vortex.cast': 'vortexThrow', 'vortex.impact': 'vortexBurst',
+  'storm.charge': 'stormCrackle', 'storm.cast': 'stormStrike',
+  'sunlance.charge': 'sunlanceCharge', 'sunlance.cast': 'sunlanceBeam',
+  'star.charge': 'starGather', 'star.cast': 'starThrow', 'star.impact': 'starImpact',
+};
+
+/** Slots whose sound goes on for as long as the spell does: a custom file there is looped. */
+export const LOOP_SLOTS = ['singularity.cast', 'tornado.cast', 'vortex.charge', 'storm.charge'];
+
 export class Sfx {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -71,7 +91,22 @@ export class Sfx {
   total = 0;
   private ambient: { wind: LoopHandle; birds: LoopHandle; water: LoopHandle; crackle: LoopHandle } | null = null;
 
+  // Developer mode: custom files per slot, and which slot is sounding right now.
+  private custom = new Map<string, AudioBuffer>();
+  private slotVolume = new Map<string, number>();
+  private slot: string | null = null;
+  private slotUsed = false;
+  /** How many times a custom file has been started (for the tests). */
+  overridePlays = 0;
+  private ears: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 };
+
   constructor() {
+    // Each spell event runs inside its slot, so one place decides custom file or default.
+    const self = this as unknown as Record<string, (...a: unknown[]) => unknown>;
+    for (const [slot, method] of Object.entries(SLOT_METHODS)) {
+      const fn = self[method].bind(this);
+      self[method] = (...a: unknown[]) => this.inSlot(slot, () => fn(...a));
+    }
     try {
       const v = Number(localStorage.getItem(VOLUME_KEY));
       if (localStorage.getItem(VOLUME_KEY) !== null && v >= 0 && v <= 1) this.volume = v;
@@ -189,6 +224,69 @@ export class Sfx {
     return !!this.ctx;
   }
 
+  /** The outermost event wins: a blast inside the meteor's impact belongs to the meteor. */
+  private inSlot<T>(slot: string, run: () => T): T {
+    if (this.slot) return run();
+    this.slot = slot;
+    this.slotUsed = false;
+    try {
+      return run();
+    } finally {
+      this.slot = null;
+    }
+  }
+
+  /** The custom buffer to play now, null to skip (the slot's file is already sounding), or undefined for the default. */
+  private customNow(looping: boolean): AudioBuffer | null | undefined {
+    const buf = this.slot ? this.custom.get(this.slot) : undefined;
+    if (!buf) return undefined;
+    // In a loop slot the file belongs to the loop: the one-shots around it stay silent.
+    if (this.slotUsed || LOOP_SLOTS.includes(this.slot!) !== looping) return null;
+    this.slotUsed = true;
+    this.overridePlays++;
+    return buf;
+  }
+
+  private volumeNow() {
+    return this.slot ? this.slotVolume.get(this.slot) ?? 1 : 1;
+  }
+
+  /** Decodes a sound file (mp3, wav, m4a, ogg). Rejects when the browser cannot read it. */
+  async decode(bytes: ArrayBuffer): Promise<AudioBuffer> {
+    const ctx = this.ctx ?? new OfflineAudioContext(1, 1, 44100);
+    // decodeAudioData detaches its input: hand it a copy, the caller keeps the bytes to store.
+    return ctx.decodeAudioData(bytes.slice(0));
+  }
+
+  /** Puts a custom sound in a slot, or (null) takes it out again. */
+  setOverride(slot: string, buf: AudioBuffer | null) {
+    if (buf) this.custom.set(slot, buf);
+    else this.custom.delete(slot);
+  }
+
+  setSlotVolume(slot: string, v: number) {
+    if (v === 1) this.slotVolume.delete(slot);
+    else this.slotVolume.set(slot, Math.min(2, Math.max(0, v)));
+  }
+
+  hasOverride(slot: string) {
+    return this.custom.has(slot);
+  }
+
+  /** Plays a slot as the game would (custom file or default), for the preview button. */
+  preview(slot: string) {
+    const method = SLOT_METHODS[slot];
+    if (!method || !this.ctx) return false;
+    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    const before = this.played;
+    const at = { ...this.ears } as unknown as THREE.Vector3;
+    const out = (this as unknown as Record<string, (...a: unknown[]) => unknown>)[method](at, 2);
+    // Loops and held sounds are let go after a moment.
+    if (out && typeof out === 'object' && 'stop' in out) setTimeout(() => (out as LoopHandle).stop(0.3), 2600);
+    else if (typeof out === 'function') setTimeout(() => (out as (f?: number) => void)(0.3), 4500);
+    return this.played > before;
+  }
+
   setMuted(m: boolean) {
     this.muted = m;
     try {
@@ -223,6 +321,7 @@ export class Sfx {
       this.meter.getFloatTimeDomainData(this.meterBuf);
       for (let i = 0; i < this.meterBuf.length; i += 4) this.peak = Math.max(this.peak, Math.abs(this.meterBuf[i]));
     }
+    this.ears = { x: pos.x, y: pos.y, z: pos.z };
     const l = ctx.listener;
     if (l.positionX) {
       const t = ctx.currentTime;
@@ -283,7 +382,11 @@ export class Sfx {
   private start(name: string, o: PlayOptions): boolean {
     const ctx = this.ctx;
     if (!ctx || !this.dry || !this.wet || ctx.state !== 'running') return false;
-    const buf = this.pick(name);
+    const own = this.customNow(false);
+    if (own === null) return true;
+    // A custom file plays whole, as recorded: no pitch change, no trimming, no muffling.
+    if (own) o = { pos: o.pos, reverb: o.reverb, gain: 0.85, rate: 1, rateVar: 0 };
+    const buf = own ?? this.pick(name);
     if (!buf) return false;
     if (this.voices >= MAX_VOICES) return true;
     const t = ctx.currentTime + (o.delay ?? 0);
@@ -291,7 +394,7 @@ export class Sfx {
     src.buffer = buf;
     src.playbackRate.value = (o.rate ?? 1) * (1 + (Math.random() * 2 - 1) * (o.rateVar ?? 0.06));
     const g = ctx.createGain();
-    const level = (o.gain ?? 1) * (0.88 + Math.random() * 0.24);
+    const level = (o.gain ?? 1) * (own ? 1 : 0.88 + Math.random() * 0.24) * this.volumeNow();
     g.gain.value = level;
     let node: AudioNode = src;
     if (o.lowpass) {
@@ -312,6 +415,16 @@ export class Sfx {
     this.voices++;
     this.played++;
     src.onended = () => this.voices--;
+    this.lastStop = (fade = 0.15) => {
+      try {
+        const now = ctx.currentTime;
+        g.gain.cancelScheduledValues(now);
+        g.gain.setTargetAtTime(0, now, Math.max(0.01, fade / 3));
+        src.stop(now + fade + 0.05);
+      } catch {
+        /* already ended */
+      }
+    };
     src.start(t, Math.min(o.offset ?? 0, Math.max(0, buf.duration - 0.1)));
     if (o.duration) {
       g.gain.setValueAtTime(level, t + o.duration);
@@ -319,6 +432,14 @@ export class Sfx {
       src.stop(t + o.duration + 0.2);
     }
     return true;
+  }
+
+  private lastStop: ((fade?: number) => void) | null = null;
+  /** Plays one sample and returns a function that fades it out early (a charge that is dropped). */
+  playStop(name: string, o: PlayOptions = {}): (fade?: number) => void {
+    this.lastStop = null;
+    if (!this.play(name, o)) return () => {};
+    return this.lastStop ?? (() => {});
   }
 
   /** Same as play, but at most once per `minGap` seconds for this key (floods of small events). */
@@ -332,11 +453,15 @@ export class Sfx {
   /** Starts a looping sample. Two overlapping, cross-faded copies hide the loop point. */
   loop(name: string, o: PlayOptions = {}): LoopHandle {
     const ctx = this.ctx;
-    const buf = ctx ? this.pick(name) : null;
+    const own = ctx ? this.customNow(true) : undefined;
+    if (own === null) return DEAD_LOOP;
+    if (own) o = { pos: o.pos, reverb: o.reverb, gain: 0.8, rate: 1 };
+    const buf = own ?? (ctx ? this.pick(name) : null);
     if (!ctx || !buf || !this.dry || !this.wet) return DEAD_LOOP;
+    const vol = this.volumeNow();
     const out = ctx.createGain();
     out.gain.value = 0;
-    out.gain.setTargetAtTime(o.gain ?? 1, ctx.currentTime, 0.15);
+    out.gain.setTargetAtTime((o.gain ?? 1) * vol, ctx.currentTime, 0.15);
     let pan: PannerNode | null = null;
     let node: AudioNode = out;
     if (o.pos) node = node.connect((pan = this.panner(o.pos)));
@@ -379,7 +504,7 @@ export class Sfx {
       get alive() {
         return alive;
       },
-      setGain: (g, time = 0.1) => out.gain.setTargetAtTime(g, ctx.currentTime, time),
+      setGain: (g, time = 0.1) => out.gain.setTargetAtTime(g * vol, ctx.currentTime, time),
       setRate: (r, time = 0.1) => {
         rate = r;
         for (const s of sources) s.playbackRate.setTargetAtTime(r, ctx.currentTime, time);
@@ -437,6 +562,8 @@ export class Sfx {
 
   private noise(dur: number, filter: BiquadFilterType, f0: number, f1: number, gain: number, q = 1, attack = 0.005) {
     if (!this.ctx || !this.dry || !this.noiseBuf) return;
+    if (this.slot && this.custom.has(this.slot)) return;
+    gain *= this.volumeNow();
     const t = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuf;
@@ -459,6 +586,9 @@ export class Sfx {
   /** A sine sweep: used for sub-bass weight under impacts, which small samples lack. */
   private tone(type: OscillatorType, f0: number, f1: number, dur: number, gain: number, delay = 0) {
     if (!this.ctx || !this.dry || this.ctx.state !== 'running') return;
+    // The synthesized layers belong to the default sound: silent under a custom file.
+    if (this.slot && this.custom.has(this.slot)) return;
+    gain *= this.volumeNow();
     const t = this.ctx.currentTime + delay;
     const o = this.ctx.createOscillator();
     o.type = type;
@@ -629,6 +759,83 @@ export class Sfx {
     this.play('heal_sparkle', { pos, gain: 0.8, reverb: 0.6 });
     this.play('leaves_rustle', { pos, gain: 0.8, reverb: 0.3 });
     this.play('ice_shimmer', { pos, gain: 0.25, rate: 0.6, delay: 0.3, reverb: 0.7 });
+  }
+
+  // ------------------------------------------------------------------ the newest four
+  // Their main layers are the game owner's own recordings (see CREDITS.txt). Those files
+  // are louder than the rest of the library (-11 to -16 LUFS against -18 to -21 for the
+  // other one-shots, -15 to -16 against -22 for the loops), so each gain below is set to
+  // land where its neighbours sit: gain = 10 ^ ((target - measured LUFS) / 20).
+
+  /** Vortex Orb held in the hand: a tight whirl of wind. -16.3 LUFS file, target -23. */
+  vortexHold(): LoopHandle {
+    return this.loop('vortex_orb_loop', { gain: 0.46, reverb: 0.2 });
+  }
+
+  /** The orb leaves the hand. -13.6 LUFS file, target -19. */
+  vortexThrow(pos: THREE.Vector3): LoopHandle {
+    this.play('vortex_orb', { pos, gain: 0.54, reverb: 0.35, rateVar: 0.03 });
+    this.play('magic_whoosh', { pos, gain: 0.35, rate: 0.8 });
+    return this.loop('vortex_orb_loop', { pos, gain: 0.5, rate: 1.3, reverb: 0.25 });
+  }
+
+  vortexHit(pos: THREE.Vector3) {
+    this.throttled('vortexHit', 0.12, 'hit', { pos, gain: 0.6, rate: 0.75 });
+    this.throttled('vortexThump', 0.12, 'thump_deep', { pos, gain: 0.45, rate: 1.4, reverb: 0.3 });
+  }
+
+  vortexBurst(pos: THREE.Vector3) {
+    this.play('vortex_orb', { pos, gain: 0.5, rate: 1.45, offset: 0.9, duration: 1.5, reverb: 0.5 });
+    this.play('explosion_sub', { pos, gain: 0.8, rate: 1.2, reverb: 0.3 });
+    this.play('debris_rattle', { pos, gain: 0.45, delay: 0.2 });
+    this.tone('sine', 110, 40, 0.5, 0.4 * this.dist(pos));
+  }
+
+  /** Storm Edge selected: lightning worrying at the hand. -15.3 LUFS file, target -28 (it never stops). */
+  stormCrackle(): LoopHandle {
+    return this.loop('storm_edge_loop', { gain: 0.23, reverb: 0.15 });
+  }
+
+  /** The dash and the strike. -11.3 LUFS file, target -17. */
+  stormStrike(pos: THREE.Vector3 | null) {
+    this.play('storm_edge_strike', { gain: 0.52, reverb: 0.4, rateVar: 0.03 });
+    this.play('slash', { gain: 0.55, rate: 0.8 });
+    this.play('explosion_sub', { pos, gain: 0.7, rate: 1.35, delay: 0.14, reverb: 0.3 });
+    this.play('ice_crack', { pos, gain: 0.4, rate: 0.7, delay: 0.14, reverb: 0.5 });
+    this.tone('sine', 140, 45, 0.35, 0.35, 0.12);
+  }
+
+  /** Sunlance building: the last 2.8 s of the rise. -13.4 LUFS file, target -20. Returns its stop. */
+  sunlanceCharge(): (fade?: number) => void {
+    return this.playStop('sunlance_charge', { gain: 0.47, reverb: 0.3, offset: 3.4, rateVar: 0 });
+  }
+
+  /** The beam itself, for about two seconds. -11.9 LUFS file, target -16: the loudest thing but a blast. */
+  sunlanceBeam(pos: THREE.Vector3, seconds: number): LoopHandle {
+    this.play('sunlance_beam', { gain: 0.62, reverb: 0.45, duration: seconds + 0.5, rateVar: 0 });
+    this.play('fire_whoosh', { pos, gain: 0.6, rate: 0.55, reverb: 0.4 });
+    this.tone('sine', 62, 48, seconds, 0.3);
+    return this.loop('fire_loop', { pos, gain: 0.7, rate: 1.3, reverb: 0.3 });
+  }
+
+  /** Gathering Star: light streaming in over four seconds. -16.2 LUFS file, target -18. Returns its stop. */
+  starGather(): (fade?: number) => void {
+    const a = this.playStop('gathering_star', { gain: 0.8, reverb: 0.6, rateVar: 0 });
+    const b = this.playStop('choir_drone_2', { gain: 0.35, rate: 1.25, reverb: 0.8, rateVar: 0, duration: 4.4 });
+    return (f) => (a(f), b(f));
+  }
+
+  starThrow(pos: THREE.Vector3) {
+    this.play('gathering_star', { pos, gain: 0.7, rate: 0.6, reverb: 0.6 });
+    this.play('meteor_whoosh', { pos, gain: 0.8, rate: 0.8, reverb: 0.4 });
+  }
+
+  starImpact(pos: THREE.Vector3) {
+    this.explosion(pos, 2.6);
+    this.play('explosion_big', { pos, gain: 1.2, rate: 0.7, delay: 0.08, reverb: 0.7 });
+    this.play('gathering_star', { pos, gain: 0.6, rate: 1.6, reverb: 0.9 });
+    this.play('stone_crumble', { pos, gain: 0.8, delay: 0.5, rate: 0.7, reverb: 0.5 });
+    this.tone('sine', 40, 18, 3, 0.85 * this.dist(pos), 0.02);
   }
 
   cast(pos?: THREE.Vector3 | null) {

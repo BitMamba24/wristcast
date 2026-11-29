@@ -13,7 +13,7 @@ interface Request {
   score: number;
 }
 
-export const FIRE_LIGHTS = 2;
+export const FIRE_LIGHTS = 1;
 
 export class FireLights {
   readonly lights: THREE.PointLight[] = [];

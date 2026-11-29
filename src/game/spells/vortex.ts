@@ -1,0 +1,313 @@
+// Vortex Orb: wind wound into a ball. Hold to wind it up in the hand (it grows, and its
+// rings spin faster), let go to throw it. It drills straight through monsters, throwing each
+// one aside, and bursts into a gale against the first wall or the ground.
+
+import * as THREE from 'three';
+import { Shockwave } from '../effects';
+import { bandGeometry } from '../runes';
+import type { Aim, Spell, SpellContext, SpellTarget } from './types';
+import type { LoopHandle } from '../audio';
+
+const SPEED = 34;
+const RANGE = 95;
+
+/** Radius of the thrown orb (m) for a charge of 0..1. */
+export function orbRadius(power: number) {
+  return 0.7 + 0.9 * Math.min(1, Math.max(0, power));
+}
+
+/** Damage to each monster it passes through. */
+export function orbDamage(power: number) {
+  return 38 + 34 * Math.min(1, Math.max(0, power));
+}
+
+const SPHERE_FRAG = /* glsl */ `
+  uniform float uTime, uFade; varying vec3 vN; varying vec3 vV; varying vec3 vP;
+  float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+  void main() {
+    // Streaks of air racing round the ball, tilted bands at two speeds.
+    float a = atan(vP.z, vP.x);
+    vec2 q = vec2(cos(a + uTime * 9.0 + vP.y * 3.0), sin(a + uTime * 9.0 + vP.y * 3.0));
+    float s = n(q * 2.5 + vec2(0.0, vP.y * 9.0)) * 0.6 + n(vec2(cos(a - uTime * 14.0), sin(a - uTime * 14.0)) * 5.0 + vP.y * 16.0) * 0.4;
+    float streak = smoothstep(0.42, 0.75, s);
+    float rim = pow(1.0 - max(dot(normalize(vN), normalize(vV)), 0.0), 2.2);
+    vec3 col = mix(vec3(0.06, 0.26, 0.24), vec3(0.55, 0.92, 0.82), streak) + vec3(0.25, 0.55, 0.48) * rim;
+    gl_FragColor = vec4(col, (0.72 + streak * 0.28) * uFade);
+  }`;
+const RING_FRAG = /* glsl */ `
+  uniform float uTime, uFade; varying vec2 vUv;
+  float h(float x) { return fract(sin(x * 91.7) * 4375.85); }
+  void main() {
+    float a = vUv.x * 6.2831853 + uTime * 16.0;
+    // Dashes of wind chasing each other round the ring.
+    float dash = smoothstep(0.35, 0.9, sin(a * 3.0) * 0.5 + 0.5) * (0.6 + 0.4 * h(floor(a * 1.5)));
+    float across = smoothstep(0.0, 0.3, vUv.y) * smoothstep(1.0, 0.5, vUv.y);
+    gl_FragColor = vec4(vec3(0.34, 0.66, 0.58) * dash * across, dash * across * uFade * 0.7);
+  }`;
+
+interface OrbMesh {
+  group: THREE.Group;
+  rings: THREE.Mesh[];
+  mats: THREE.ShaderMaterial[];
+}
+
+function makeOrb(): OrbMesh {
+  const group = new THREE.Group();
+  const mats: THREE.ShaderMaterial[] = [];
+  const mat = (fragmentShader: string, vertexShader: string, solid = false) => {
+    // The ball itself is drawn solid, so it reads against a bright sky; the rings glow over it.
+    const m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: solid ? THREE.FrontSide : THREE.DoubleSide, blending: solid ? THREE.NormalBlending : THREE.AdditiveBlending, fog: false, uniforms: { uTime: { value: 0 }, uFade: { value: 1 } }, vertexShader, fragmentShader });
+    mats.push(m);
+    return m;
+  };
+  const sphere = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 28, 18),
+    mat(SPHERE_FRAG, /* glsl */ `varying vec3 vN; varying vec3 vV; varying vec3 vP; void main() { vP = position; vN = normalize(normalMatrix * normal); vec4 mv = modelViewMatrix * vec4(position, 1.0); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`, true),
+  );
+  group.add(sphere);
+  const rings: THREE.Mesh[] = [];
+  for (const [r, tx, tz] of [[1.25, 0.5, 0.2], [1.5, -0.9, 0.5], [1.75, 0.2, -1.1]] as const) {
+    const ring = new THREE.Mesh(bandGeometry(r, r + 0.22, 48), mat(RING_FRAG, /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`));
+    ring.rotation.set(tx, 0, tz);
+    rings.push(ring);
+    group.add(ring);
+  }
+  group.traverse((o) => {
+    o.frustumCulled = false;
+    o.renderOrder = 9;
+  });
+  group.visible = false;
+  return { group, rings, mats };
+}
+
+interface Flying {
+  orb: OrbMesh;
+  active: boolean;
+  vel: THREE.Vector3;
+  power: number;
+  traveled: number;
+  age: number;
+  hit: Set<SpellTarget>;
+  sound: LoopHandle | null;
+  trail: number;
+}
+
+export class VortexOrb implements Spell {
+  readonly id = 'vortex';
+  readonly name = 'Vortex Orb';
+  readonly color = '#8ff0d8';
+  readonly color2 = '#f2fff9';
+  readonly gesture = 'twoSide';
+  readonly style = 'charge';
+  readonly chargeTime = 1.1;
+  readonly hint = { hand: 'Make a fist to wind it up, open to throw', mouse: 'Hold to wind up the orb, let go to throw it', ready: 'Make a fist to wind up the orb' };
+  private handOrb: OrbMesh | null = null;
+  private pool: Flying[] = [];
+  private hum: LoopHandle | null = null;
+  private waves: Shockwave[] = [];
+  private raycaster = new THREE.Raycaster();
+  private time = 0;
+
+  warmUp(ctx: SpellContext) {
+    if (!this.handOrb) {
+      this.handOrb = makeOrb();
+      ctx.scene.add(this.handOrb.group);
+      for (let i = 0; i < 4; i++) {
+        const orb = makeOrb();
+        ctx.scene.add(orb.group);
+        this.pool.push({ orb, active: false, vel: new THREE.Vector3(), power: 1, traveled: 0, age: 0, hit: new Set(), sound: null, trail: 0 });
+      }
+    }
+    this.handOrb.group.visible = true;
+    return [];
+  }
+
+  private spin(orb: OrbMesh, dt: number, speed: number, fade: number) {
+    for (const m of orb.mats) {
+      m.uniforms.uTime.value = this.time;
+      m.uniforms.uFade.value = fade;
+    }
+    orb.rings[0].rotation.y += dt * 7 * speed;
+    orb.rings[1].rotation.y -= dt * 9 * speed;
+    orb.rings[2].rotation.x += dt * 6 * speed;
+  }
+
+  charging(ctx: SpellContext, aim: Aim, level: number, dt: number) {
+    if (!this.handOrb) this.warmUp(ctx);
+    const orb = this.handOrb!;
+    orb.group.visible = true;
+    // In the hand: a little ahead of the staff's orb, growing as it winds up.
+    orb.group.position.copy(aim.origin).addScaledVector(aim.dir, 0.12);
+    orb.group.scale.setScalar(0.03 + 0.05 * level);
+    this.spin(orb, dt, 1 + level * 2, 0.5 + 0.5 * level);
+    if (!this.hum) this.hum = ctx.sfx.vortexHold();
+    this.hum.setRate(0.85 + level * 0.6, 0.05);
+    ctx.light(aim.origin, '#8ff0d8', 1 + 3 * level, 9);
+    // Air is drawn in off the ground around the caster.
+    if (Math.random() < 0.5 + level) {
+      const a = Math.random() * Math.PI * 2, r = 0.25 + Math.random() * 0.2;
+      const p = aim.origin.clone().add(new THREE.Vector3(Math.cos(a) * r, (Math.random() - 0.5) * 0.3, Math.sin(a) * r));
+      ctx.fx.sparks.emit({ count: 1, pos: p, spread: 0.01, vel: aim.origin.clone().sub(p).multiplyScalar(3.2).add(new THREE.Vector3(-Math.sin(a), 0, Math.cos(a)).multiplyScalar(0.8)), color: '#eafff8', color2: '#8ff0d8', intensity: 2.6, size: 0.012, life: 0.3, speed: 0, drag: 0 });
+    }
+  }
+
+  chargeCancel() {
+    if (this.handOrb) this.handOrb.group.visible = false;
+    this.hum?.stop(0.15);
+    this.hum = null;
+  }
+
+  cast(ctx: SpellContext, aim: Aim, power: number) {
+    if (!this.handOrb) this.warmUp(ctx);
+    this.chargeCancel();
+    const f = this.pool.find((x) => !x.active) ?? this.pool[0];
+    if (f.active) this.burst(ctx, f, f.orb.group.position.clone());
+    const dir = aim.point.clone().sub(aim.origin);
+    if (dir.lengthSq() < 4) dir.copy(aim.dir);
+    f.active = true;
+    f.vel.copy(dir.normalize()).multiplyScalar(SPEED);
+    f.power = power;
+    f.traveled = 0;
+    f.age = 0;
+    f.trail = 0;
+    f.hit.clear();
+    f.orb.group.position.copy(aim.origin);
+    f.orb.group.scale.setScalar(0.1);
+    f.orb.group.visible = true;
+    f.sound = ctx.sfx.vortexThrow(aim.origin);
+    ctx.stats.vortexes++;
+  }
+
+  update(ctx: SpellContext, dt: number) {
+    this.time += dt;
+    for (let i = this.waves.length - 1; i >= 0; i--) {
+      if (!this.waves[i].update(dt)) {
+        ctx.scene.remove(this.waves[i].mesh);
+        this.waves[i].dispose();
+        this.waves.splice(i, 1);
+      }
+    }
+    const tmp = new THREE.Vector3();
+    for (const f of this.pool) {
+      if (!f.active) continue;
+      f.age += dt;
+      const R = orbRadius(f.power);
+      const pos = f.orb.group.position;
+      const step = f.vel.clone().multiplyScalar(dt);
+      const len = step.length();
+      const dir = step.clone().divideScalar(len || 1);
+      // It grows to full size in the first tenth of a second out of the hand.
+      f.orb.group.scale.setScalar(R * 0.62 * Math.min(1, 0.15 + f.age * 8));
+      this.spin(f.orb, dt, 2.4, 1);
+      // Walls stop it.
+      this.raycaster.set(pos, dir);
+      this.raycaster.far = len + R * 0.5;
+      const hits = this.raycaster.intersectObjects(ctx.destructibles.meshes(), false);
+      let end: THREE.Vector3 | null = hits.length ? hits[0].point.clone() : null;
+      // Monsters do not: it goes through, and each one is hit once and thrown aside.
+      for (const m of ctx.monsters) {
+        if (!m.alive || f.hit.has(m)) continue;
+        const rel = m.pos.clone().sub(pos);
+        const along = THREE.MathUtils.clamp(rel.dot(dir), 0, len);
+        if (rel.addScaledVector(dir, -along).length() > m.radius + R) continue;
+        f.hit.add(m);
+        m.damage(orbDamage(f.power), 'arcane', pos, 9 + 9 * f.power);
+        // Off the line of flight and up, as if screwed aside.
+        const side = tmp.set(-dir.z, 0, dir.x).multiplyScalar(rel.dot(tmp) >= 0 ? 6 : -6);
+        m.push(new THREE.Vector3(dir.x * 7 + side.x, 6 + 4 * f.power, dir.z * 7 + side.z));
+        ctx.sfx.vortexHit(m.pos);
+        ctx.addShake(0.18, m.pos, 40);
+        ctx.vol.emit({ count: 5, pos: m.pos, spread: m.radius, speed: 6, size: 0.6 + m.radius * 0.4, grow: 1.2, life: 0.9, heat: 0, drag: 2.5, fadeAt: 0.2, color: '#93aaa2' });
+        ctx.fx.sparks.emit({ count: 22, pos: m.pos, spread: m.radius, color: '#ffffff', color2: '#8ff0d8', intensity: 3, size: 0.1, life: 0.6, speed: 9, drag: 2 });
+      }
+      pos.add(step);
+      f.traveled += len;
+      f.sound?.setPos(pos);
+      const gy = ctx.groundHeight(pos.x, pos.z);
+      if (!end && pos.y < gy + R * 0.4) end = new THREE.Vector3(pos.x, gy, pos.z);
+      // A wake of torn air, and grass dust when it flies low.
+      f.trail += len;
+      while (f.trail >= 2.4) {
+        f.trail -= 2.4;
+        ctx.vol.emit({ pos, spread: R * 0.8, vel: dir.clone().multiplyScalar(-4), size: R * 0.3, grow: 1.0, life: 0.55, heat: 0, drag: 1.5, fadeAt: 0.1, color: '#93aaa2' });
+        if (pos.y - gy < R + 2.5) ctx.vol.emit({ pos: tmp.set(pos.x, gy + 0.3, pos.z), spread: R, speed: 3, size: 0.6, grow: 1.4, life: 0.9, heat: 0, drag: 2, fadeAt: 0.2, color: '#a39a7c' });
+      }
+      ctx.fx.sparks.emit({ count: 2, pos, spread: R * 1.6, vel: dir.clone().multiplyScalar(-6), color: '#f2fff9', color2: '#8ff0d8', intensity: 3, size: 0.07, life: 0.35, speed: 2 });
+      ctx.light(pos, '#8ff0d8', 12, 20);
+      if (end || f.traveled > RANGE) this.burst(ctx, f, end ?? pos.clone(), !!end);
+    }
+  }
+
+  /** The gale it ends in. */
+  private burst(ctx: SpellContext, f: Flying, at: THREE.Vector3, solid = true) {
+    f.active = false;
+    f.orb.group.visible = false;
+    f.sound?.stop(0.2);
+    f.sound = null;
+    const R = 4 + 2.5 * f.power;
+    ctx.sfx.vortexBurst(at);
+    ctx.fx.sparks.emit({ count: 70, pos: at, spread: 0.6, color: '#ffffff', color2: '#8ff0d8', intensity: 3, size: 0.11, life: 0.8, speed: 14, drag: 2.2 });
+    // A ring of thrown air and dust, not fire.
+    const n = 14;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      ctx.vol.emit({ pos: at, spread: 0.6, vel: new THREE.Vector3(Math.cos(a) * R * 2.4, 1.5 + Math.random() * 3, Math.sin(a) * R * 2.4), size: R * 0.2, grow: 1.4, life: 1.3, heat: 0, drag: 2.4, fadeAt: 0.2, color: i % 2 ? '#9db3ab' : '#a8a085' });
+    }
+    if (!solid) return;
+    const sw = new Shockwave(at, R * 1.6, new THREE.Color(0.9, 2.0, 1.7), 0.45);
+    this.waves.push(sw);
+    ctx.scene.add(sw.mesh);
+    ctx.impact(at, 0.3, [0.5, 1, 0.9]);
+    ctx.addShake(0.4, at, 50);
+    // Walls near the burst are shoved loose; rubble and monsters are blown outward.
+    const d = ctx.destructibles;
+    const touched = new Set<number>();
+    for (const p of [...d.pieces.values()]) {
+      if (p.dieAt < Infinity) continue;
+      const rel = p.mesh.position.clone().sub(at);
+      const dist = rel.length();
+      if (dist > R + p.radius) continue;
+      if (p.frozen) {
+        ctx.shatterPiece(p, at);
+        continue;
+      }
+      touched.add(p.building);
+      d.makeDynamic(p);
+      rel.divideScalar(dist || 1);
+      const k = 11 * p.body.mass() * (1 - dist / (R + p.radius));
+      p.body.applyImpulse({ x: rel.x * k, y: (rel.y + 0.5) * k, z: rel.z * k }, true);
+    }
+    for (const b of touched) d.activateBuilding(b);
+    for (const m of ctx.monsters) {
+      if (!m.alive) continue;
+      const dist = m.pos.distanceTo(at) - m.radius;
+      if (dist > R) continue;
+      m.damage(22 * (1 - 0.6 * Math.max(0, dist / R)), 'arcane', at, 9);
+    }
+    ctx.debris.forEach((pos, mass) => {
+      const rel = pos.clone().sub(at);
+      const dist = rel.length();
+      if (dist > R) return null;
+      rel.normalize();
+      rel.y += 0.6;
+      return rel.multiplyScalar(12 * mass * (1 - dist / R));
+    });
+  }
+
+  reset(ctx: SpellContext) {
+    this.chargeCancel();
+    for (const f of this.pool) {
+      f.active = false;
+      f.orb.group.visible = false;
+      f.sound?.stop(0.1);
+      f.sound = null;
+    }
+    for (const w of this.waves) {
+      ctx.scene.remove(w.mesh);
+      w.dispose();
+    }
+    this.waves = [];
+  }
+}

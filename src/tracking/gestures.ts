@@ -14,7 +14,7 @@ export interface Vec3 {
   z: number;
 }
 
-export type GestureLabel = 'none' | 'open' | 'fist' | 'point' | 'pinch' | 'two' | 'three' | 'rock' | 'pinky' | 'side' | 'down' | 'unknown';
+export type GestureLabel = 'none' | 'open' | 'fist' | 'point' | 'pinch' | 'two' | 'three' | 'rock' | 'pinky' | 'side' | 'down' | 'twoSide' | 'threeSide' | 'rockSide' | 'pinkySide' | 'unknown';
 
 export const GESTURE_NAMES: Record<GestureLabel, string> = {
   none: 'No hand',
@@ -28,6 +28,10 @@ export const GESTURE_NAMES: Record<GestureLabel, string> = {
   pinky: 'Pinky up',
   side: 'Open hand sideways',
   down: 'Open hand pointing down',
+  twoSide: 'Two fingers turned sideways',
+  threeSide: 'Three fingers turned sideways',
+  rockSide: 'Horns turned sideways',
+  pinkySide: 'Pinky turned sideways',
   unknown: '...',
 };
 
@@ -126,10 +130,12 @@ export function labelFromMetrics(m: HandMetrics, pinchThreshold = PINCH_ENTER): 
   if (count === 4) return m.tilt > TILT_DOWN ? 'down' : m.tilt > TILT_SIDE ? 'side' : 'open';
   if (count === 0) return 'fist';
   if (i && count === 1) return 'point';
-  if (p && count === 1) return 'pinky';
-  if (i && mi && count === 2) return 'two';
-  if (i && p && count === 2) return 'rock';
-  if (i && mi && r && !p) return 'three';
+  // The same finger shapes turned on their side pick the second row of spells.
+  const side = m.tilt > TILT_SIDE;
+  if (p && count === 1) return side ? 'pinkySide' : 'pinky';
+  if (i && mi && count === 2) return side ? 'twoSide' : 'two';
+  if (i && p && count === 2) return side ? 'rockSide' : 'rock';
+  if (i && mi && r && !p) return side ? 'threeSide' : 'three';
   return 'unknown';
 }
 
@@ -266,4 +272,25 @@ export class PushDetector {
     }
     return false;
   }
+}
+
+/** Index (0 or 1) of the hand to cast with: the one nearest the previous casting wrist. */
+export function primaryHand(wrists: { x: number; y: number }[], last: { x: number; y: number } | null) {
+  if (wrists.length < 2 || !last) return 0;
+  const d = (w: { x: number; y: number }) => Math.hypot(w.x - last.x, w.y - last.y);
+  return d(wrists[1]) < d(wrists[0]) ? 1 : 0;
+}
+
+/** True when both hands are held up in the top part of the picture (palms above `line`, image y grows downward). */
+export function handsRaised(a: readonly Vec3[], b: readonly Vec3[] | undefined | null, line = 0.42) {
+  if (!b || a.length < 10 || b.length < 10) return false;
+  return (a[0].y + a[9].y) / 2 < line && (b[0].y + b[9].y) / 2 < line;
+}
+
+/** True when two hands are held next to each other (wrists within about a hand and a half). */
+export function handsTogether(a: readonly Vec3[], b: readonly Vec3[] | undefined | null, aspect = 4 / 3) {
+  if (!b || a.length < 10 || b.length < 10) return false;
+  const size = Math.hypot((a[9].x - a[0].x) * aspect, a[9].y - a[0].y);
+  const gap = Math.hypot((a[9].x - b[9].x) * aspect, a[9].y - b[9].y);
+  return size > 1e-4 && gap < size * 2.6;
 }

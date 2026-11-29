@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 
-export const PALETTE = { fire: 0, frost: 1, arcane: 2 } as const;
+export const PALETTE = { fire: 0, frost: 1, arcane: 2, star: 3 } as const;
 
 export interface PuffOptions {
   pos: THREE.Vector3;
@@ -86,7 +86,8 @@ const FRAG = /* glsl */ `
     vec3 c1, c2, c3, c4;
     if (pal < 0.5) { c1 = vec3(0.50, 0.055, 0.02); c2 = vec3(1.25, 0.30, 0.035); c3 = vec3(1.75, 0.85, 0.13); c4 = vec3(2.3, 1.8, 0.85); }
     else if (pal < 1.5) { c1 = vec3(0.30, 0.55, 0.92); c2 = vec3(0.55, 0.9, 1.35); c3 = vec3(1.1, 1.55, 1.9); c4 = vec3(2.0, 2.2, 2.3); }
-    else { c1 = vec3(0.16, 0.03, 0.36); c2 = vec3(0.62, 0.16, 1.3); c3 = vec3(1.35, 0.6, 1.9); c4 = vec3(2.2, 1.9, 2.4); }
+    else if (pal < 2.5) { c1 = vec3(0.16, 0.03, 0.36); c2 = vec3(0.62, 0.16, 1.3); c3 = vec3(1.35, 0.6, 1.9); c4 = vec3(2.2, 1.9, 2.4); }
+    else { c1 = vec3(0.42, 0.07, 0.2); c2 = vec3(1.15, 0.32, 0.5); c3 = vec3(1.8, 1.05, 0.85); c4 = vec3(2.3, 2.1, 1.7); }
     vec3 c = cold;
     c = mix(c, c1, smoothstep(0.20, 0.26, T));
     c = mix(c, c2, smoothstep(0.42, 0.48, T));

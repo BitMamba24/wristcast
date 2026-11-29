@@ -259,8 +259,8 @@ if (only.includes('vfx')) {
   };
   let n = 0;
   const pitch = (v) => ev(`window.__wristcast.game.player.view.pitch = ${v}`);
-  // --vfx fireball,frost,meteor,hole,tornado,other limits the set while tuning one spell.
-  const vfxOnly = opt('--vfx', 'fireball,frost,meteor,hole,tornado,other').split(',');
+  // --vfx fireball,frost,meteor,hole,tornado,other,vortex,storm,sunlance,star limits the set while tuning one spell.
+  const vfxOnly = opt('--vfx', 'fireball,frost,meteor,hole,tornado,other,vortex,storm,sunlance,star,dev').split(',');
 
   if (vfxOnly.includes('fireball')) {
     // Fireball: in flight, impact, aftermath.
@@ -371,6 +371,104 @@ if (only.includes('vfx')) {
     await sleep(60);
     await shot('v16-cleave');
     await page.mouse.up();
+  }
+
+  if (vfxOnly.includes('vortex')) {
+    await scene(...MEADOW);
+    await page.keyboard.press('Digit8');
+    await aimGround(60);
+    await pitch(0.02);
+    for (const [k, d, sd] of [['golem', 14, 0], ['wisp', 20, 0.4], ['shaman', 27, -0.3]]) await w('spawn', k, d, sd);
+    await sleep(300);
+    await page.mouse.down();
+    await sleep(1000);
+    await shot('v17-vortex-orb-charge');
+    await page.mouse.up();
+    await sleep(170);
+    await shot('v18-vortex-orb-flight');
+    await sleep(500);
+    await shot('v19-vortex-orb-through');
+    await scene(...MEADOW);
+    await page.keyboard.press('Digit8');
+    await aimGround(24);
+    await hold(1100);
+    await sleep(820);
+    await shot('v20-vortex-orb-burst');
+  }
+
+  if (vfxOnly.includes('storm')) {
+    await scene(...MEADOW);
+    await page.keyboard.press('Digit9');
+    await pitch(0);
+    await sleep(900);
+    await shot('v21-storm-edge-held');
+    for (const [k, d, sd] of [['golem', 13, 0], ['wisp', 15, 3], ['wisp', 16, -3], ['shaman', 17, 1.5]]) await w('spawn', k, d, sd);
+    await sleep(350);
+    await page.mouse.click(720, 450);
+    await sleep(90);
+    await shot('v22-storm-edge-dash');
+    await sleep(150);
+    await shot('v23-storm-edge-strike');
+  }
+
+  if (vfxOnly.includes('sunlance')) {
+    await scene(...MEADOW);
+    await page.keyboard.press('Digit0');
+    await aimGround(38);
+    for (const [k, d, sd] of [['golem', 26, 0], ['wisp', 30, 1]]) await w('spawn', k, d, sd);
+    await page.mouse.down();
+    await sleep(1900);
+    await shot('v24-sunlance-charge');
+    await sleep(350);
+    await page.mouse.up();
+    await sleep(600);
+    await shot('v25-sunlance-beam');
+    // Sweep it across the meadow while it burns.
+    for (let i = 0; i < 10; i++) {
+      await ev('window.__wristcast.game.player.view.yaw -= 0.03');
+      await sleep(60);
+    }
+    await shot('v26-sunlance-sweep');
+    await sleep(1600);
+    await shot('v27-sunlance-scorch');
+  }
+
+  if (vfxOnly.includes('star')) {
+    await scene(...MEADOW);
+    await page.keyboard.press('Minus');
+    await aimGround(60);
+    n = await stat('explosions');
+    await page.mouse.down();
+    await sleep(2000);
+    await pitch(0.22);
+    await sleep(1700);
+    await shot('v28-gathering-star-gather');
+    await sleep(450);
+    // Back on the meadow 60 m out: aimed above the horizon it would land on the far hill.
+    await aimGround(60);
+    await page.mouse.up();
+    await sleep(650);
+    await shot('v29-gathering-star-thrown');
+    await untilMore('explosions', n);
+    await sleep(260);
+    await shot('v30-gathering-star-impact');
+    await sleep(1000);
+    await shot('v31-gathering-star-fireball');
+    await sleep(4500);
+    await shot('v32-gathering-star-aftermath');
+  }
+
+  if (vfxOnly.includes('dev')) {
+    // The hidden developer panel, with one spell renamed so the bar shows it.
+    await scene(...MEADOW);
+    await page.keyboard.press('Backquote');
+    await page.waitForSelector('#dev.open');
+    await page.fill('#dev input[data-name="fireball"]', 'Ember Shot');
+    await page.press('#dev input[data-name="fireball"]', 'Tab');
+    await sleep(500);
+    await shot('v33-developer-mode');
+    await page.click('#dev-reset-all');
+    await page.keyboard.press('Escape');
   }
 }
 

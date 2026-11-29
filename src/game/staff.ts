@@ -126,6 +126,30 @@ const STYLES: Record<SpellId, OrbStyle> = {
       fx.flames.emit({ count: 1, pos: p, spread: 0.02, vel: new THREE.Vector3(-Math.sin(a) * 0.5, 0.7, Math.cos(a) * 0.5), color: '#ffb347', color2: '#ff5a1a', endColor: '#5a1204', intensity: 1.7, size: 0.06 + k * 0.03, life: 0.45, speed: 0, grow: 0.6, drag: 1 });
     },
   },
+  vortex: {
+    emit(fx, pos, k, time) {
+      // Wisps circling the orb, tight and fast.
+      const a = time * 14, r = 0.08 + k * 0.03;
+      fx.sparks.emit({ count: 1, pos: new THREE.Vector3(pos.x + Math.cos(a) * r, pos.y + Math.sin(a * 0.7) * 0.03, pos.z + Math.sin(a) * r), spread: 0.01, vel: new THREE.Vector3(-Math.sin(a) * 0.5, 0, Math.cos(a) * 0.5), color: '#f2fff9', color2: '#8ff0d8', intensity: 2.8, size: 0.016 + k * 0.01, life: 0.4, speed: 0, drag: 1 });
+    },
+  },
+  storm: {
+    emit(fx, pos, k) {
+      fx.sparks.emit({ count: 1, pos, spread: 0.16, color: '#ffffff', color2: '#ffd36a', intensity: 4, size: 0.012 + k * 0.01, life: 0.16, speed: 1.2 });
+    },
+  },
+  sunlance: {
+    emit(fx, pos, k) {
+      fx.sparks.emit({ count: 1, pos, spread: 0.1, color: '#ffffff', color2: '#ffdf8a', intensity: 3.6, size: 0.02 + k * 0.02, life: 0.7, speed: 0.08, gravity: -0.5 });
+    },
+  },
+  star: {
+    emit(fx, pos, k) {
+      // Motes drift in from a little way off, each its own colour.
+      const d = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(0.22 + k * 0.12);
+      fx.sparks.emit({ count: 1, pos: pos.clone().add(d), spread: 0.01, vel: d.multiplyScalar(-1.8), color: Math.random() < 0.5 ? '#ffb0e0' : '#9fe8ff', color2: '#fff4c8', intensity: 3.2, size: 0.016, life: 0.5, speed: 0, drag: 0 });
+    },
+  },
   growth: {
     emit(fx, pos, k) {
       fx.leaves.emit({ count: 1, pos, spread: 0.12, color: '#8ee66a', color2: '#d9ff9a', intensity: 1.6, size: 0.022 + k * 0.012, life: 1.1, speed: 0.12, gravity: -0.35, drag: 0.6 });
@@ -145,6 +169,8 @@ export interface StaffFrame {
   orbTarget: THREE.Vector3 | null;
   /** Size of the staff when it follows the hand (it is held nearer the eye than at rest). */
   followScale?: number;
+  /** 0..1: lowered out of view (the bare-hand spells put the staff away). */
+  stow?: number;
 }
 
 export class Staff {
@@ -342,6 +368,10 @@ export class Staff {
       orb.y += -Math.abs(f.sway) * 0.014 + Math.sin(f.time * 1.6) * 0.004;
       axis.copy(REST_AXIS);
     }
+    // Put away: it sinks below the view and tips back.
+    const stow = f.stow ?? 0;
+    orb.y -= stow * 0.75;
+    orb.z += stow * 0.2;
     this.orbPos.lerp(orb, Math.min(1, dt * (f.orbTarget ? 16 : 9)));
     this.axis.lerp(axis, Math.min(1, dt * 9)).normalize();
     const shake = k > 0.05 ? k * 0.004 : 0;

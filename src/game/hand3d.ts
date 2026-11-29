@@ -218,7 +218,7 @@ export class Hand3D {
     this.visibleTarget = true;
     if (this.rig) {
       // Change chirality only after it holds for a few frames (the label can flicker).
-      const want = isRightHand(handedness, this.joints) ? 1 : -1;
+      const want = this.forced !== null ? (this.forced ? 1 : -1) : isRightHand(handedness, this.joints) ? 1 : -1;
       if (want !== this.mirror) {
         if (++this.chiralityVotes > 6) {
           this.mirror = want;
@@ -288,10 +288,10 @@ export class Hand3D {
     this.tipGlow.position.copy(tip);
     const tm = this.tipGlow.material as THREE.SpriteMaterial;
     tm.color.copy(this.spellColor).multiplyScalar(1.2 + live * 0.9);
-    tm.opacity = this.opacity * (0.6 + live * 0.4);
+    tm.opacity = this.tipLight ? this.opacity * (0.6 + live * 0.4) : 0;
     this.tipGlow.scale.setScalar(0.035 + live * 0.03);
     this.trail.setColor(this.spellColor, 1.6 + live * 2.5);
-    this.trail.push(tip, this.opacity * (0.35 + live * 0.65));
+    this.trail.push(tip, this.tipLight ? this.opacity * (0.35 + live * 0.65) : 0);
     this.palmPoint(this.palmGlow.position);
     const pm = this.palmGlow.material as THREE.SpriteMaterial;
     pm.opacity = this.charge * this.opacity;
@@ -353,6 +353,19 @@ export class Hand3D {
   hide() {
     this.visibleTarget = false;
   }
+
+  /** Fixes the hand as a right or a left one (hands that are posed, not tracked). */
+  forceChirality(right: boolean | null) {
+    this.forced = right;
+    if (right !== null && this.mirror !== (right ? 1 : -1)) {
+      this.mirror = right ? 1 : -1;
+      this.snapNext = true;
+    }
+  }
+  private forced: boolean | null = null;
+
+  /** Turns the spell-blade fingertip light and trail on or off (off for bare-hand spells). */
+  tipLight = true;
 }
 
 /** A wizard's robe sleeve: flared cloth with a gold cuff band, pointing along +y. */
