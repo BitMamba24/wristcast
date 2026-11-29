@@ -1,7 +1,7 @@
 // Flames on burning grass. This remembers where burns were lit and stands licking flames
-// and thin smoke there for a while, wherever the grass state map still says "burnt and not
-// frozen". It only reads that map and never writes to it, so regrowing, freezing or
-// resetting the grass puts the flames out by itself.
+// and thin smoke there for a while, wherever the grass state map still says
+// burnt". It only reads that map and never writes to it, so regrowing or resetting the
+// grass puts the flames out by itself.
 
 import * as THREE from 'three';
 import type { VolumeFx } from './volume';
@@ -19,8 +19,8 @@ interface Spot {
 const MAX_SPOTS = 28;
 
 export interface FireDeps {
-  /** How burnt (0..1) and how frozen the grass is at a point. */
-  stateAt(x: number, z: number): { burnt: number; frozen: number };
+  /** How burnt (0..1) the grass is at a point. */
+  stateAt(x: number, z: number): { burnt: number };
   groundHeight(x: number, z: number): number;
   vol: VolumeFx;
   light(pos: THREE.Vector3, color: THREE.ColorRepresentation, intensity: number, distance: number): void;
@@ -68,7 +68,7 @@ export class GrassFires {
       const s = this.spots[i];
       s.age += dt;
       const st = d.stateAt(s.x, s.z);
-      const lit = st.burnt > 0.4 && st.frozen < 0.3;
+      const lit = st.burnt > 0.4;
       // Out once the ground has stopped being burnt for a moment (regrown, frozen or reset).
       s.cold = lit || s.age < 0.5 ? 0 : s.cold + dt;
       if (s.cold > 0.6 || s.age > s.life) {
@@ -95,7 +95,7 @@ export class GrassFires {
       const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * s.r * 0.95;
       const x = s.x + Math.cos(a) * rr, z = s.z + Math.sin(a) * rr;
       const st = d.stateAt(x, z);
-      if (st.burnt < 0.4 || st.frozen > 0.3) continue;
+      if (st.burnt < 0.4) continue;
       // Dies down toward the end, and the rim burns lower than the middle.
       const heat = strength(s) * (1 - 0.45 * (rr / Math.max(s.r, 0.1)));
       if (Math.random() > 0.25 + heat) continue;

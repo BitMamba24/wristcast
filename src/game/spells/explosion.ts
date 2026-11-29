@@ -126,10 +126,6 @@ export function blast(ctx: SpellContext, at: THREE.Vector3, o: BlastOptions = {}
   for (const p of near) {
     if (!d.pieces.has(p.id)) continue;
     const dist = p.mesh.position.distanceTo(at);
-    if (p.frozen) {
-      ctx.shatterPiece(p, at);
-      continue;
-    }
     touched.add(p.building);
     let parts = [p];
     if (dist < radius * 0.4 + p.radius * 0.5 && p.radius > 0.35) {

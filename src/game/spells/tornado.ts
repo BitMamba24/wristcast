@@ -278,10 +278,6 @@ export class Tornado implements Spell {
         const dist = Math.hypot(dx, dz);
         const h = p.mesh.position.y - t.pos.y;
         if (dist > 6.5 + p.radius || h > HEIGHT || h < -2) continue;
-        if (p.frozen) {
-          ctx.shatterPiece(p, t.pos);
-          break;
-        }
         if (!p.dynamic) {
           if (dist < 3.6 + p.radius) {
             touched.add(p.building);

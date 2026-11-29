@@ -67,6 +67,15 @@ html, body {
   -webkit-mask-composite: xor; mask-composite: exclude; padding: 3px; opacity: 0.9;
 }
 
+/* The giant's health: wide, top centre, only while one is alive */
+#boss { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); width: min(520px, calc(100vw - 480px)); min-width: 200px; opacity: 0; transition: opacity 0.6s var(--ease); pointer-events: none; }
+#boss.on { opacity: 1; }
+#boss .name { font-family: Cinzel, serif; font-weight: 800; font-size: 15px; letter-spacing: 0.08em; text-align: center; color: #e8f5d8; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8); margin-bottom: 5px; }
+#boss .name span { font-family: Inter, system-ui, sans-serif; font-weight: 500; font-size: 12px; letter-spacing: 0; opacity: 0.8; margin-left: 6px; }
+#boss .bar { height: 14px; border-radius: 7px; background: rgba(10, 6, 20, 0.7); border: 1px solid rgba(255, 255, 255, 0.22); overflow: hidden; box-shadow: var(--shadow); }
+#boss .fill { height: 100%; width: 100%; background: linear-gradient(90deg, #b8402e, #d9a23b 45%, #6fcf5a); background-size: 520px 100%; transition: width 0.3s var(--ease); }
+@media (max-width: 720px) { #boss { top: 96px; width: calc(100vw - 32px); } }
+
 /* Health and score */
 #stats {
   position: absolute; top: 16px; left: 16px; padding: 12px 14px; width: 214px;

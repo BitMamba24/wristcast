@@ -13,35 +13,39 @@ describe('gesture -> spell selection', () => {
   });
 
   it('maps gestures and number keys to spells', () => {
-    expect(spellForGesture('point')).toBe('cleave');
     expect(spellForGesture('two')).toBe('fireball');
-    expect(spellForGesture('three')).toBe('freeze');
     expect(spellForGesture('rock')).toBe('meteor');
     expect(spellForGesture('pinky')).toBe('singularity');
     expect(spellForGesture('side')).toBe('tornado');
-    expect(spellForGesture('down')).toBe('growth');
-    for (const g of ['open', 'fist', 'pinch', 'none', 'unknown'] as GestureLabel[]) expect(spellForGesture(g)).toBeNull();
-    SPELL_ORDER.slice(0, 9).forEach((id, i) => expect(spellForKey(`Digit${i + 1}`)).toBe(id));
-    expect(spellForKey('Numpad2')).toBe('fireball');
+    expect(spellForGesture('twoSide')).toBe('vortex');
+    expect(spellForGesture('threeSide')).toBe('storm');
+    expect(spellForGesture('rockSide')).toBe('sunlance');
+    expect(spellForGesture('pinkySide')).toBe('star');
+    // The gestures of the spells that were taken out select nothing now.
+    for (const g of ['open', 'fist', 'pinch', 'none', 'unknown', 'point', 'three', 'down'] as GestureLabel[]) expect(spellForGesture(g)).toBeNull();
+    expect(SPELL_ORDER).toEqual(['fireball', 'meteor', 'singularity', 'tornado', 'vortex', 'storm', 'sunlance', 'star']);
+    SPELL_ORDER.forEach((id, i) => expect(spellForKey(`Digit${i + 1}`)).toBe(id));
+    for (const k of ['Digit9', 'Digit0', 'Minus']) expect(spellForKey(k)).toBeNull();
+    expect(spellForKey('Numpad1')).toBe('fireball');
     expect(spellForKey('Equal')).toBeNull();
     expect(spellForKey('KeyW')).toBeNull();
   });
 
   it('selects after the dwell time, once per hold', () => {
     const s = new DwellSelector();
-    let r = s.update('two', 100, true, 'cleave');
+    let r = s.update('two', 100, true, 'meteor');
     expect(r.select).toBeNull();
     expect(r.target).toBe('fireball');
     expect(r.progress).toBeCloseTo(100 / DWELL_MS);
-    r = s.update('two', DWELL_MS, false, 'cleave');
+    r = s.update('two', DWELL_MS, false, 'meteor');
     expect(r.select).toBe('fireball');
-    // Still holding: nothing more happens, even if the game were back on Cleave.
-    r = s.update('two', DWELL_MS + 500, false, 'cleave');
+    // Still holding: nothing more happens, even if the game were back on Meteor.
+    r = s.update('two', DWELL_MS + 500, false, 'meteor');
     expect(r.select).toBeNull();
     expect(r.target).toBeNull();
     // Let go and hold again: it can select again.
-    s.update('open', 0, true, 'cleave');
-    expect(s.update('two', DWELL_MS, true, 'cleave').select).toBe('fireball');
+    s.update('open', 0, true, 'meteor');
+    expect(s.update('two', DWELL_MS, true, 'meteor').select).toBe('fireball');
   });
 
   it('never re-selects the current spell and ignores casting poses', () => {
@@ -51,18 +55,18 @@ describe('gesture -> spell selection', () => {
     expect(s.update('open', 5000, true, 'fireball').select).toBeNull();
   });
 
-  it('cannot switch spells in the middle of a charge or a stroke', () => {
+  it('cannot switch spells in the middle of a charge', () => {
     const s = new DwellSelector();
-    const r = s.update('three', 5000, true, 'meteor', true);
+    const r = s.update('pinky', 5000, true, 'meteor', true);
     expect(r.select).toBeNull();
     expect(r.progress).toBe(0);
     // Once the cast is over the same hold selects.
-    expect(s.update('three', 5200, false, 'meteor', false).select).toBe('freeze');
+    expect(s.update('pinky', 5200, false, 'meteor', false).select).toBe('singularity');
   });
 
   it('only offers spells that exist', () => {
     const s = new DwellSelector();
-    expect(s.update('rock', 5000, true, 'cleave', false, ['cleave', 'fireball']).select).toBeNull();
+    expect(s.update('rock', 5000, true, 'tornado', false, ['tornado', 'fireball']).select).toBeNull();
   });
 
   it('synthetic hands for every select gesture reach the right spell through the recognizer', () => {
@@ -71,7 +75,7 @@ describe('gesture -> spell selection', () => {
       expect(classifyHand(synthHand(pose, { seed: 3, maxRotation: 0.2 })).label).toBe(pose);
       const rec = new GestureRecognizer();
       const sel = new DwellSelector();
-      const current = id === 'cleave' ? 'fireball' : 'cleave';
+      const current = id === 'fireball' ? 'meteor' : 'fireball';
       let picked: string | null = null;
       let t = 0;
       for (let i = 0; i < 30 && !picked; i++) {
@@ -108,26 +112,27 @@ describe('grass state', () => {
     expect(g.at(0, 0).burnt).toBeGreaterThan(0.8);
   });
 
-  it('freezes grass, and fire melts it', () => {
+  it('burnt grass grows back by itself in about a minute and a half, once the embers are out', () => {
     const g = new GrassState(640);
-    g.freeze(50, 50, 5);
-    expect(g.at(50, 50).frozen).toBeGreaterThan(0.9);
-    g.burn(50, 50, 3);
-    expect(g.at(50, 50).frozen).toBeLessThan(0.1);
-    expect(g.at(50, 50).burnt).toBeGreaterThan(0.9);
+    g.burn(0, 0, 5);
+    for (let i = 0; i < 4 * 30; i++) g.update(0.25);
+    const mid = g.at(0, 0).burnt;
+    expect(mid).toBeGreaterThan(0.5);
+    expect(mid).toBeLessThan(0.95);
+    for (let i = 0; i < 4 * 90; i++) g.update(0.25);
+    expect(g.at(0, 0).burnt).toBe(0);
+    expect(g.areas().burnt).toBe(0);
   });
 
-  it('growth spreads from the centre, clears burns and frost, and leaves it lush', () => {
+  it('regrowth spreads from a centre, clears burns and leaves it lush', () => {
     const g = new GrassState(640);
     g.burn(-40, 60, 8);
-    g.freeze(-34, 60, 3);
     g.grow(-40, 60, 10);
     g.update(0.1);
     expect(g.at(-40, 60).burnt).toBeLessThan(0.05); // the centre regrows first
     expect(g.at(-35, 60).burnt).toBeGreaterThan(0.3); // further out has not been reached yet
     for (let i = 0; i < 30; i++) g.update(0.1);
     expect(g.at(-35, 60).burnt).toBeLessThan(0.05);
-    expect(g.at(-34, 60).frozen).toBeLessThan(0.05);
     expect(g.at(-40, 60).lush).toBeGreaterThan(0.9);
     expect(g.areas().burnt).toBe(0);
     expect(g.areas().lush).toBeGreaterThan(150);
@@ -136,7 +141,6 @@ describe('grass state', () => {
   it('clear wipes everything', () => {
     const g = new GrassState(640);
     g.burn(0, 0, 9);
-    g.freeze(20, 0, 9);
     g.clear();
     expect(g.areas()).toEqual({ burnt: 0, frozen: 0, lush: 0 });
   });

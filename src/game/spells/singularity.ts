@@ -212,10 +212,6 @@ export class Singularity implements Spell {
         tmp.copy(c).sub(p.mesh.position);
         const dist = tmp.length();
         if (dist > REACH + p.radius) continue;
-        if (p.frozen) {
-          if (dist < 8 + LIFT) ctx.shatterPiece(p, c);
-          continue;
-        }
         if (!p.dynamic) {
           if (dist < 8.5 + LIFT + p.radius && rip) {
             touched.add(p.building);

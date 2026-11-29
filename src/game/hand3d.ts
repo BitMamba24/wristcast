@@ -258,7 +258,7 @@ export class Hand3D {
     // A hand that reappears jumps to its new pose instead of sliding in from the old one.
     if (this.visibleTarget && !this.wasVisible) this.snapNext = true;
     this.wasVisible = this.visibleTarget && this.opacity > 0.02;
-    const target = this.visibleTarget ? 1 : 0;
+    const target = this.visibleTarget && !this.suppressed ? 1 : 0;
     this.opacity += (target - this.opacity) * Math.min(1, dt * 10);
     this.group.visible = this.opacity > 0.02;
     this.material.opacity = this.opacity;
@@ -322,7 +322,9 @@ export class Hand3D {
     const wrist = this.dispPos[I_WRIST];
     // Forearm: back from the knuckles, bent toward the bottom of the view and the player,
     // so the sleeve runs off screen instead of ending in mid-air.
-    const fore = wrist.clone().sub(this.dispPos[I_MIDDLE]).normalize().multiplyScalar(0.55).add(new THREE.Vector3(0, -0.5, 0.75).multiplyScalar(0.45)).normalize();
+    // (Rig space is mirrored for a left hand, so the body is on the other side there.)
+    const body = new THREE.Vector3(0.12 * this.mirror * (this.sleeveToBody > 0.5 ? 1 : 0), -0.5, 0.75);
+    const fore = wrist.clone().sub(this.dispPos[I_MIDDLE]).normalize().multiplyScalar(1 - this.sleeveToBody).add(body.multiplyScalar(this.sleeveToBody)).normalize();
     rig.sleeve.position.copy(wrist).addScaledVector(fore, -0.012);
     rig.sleeve.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), fore);
   }
@@ -364,6 +366,14 @@ export class Hand3D {
   }
   private forced: boolean | null = null;
 
+  /**
+   * How much the sleeve ignores the way the hand points and simply runs back to the body
+   * (0..1). High for bare-hand spells, where a hand bent at the wrist would otherwise send
+   * its sleeve across the view.
+   */
+  sleeveToBody = 0.45;
+  /** Hidden whatever the tracker says (staff spells show the staff alone). */
+  suppressed = false;
   /** Turns the spell-blade fingertip light and trail on or off (off for bare-hand spells). */
   tipLight = true;
 }

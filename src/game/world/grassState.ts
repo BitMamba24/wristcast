@@ -1,5 +1,5 @@
 // What spells have done to the grass, as a small map over the whole world: each texel
-// stores burnt, frozen, lush (regrown) and heat (fresh embers). The grass and ground
+// stores burnt, an unused channel, lush (regrown) and heat (fresh embers). The grass and ground
 // shaders sample it as a texture; this module owns the bytes. No rendering here.
 
 export const STATE_SIZE = 512;
@@ -62,15 +62,6 @@ export class GrassState {
     });
   }
 
-  freeze(x: number, z: number, radius: number, amount = 1) {
-    const d = this.data;
-    this.stamp(x, z, radius, (i, k) => {
-      const v = Math.round(255 * k * amount);
-      if (v > d[i + FROZEN]) d[i + FROZEN] = v;
-      d[i + HEAT] = Math.round(d[i + HEAT] * (1 - k));
-    });
-  }
-
   /** Regrows the grass in a circle; the green spreads outward from the centre over ~1.5 s. */
   grow(x: number, z: number, radius: number) {
     this.fronts.push({ x, z, radius, age: 0 });
@@ -103,9 +94,9 @@ export class GrassState {
     this.tick = 0;
     const d = this.data;
     const heat = Math.max(1, Math.round((255 * step) / 7));
-    const thaw = Math.random() < (255 * step) / 30 ? 1 : 0;
     const settle = Math.random() < (255 * step) / 70 ? 1 : 0;
-    const regrow = Math.random() < (255 * step) / 300 ? 1 : 0;
+    // Burnt ground grows back by itself in about a minute and a half.
+    const regrow = Math.max(1, Math.round((255 * step) / 90));
     let any = false;
     for (let tz = this.minZ; tz <= this.maxZ; tz++) {
       for (let tx = this.minX; tx <= this.maxX; tx++) {
@@ -113,9 +104,8 @@ export class GrassState {
         if (!(d[i] | d[i + 1] | d[i + 2] | d[i + 3])) continue;
         any = true;
         if (d[i + HEAT]) d[i + HEAT] = Math.max(0, d[i + HEAT] - heat);
-        if (thaw && d[i + FROZEN]) d[i + FROZEN]--;
         if (settle && d[i + LUSH]) d[i + LUSH]--;
-        if (regrow && d[i + BURNT]) d[i + BURNT]--;
+        if (d[i + BURNT] && !d[i + HEAT]) d[i + BURNT] = Math.max(0, d[i + BURNT] - regrow);
       }
     }
     if (any) this.dirty = true;

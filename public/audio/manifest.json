@@ -48,72 +48,6 @@
       "loop": false,
       "channels": 1
     },
-    "ice_shimmer": {
-      "file": "ice_shimmer.m4a",
-      "duration": 3.82,
-      "loop": false,
-      "channels": 1
-    },
-    "ice_crack_1": {
-      "file": "ice_crack_1.m4a",
-      "duration": 1.098,
-      "loop": false,
-      "channels": 1
-    },
-    "ice_crack_2": {
-      "file": "ice_crack_2.m4a",
-      "duration": 0.699,
-      "loop": false,
-      "channels": 1
-    },
-    "ice_shatter_1": {
-      "file": "ice_shatter_1.m4a",
-      "duration": 0.74,
-      "loop": false,
-      "channels": 1
-    },
-    "ice_shatter_2": {
-      "file": "ice_shatter_2.m4a",
-      "duration": 0.57,
-      "loop": false,
-      "channels": 1
-    },
-    "ice_shatter_3": {
-      "file": "ice_shatter_3.m4a",
-      "duration": 1.5,
-      "loop": false,
-      "channels": 1
-    },
-    "frost_wind": {
-      "file": "frost_wind.m4a",
-      "duration": 10.0,
-      "loop": true,
-      "channels": 1
-    },
-    "slash_1": {
-      "file": "slash_1.m4a",
-      "duration": 0.426,
-      "loop": false,
-      "channels": 1
-    },
-    "slash_2": {
-      "file": "slash_2.m4a",
-      "duration": 0.66,
-      "loop": false,
-      "channels": 1
-    },
-    "slash_3": {
-      "file": "slash_3.m4a",
-      "duration": 0.557,
-      "loop": false,
-      "channels": 1
-    },
-    "blade_ring": {
-      "file": "blade_ring.m4a",
-      "duration": 1.54,
-      "loop": false,
-      "channels": 1
-    },
     "drone_low": {
       "file": "drone_low.m4a",
       "duration": 10.0,
@@ -196,24 +130,6 @@
       "file": "wind_howl_loop.m4a",
       "duration": 12.0,
       "loop": true,
-      "channels": 1
-    },
-    "heal_sparkle": {
-      "file": "heal_sparkle.m4a",
-      "duration": 1.23,
-      "loop": false,
-      "channels": 1
-    },
-    "leaves_rustle": {
-      "file": "leaves_rustle.m4a",
-      "duration": 1.348,
-      "loop": false,
-      "channels": 1
-    },
-    "leaves_rustle_2": {
-      "file": "leaves_rustle_2.m4a",
-      "duration": 2.915,
-      "loop": false,
       "channels": 1
     },
     "magic_charge": {
@@ -372,18 +288,6 @@
       "loop": false,
       "channels": 1
     },
-    "wisp_1": {
-      "file": "wisp_1.m4a",
-      "duration": 0.611,
-      "loop": false,
-      "channels": 1
-    },
-    "wisp_2": {
-      "file": "wisp_2.m4a",
-      "duration": 1.463,
-      "loop": false,
-      "channels": 1
-    },
     "hit_1": {
       "file": "hit_1.m4a",
       "duration": 0.61,
@@ -399,30 +303,6 @@
     "hit_3": {
       "file": "hit_3.m4a",
       "duration": 0.34,
-      "loop": false,
-      "channels": 1
-    },
-    "monster_death_1": {
-      "file": "monster_death_1.m4a",
-      "duration": 1.85,
-      "loop": false,
-      "channels": 1
-    },
-    "monster_death_2": {
-      "file": "monster_death_2.m4a",
-      "duration": 0.886,
-      "loop": false,
-      "channels": 1
-    },
-    "bolt_shot": {
-      "file": "bolt_shot.m4a",
-      "duration": 0.432,
-      "loop": false,
-      "channels": 1
-    },
-    "bolt_shot_2": {
-      "file": "bolt_shot_2.m4a",
-      "duration": 0.813,
       "loop": false,
       "channels": 1
     },

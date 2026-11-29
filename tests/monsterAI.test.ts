@@ -1,212 +1,116 @@
 import { describe, expect, it } from 'vitest';
-import { AI_CONFIG, freeze, newBrain, think, type AIConfig, type Brain, type Percept } from '../src/game/monsterAI';
+import { AI_CONFIG, GIANT_SPEED, newBrain, think, type Brain, type Percept } from '../src/game/monsterAI';
+import { footShake, GIANT_SCALE, RESPAWN_DELAY, SPAWN_DISTANCE, spawnPoint } from '../src/game/monsters';
 
-const see = (dist: number, extra: Partial<Percept> = {}): Percept => ({ dist, homeDist: 0, playerAlive: true, hp: 50, hit: false, rnd: 0.5, ...extra });
-/** Runs the brain for `seconds` with a fixed percept; returns every attack frame count. */
-function run(b: Brain, p: Percept, cfg: AIConfig, seconds: number, dt = 1 / 60) {
-  let attacks = 0;
-  const states = new Set<string>();
-  for (let t = 0; t < seconds; t += dt) {
-    if (think(b, p, cfg, dt).attack) attacks++;
-    states.add(b.state);
-  }
-  return { attacks, states };
-}
+const cfg = AI_CONFIG.golem;
+const see = (o: Partial<Percept> = {}): Percept => ({ dist: 80, homeDist: 0, playerAlive: true, hp: 100, hit: false, rnd: 0.5, ...o });
+const chasing = (): Brain => {
+  const b = newBrain();
+  b.state = 'chase';
+  b.alerted = true;
+  return b;
+};
 
-describe('monster AI: noticing and chasing', () => {
-  it('idles and wanders while the player is far away', () => {
-    const b = newBrain();
-    const { states, attacks } = run(b, see(200), AI_CONFIG.golem, 30);
-    expect([...states].sort()).toEqual(['idle', 'wander']);
-    expect(attacks).toBe(0);
+describe('the giant: a slow, straight chase', () => {
+  it('walks clearly slower than the player (5.2 m/s walk): under a third of it', () => {
+    expect(GIANT_SPEED).toBeGreaterThan(0.8);
+    expect(GIANT_SPEED).toBeLessThan(5.2 / 3);
+    expect(cfg.speed).toBe(GIANT_SPEED);
   });
 
-  it('notices the player inside its range and chases', () => {
-    const b = newBrain();
-    const cfg = AI_CONFIG.golem;
-    think(b, see(cfg.notice + 5), cfg, 0.1);
-    expect(b.state).not.toBe('chase');
-    const intent = think(b, see(cfg.notice - 1), cfg, 0.1);
-    expect(b.state).toBe('chase');
-    expect(b.alerted).toBe(true);
-    expect(intent.move).toBe('toward');
-    expect(intent.speed).toBe(cfg.speed);
+  it('heads straight for the player from anywhere in the valley, at its one pace', () => {
+    for (const dist of [15, 60, 105, 400]) {
+      const i = think(chasing(), see({ dist, homeDist: dist }), cfg, 0.016);
+      expect(i.move).toBe('toward');
+      expect(i.speed).toBe(GIANT_SPEED);
+      expect(i.facePlayer).toBe(true);
+    }
   });
 
-  it('keeps tracking an alerted target past the notice range, then gives up', () => {
+  it('even an idle one starts walking as soon as there is a player to walk at', () => {
     const b = newBrain();
-    const cfg = AI_CONFIG.wisp;
-    think(b, see(10), cfg, 0.1);
-    think(b, see(cfg.notice * 1.5), cfg, 0.1);
-    expect(b.state).toBe('chase');
-    const intent = think(b, see(cfg.notice * 3), cfg, 0.1);
-    expect(b.state).toBe('wander');
-    expect(intent.move).toBe('home');
-    expect(b.alerted).toBe(false);
-  });
-
-  it('gives up when dragged too far from home (leash)', () => {
-    const b = newBrain();
-    const cfg = AI_CONFIG.golem;
-    think(b, see(10), cfg, 0.1);
-    think(b, see(10, { homeDist: cfg.leash + 1 }), cfg, 0.1);
-    expect(b.state).toBe('wander');
-  });
-
-  it('a hit from out of sight wakes it up', () => {
-    const b = newBrain();
-    const cfg = AI_CONFIG.golem; // cannot be staggered
-    think(b, see(cfg.notice * 1.8, { hit: true }), cfg, 0.1);
-    think(b, see(cfg.notice * 1.8), cfg, 0.1);
-    expect(b.state).toBe('chase');
-  });
-
-  it('ignores a dead player', () => {
-    const b = newBrain();
-    think(b, see(5, { playerAlive: false }), AI_CONFIG.wisp, 0.1);
-    expect(['idle', 'wander']).toContain(b.state);
-  });
-});
-
-describe('monster AI: melee attack cycle', () => {
-  it('winds up, hits once, recovers, and goes again', () => {
-    const b = newBrain();
-    const cfg = AI_CONFIG.golem;
-    think(b, see(10), cfg, 0.1);
-    think(b, see(cfg.attackRange - 0.5), cfg, 0.1);
-    expect(b.state).toBe('windup');
-    const first = run(b, see(cfg.attackRange - 0.5), cfg, cfg.windup + 0.1);
-    expect(first.attacks).toBe(1);
-    expect(b.state).toBe('recover');
-    const cycle = cfg.windup + cfg.recover + 0.2;
-    const more = run(b, see(cfg.attackRange - 0.5), cfg, cycle * 3);
-    expect(more.attacks).toBeGreaterThanOrEqual(2);
-    expect(more.attacks).toBeLessThanOrEqual(4);
-  });
-
-  it('misses when the player steps out of reach during the windup', () => {
-    const b = newBrain();
-    const cfg = AI_CONFIG.golem;
-    think(b, see(10), cfg, 0.1);
-    think(b, see(cfg.attackRange - 0.5), cfg, 0.1);
-    const { attacks } = run(b, see(cfg.attackRange * 2.5), cfg, cfg.windup + 0.1);
-    expect(attacks).toBe(0);
-    expect(b.state).toBe('recover');
-  });
-});
-
-describe('monster AI: ranged monsters keep their distance', () => {
-  const cfg = AI_CONFIG.shaman;
-
-  it('shoots from range without closing in', () => {
-    const b = newBrain();
-    think(b, see(cfg.attackRange - 2), cfg, 0.1);
-    const i = think(b, see(cfg.attackRange - 2), cfg, 0.1);
-    expect(b.state).toBe('windup');
-    expect(i.move).toBe('none');
-    expect(run(b, see(cfg.attackRange - 2), cfg, cfg.windup + 0.1).attacks).toBe(1);
-  });
-
-  it('approaches when out of range', () => {
-    const b = newBrain();
-    think(b, see(cfg.notice - 1), cfg, 0.1);
-    const i = think(b, see(cfg.notice - 1), cfg, 0.1);
+    const i = think(b, see({ dist: 300 }), cfg, 0.016);
     expect(b.state).toBe('chase');
     expect(i.move).toBe('toward');
   });
 
-  it('backs away when the player gets close, and stops once there is room', () => {
-    const b = newBrain();
-    think(b, see(20), cfg, 0.1);
-    b.state = 'chase';
-    const i = think(b, see(cfg.keepAway - 3), cfg, 0.1);
-    expect(b.state).toBe('retreat');
-    expect(i.move).toBe('away');
-    think(b, see(cfg.keepAway * 1.5), cfg, 0.1);
-    expect(b.state).not.toBe('retreat');
+  it('takes a long time to arrive: over a minute from where it rises', () => {
+    expect(SPAWN_DISTANCE / GIANT_SPEED).toBeGreaterThan(60);
   });
 
-  it('fights back when cornered instead of backing away for ever', () => {
-    const b = newBrain();
-    think(b, see(20), cfg, 0.1);
-    b.state = 'chase';
-    const { attacks, states } = run(b, see(cfg.keepAway - 4), cfg, 8);
-    expect(states.has('retreat')).toBe(true);
-    expect(attacks).toBeGreaterThanOrEqual(1);
+  it('winds up when it arrives and hits once, hard, then needs time before the next', () => {
+    const b = chasing();
+    think(b, see({ dist: cfg.attackRange - 1 }), cfg, 0.016);
+    expect(b.state).toBe('windup');
+    let hits = 0;
+    for (let t = 0; t < cfg.windup + 0.1; t += 0.05) if (think(b, see({ dist: cfg.attackRange - 1 }), cfg, 0.05).attack) hits++;
+    expect(hits).toBe(1);
+    expect(b.state).toBe('recover');
+    for (let t = 0; t < cfg.recover - 0.2; t += 0.05) expect(think(b, see({ dist: 3 }), cfg, 0.05).attack).toBe(false);
   });
 
-  it('a melee monster never retreats', () => {
-    const b = newBrain();
-    const { states } = run(b, see(1), AI_CONFIG.wisp, 5);
-    expect(states.has('retreat')).toBe(false);
+  it('a player who walks out of reach during the wind-up is not hit', () => {
+    const b = chasing();
+    think(b, see({ dist: cfg.attackRange - 1 }), cfg, 0.016);
+    let hit = false;
+    for (let t = 0; t < cfg.windup + 0.1; t += 0.05) hit = think(b, see({ dist: cfg.attackRange * 2 }), cfg, 0.05).attack || hit;
+    expect(hit).toBe(false);
   });
-});
 
-describe('monster AI: hit reactions, freezing and death', () => {
-  it('staggers on a hit, then chases', () => {
-    const b = newBrain();
-    const cfg = AI_CONFIG.shaman;
-    think(b, see(20), cfg, 0.1);
-    const i = think(b, see(20, { hit: true }), cfg, 0.1);
+  it('a heavy hit makes it flinch: it stops for a moment, then comes on again', () => {
+    const b = chasing();
+    const i = think(b, see({ hit: true }), cfg, 0.016);
     expect(b.state).toBe('stagger');
     expect(i.move).toBe('none');
-    run(b, see(20), cfg, cfg.stagger + 0.05);
-    expect(b.state).not.toBe('stagger');
-  });
-
-  it('a stagger cancels a windup (the attack never lands)', () => {
-    const b = newBrain();
-    const cfg = AI_CONFIG.wisp;
-    think(b, see(5), cfg, 0.05);
-    think(b, see(1), cfg, 0.05);
-    expect(b.state).toBe('windup');
-    think(b, see(1, { hit: true }), cfg, 0.05);
-    expect(b.state).toBe('stagger');
-  });
-
-  it('the golem cannot be staggered', () => {
-    const b = newBrain();
-    think(b, see(10), AI_CONFIG.golem, 0.1);
-    think(b, see(10, { hit: true }), AI_CONFIG.golem, 0.1);
+    for (let t = 0; t < cfg.stagger + 0.1; t += 0.05) think(b, see(), cfg, 0.05);
     expect(b.state).toBe('chase');
-  });
-
-  it('does nothing while frozen, then picks up where it left off', () => {
-    const b = newBrain();
-    const cfg = AI_CONFIG.golem;
-    think(b, see(10), cfg, 0.1);
-    freeze(b, 2);
-    expect(b.state).toBe('frozen');
-    const frozen = run(b, see(1), cfg, 1.9);
-    expect(frozen.attacks).toBe(0);
-    expect([...frozen.states]).toEqual(['frozen']);
-    run(b, see(10), cfg, 0.3);
-    expect(b.state).toBe('chase');
-  });
-
-  it('a second freeze extends the first, and freezing mid-windup cancels the attack', () => {
-    const b = newBrain();
-    const cfg = AI_CONFIG.golem;
-    think(b, see(10), cfg, 0.1);
-    think(b, see(2), cfg, 0.1);
-    expect(b.state).toBe('windup');
-    freeze(b, 1);
-    freeze(b, 3);
-    expect(b.frozen).toBe(3);
-    const { attacks, states } = run(b, see(2), cfg, 3.05);
-    expect(attacks).toBe(0);
-    expect(states.has('chase')).toBe(true); // thawed and carried on
+    expect(think(b, see(), cfg, 0.016).move).toBe('toward');
   });
 
   it('dies at zero health and stays dead', () => {
-    const b = newBrain();
-    const cfg = AI_CONFIG.wisp;
-    think(b, see(5), cfg, 0.1);
-    think(b, see(5, { hp: 0 }), cfg, 0.1);
+    const b = chasing();
+    think(b, see({ hp: 0 }), cfg, 0.016);
     expect(b.state).toBe('dead');
-    freeze(b, 5);
-    const { attacks, states } = run(b, see(1), cfg, 3);
-    expect(attacks).toBe(0);
-    expect([...states]).toEqual(['dead']);
+    expect(think(b, see({ hp: 50 }), cfg, 0.016).move).toBe('none');
+  });
+
+  it('stops when the player has fallen', () => {
+    const b = chasing();
+    const i = think(b, see({ playerAlive: false }), cfg, 0.016);
+    expect(i.move).not.toBe('toward');
+  });
+});
+
+describe('the giant: size, footfalls, where it rises', () => {
+  it('is several times the height of the player', () => {
+    expect((3.5 * GIANT_SCALE) / 1.7).toBeGreaterThan(5);
+  });
+
+  it('footfalls shake the ground more the nearer it is, and not at all far away', () => {
+    expect(footShake(200)).toBe(0);
+    expect(footShake(90)).toBe(0);
+    let last = 0;
+    for (let d = 90; d >= 0; d -= 5) {
+      const s = footShake(d);
+      expect(s).toBeGreaterThanOrEqual(last);
+      last = s;
+    }
+    expect(footShake(0)).toBeGreaterThan(0.3);
+    expect(footShake(0)).toBeLessThanOrEqual(1);
+  });
+
+  it('the next one rises far from the player, inside the valley, after a pause', () => {
+    expect(RESPAWN_DELAY).toBeGreaterThanOrEqual(3);
+    for (let k = 0; k < 24; k++) {
+      const a = (k / 24) * Math.PI * 2;
+      for (const [px, pz] of [[0, 0], [280, 290], [-300, 120], [150, -305]]) {
+        const p = spawnPoint(px, pz, a, 312);
+        expect(Math.abs(p.x)).toBeLessThanOrEqual(312);
+        expect(Math.abs(p.z)).toBeLessThanOrEqual(312);
+        expect(Math.hypot(p.x - px, p.z - pz)).toBeGreaterThan(60);
+      }
+    }
+    const q = spawnPoint(0, 0, 0, 312);
+    expect(Math.hypot(q.x, q.z)).toBeCloseTo(SPAWN_DISTANCE);
   });
 });

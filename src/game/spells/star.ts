@@ -3,19 +3,23 @@
 // thrown at the reticle: the biggest blast in the game. It then needs a long rest.
 
 import * as THREE from 'three';
-import { glowTexture, Shockwave } from '../effects';
+import { Shockwave } from '../effects';
 import { PALETTE } from '../volume';
 import { blast, fireburst } from './explosion';
 import type { Aim, Spell, SpellContext } from './types';
 
 export const STAR_COOLDOWN = 14;
-const FLIGHT = 1.1;
+/** It leaves slowly: seconds from the hands to the ground. */
+const FLIGHT = 2.4;
+/** Where the sphere hangs while it gathers: this far ahead of the caster and this high (plus most of its radius). */
+const HOLD_AHEAD = 30;
+const HOLD_UP = 17;
 const MOTES = ['#fff4c8', '#ffb0e0', '#9fe8ff', '#b8ff9a', '#ffd27a', '#d0b0ff'];
 
-/** Radius of the gathered sphere (m) for a charge of 0..1. */
+/** Radius of the gathered sphere (m) for a charge of 0..1: at full charge it fills much of the sky. */
 export function starRadius(level: number) {
   const k = Math.min(1, Math.max(0, level));
-  return 0.5 + 4.2 * k * k * (3 - 2 * k);
+  return 1 + 11 * k * k * (3 - 2 * k);
 }
 
 /** Radius of the ball of fire it ends in (m): always more than the meteor's 15 at full charge. */
@@ -34,12 +38,49 @@ const STAR_FRAG = /* glsl */ `
     float a = atan(vP.z, vP.x);
     vec2 q = vec2(cos(a), sin(a)) * 2.2 + vec2(vP.y * 3.0, uTime * 0.6);
     float cell = n(q + n(q * 2.0 - uTime * 0.9) * 1.4);
-    vec3 core = vec3(2.6, 2.4, 2.0), rose = vec3(2.0, 0.55, 1.25), deep = vec3(0.7, 0.12, 0.6);
-    vec3 col = mix(rose, core, smoothstep(0.35, 0.7, cell) * (0.4 + 0.6 * facing));
-    col = mix(deep, col, smoothstep(0.0, 0.5, facing));
-    col += vec3(1.6, 0.6, 1.2) * pow(1.0 - facing, 3.0);
+    vec3 core = vec3(1.25, 1.22, 1.2), rose = vec3(1.5, 0.6, 1.05), deep = vec3(0.8, 0.25, 0.65);
+    // White-hot and overexposed across the middle; the boil only shows toward the limb.
+    float limb = 1.0 - facing;
+    vec3 col = mix(core, mix(rose, core, smoothstep(0.3, 0.7, cell)), smoothstep(0.25, 0.8, limb));
+    // A crackling edge: a thin bright rim that flickers along its length.
+    float crack = n(vec2(a * 9.0 + uTime * 6.0, vP.y * 14.0 - uTime * 3.0));
+    col = mix(col, deep, smoothstep(0.82, 0.97, limb) * 0.6);
+    col += vec3(1.6, 1.0, 1.4) * smoothstep(0.86, 1.0, limb) * smoothstep(0.35, 0.8, crack);
     gl_FragColor = vec4(col * uFade, 1.0);
   }`;
+
+let rayTex: THREE.Texture | null = null;
+/** A wide soft glow with many fine rays, for the light round the sphere. */
+function rayTexture() {
+  if (rayTex) return rayTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const g = c.getContext('2d')!;
+  const grd = g.createRadialGradient(256, 256, 60, 256, 256, 256);
+  grd.addColorStop(0, 'rgba(255,255,255,0.0)');
+  grd.addColorStop(0.28, 'rgba(255,255,255,0.5)');
+  grd.addColorStop(0.5, 'rgba(255,255,255,0.14)');
+  grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 512, 512);
+  g.globalCompositeOperation = 'lighter';
+  let s = 11;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 220; i++) {
+    const a = rnd() * Math.PI * 2, r0 = 130 + rnd() * 16, r1 = 170 + rnd() * 86;
+    const lg = g.createLinearGradient(256 + Math.cos(a) * r0, 256 + Math.sin(a) * r0, 256 + Math.cos(a) * r1, 256 + Math.sin(a) * r1);
+    lg.addColorStop(0, `rgba(255,255,255,${0.12 + rnd() * 0.3})`);
+    lg.addColorStop(1, 'rgba(255,255,255,0)');
+    g.strokeStyle = lg;
+    g.lineWidth = 0.7 + rnd() * 1.6;
+    g.beginPath();
+    g.moveTo(256 + Math.cos(a) * r0, 256 + Math.sin(a) * r0);
+    g.lineTo(256 + Math.cos(a) * r1, 256 + Math.sin(a) * r1);
+    g.stroke();
+  }
+  rayTex = new THREE.CanvasTexture(c);
+  return rayTex;
+}
 
 interface Flight {
   from: THREE.Vector3;
@@ -91,7 +132,7 @@ export class GatheringStar implements Spell {
     });
     this.sphere = new THREE.Mesh(new THREE.SphereGeometry(1, 36, 24), this.mat);
     this.sphere.userData.noAO = true;
-    this.halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: new THREE.Color(1.1, 0.45, 0.8), blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true }));
+    this.halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: rayTexture(), color: new THREE.Color(0.26, 0.2, 0.26), blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true }));
     for (const o of [this.sphere, this.halo]) {
       o.frustumCulled = false;
       o.renderOrder = 10;
@@ -107,7 +148,8 @@ export class GatheringStar implements Spell {
     this.sphere!.position.copy(this.pos);
     this.sphere!.scale.setScalar(r * (1 + 0.03 * Math.sin(this.time * 9)));
     this.halo.position.copy(this.pos);
-    this.halo.scale.setScalar(r * 3.4);
+    this.halo.scale.setScalar(r * 3.0);
+    this.halo.material.rotation = this.time * 0.08;
     this.mat.uniforms.uTime.value = this.time;
   }
 
@@ -123,24 +165,26 @@ export class GatheringStar implements Spell {
     const r = starRadius(level);
     // High enough to clear the caster's head, far enough ahead to be seen without looking up.
     const flat = new THREE.Vector3(aim.dir.x, 0, aim.dir.z).normalize();
-    const want = ctx.player.pos.clone().addScaledVector(flat, 13).add(new THREE.Vector3(0, 8 + r, 0));
+    const want = ctx.player.pos.clone().addScaledVector(flat, HOLD_AHEAD).add(new THREE.Vector3(0, HOLD_UP + r * 0.75, 0));
     if (level < 0.02) this.pos.copy(want);
     else this.pos.lerp(want, Math.min(1, dt * 5));
     this.place(r);
     // Motes from far away, timed to arrive: more of them, from further, as it grows.
     const n = Math.round((2 + 5 * level) * Math.min(2, dt * 60));
     for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2, d = 25 + Math.random() * (40 + 90 * level);
+      const a = Math.random() * Math.PI * 2, d = 40 + Math.random() * (60 + 110 * level);
       const x = this.pos.x + Math.cos(a) * d, z = this.pos.z + Math.sin(a) * d;
       const p = new THREE.Vector3(x, ctx.groundHeight(x, z) + Math.random() * 6, z);
       const life = 1.0 + Math.random() * 0.7;
       const c = MOTES[Math.floor(Math.random() * MOTES.length)];
       // Lifetimes are scattered by the particle system, so aim a little short of the centre.
-      ctx.fx.sparks.emit({ count: 1, pos: p, spread: 0.5, vel: this.pos.clone().sub(p).divideScalar(life), color: c, color2: '#ffffff', intensity: 3.4, size: 0.22 + level * 0.14, life, speed: 0, drag: 0 });
+      ctx.fx.sparks.emit({ count: 1, pos: p, spread: 0.5, vel: this.pos.clone().sub(p).divideScalar(life), color: c, color2: '#ffffff', intensity: 3.4, size: 0.4 + level * 0.4, life, speed: 0, drag: 0 });
     }
     // The world dims so the star is the light in it.
     ctx.mood('star', 0.25 + 0.75 * level, this.pos);
-    ctx.light(this.pos, '#ffb0e0', 20 + 60 * level, 60 + 40 * level);
+    // It lights the whole scene under it.
+    ctx.light(this.pos, '#fff0f8', 20 + 70 * level, 120 + 120 * level);
+    ctx.viewLift(0.36 * Math.min(1, level * 3));
     ctx.addShake(dt * 0.55 * level);
   }
 
@@ -170,7 +214,7 @@ export class GatheringStar implements Spell {
     // A click with no hold still has a (small) star to throw: it forms where it would hang.
     if (this.level < 0.02) {
       const flat = new THREE.Vector3(aim.dir.x, 0, aim.dir.z).normalize();
-      this.pos.copy(ctx.player.pos).addScaledVector(flat, 13).add(new THREE.Vector3(0, 8 + r, 0));
+      this.pos.copy(ctx.player.pos).addScaledVector(flat, HOLD_AHEAD).add(new THREE.Vector3(0, HOLD_UP + r * 0.75, 0));
     }
     this.flight = { from: this.pos.clone(), to: aim.ground.clone(), t: 0, power, radius: r, trail: 0 };
     this.level = 0;
@@ -202,16 +246,17 @@ export class GatheringStar implements Spell {
     const e = k * k * (0.4 + 0.6 * k);
     const last = this.pos.clone();
     this.pos.lerpVectors(f.from, f.to, e);
-    this.pos.y += Math.sin(k * Math.PI) * 5 * (1 - k);
+    this.pos.y += Math.sin(k * Math.PI) * 3 * (1 - k);
     this.place(f.radius);
     ctx.mood('star', 1, this.pos);
-    ctx.light(this.pos, '#ffb0e0', 90, 110);
+    ctx.light(this.pos, '#fff0f8', 90, 240);
+    ctx.viewLift(0.3 * (1 - k));
     ctx.addShake(dt * 0.9, this.pos, 120);
     // A tail of rose fire.
     f.trail += this.pos.distanceTo(last);
-    while (f.trail >= 1.5) {
-      f.trail -= 1.5;
-      ctx.vol.emit({ count: 2, pos: last, spread: f.radius * 1.2, speed: 2, size: f.radius * 0.45, grow: 0.8, life: 1.8, heat: 1.3, cool: 1.1, drag: 1.2, fadeAt: 0.4, color: '#7a6470', palette: PALETTE.star });
+    while (f.trail >= 3) {
+      f.trail -= 3;
+      ctx.vol.emit({ count: 1, pos: last, spread: f.radius * 1.2, speed: 2, size: Math.min(4, f.radius * 0.3), grow: 0.8, life: 1.8, heat: 1.3, cool: 1.1, drag: 1.2, fadeAt: 0.4, color: '#7a6470', palette: PALETTE.star });
     }
     ctx.fx.sparks.emit({ count: 8, pos: this.pos, spread: f.radius * 2, color: '#fff4c8', color2: '#ffb0e0', intensity: 3.6, size: 0.24, life: 1.1, speed: 6, gravity: 2 });
     if (k >= 1) this.land(ctx, f);

@@ -49,12 +49,10 @@ const DEAD_LOOP: LoopHandle = { setGain() {}, setRate() {}, setPos() {}, stop() 
  * custom file in a slot replaces everything that event plays; a slot volume scales it.
  */
 export const SLOT_METHODS: Record<string, string> = {
-  'cleave.ready': 'blade', 'cleave.cast': 'slash',
   'fireball.cast': 'fireLaunch', 'fireball.impact': 'explosion',
-  'freeze.cast': 'frost', 'freeze.impact': 'shatter',
   'meteor.charge': 'meteorCall', 'meteor.cast': 'meteorFall', 'meteor.impact': 'meteorImpact',
   'singularity.cast': 'singularityHum', 'singularity.impact': 'singularityCollapse',
-  'tornado.cast': 'tornadoLoop', 'growth.cast': 'growth',
+  'tornado.cast': 'tornadoLoop',
   'vortex.charge': 'vortexHold', 'vortex.cast': 'vortexThrow', 'vortex.impact': 'vortexBurst',
   'storm.charge': 'stormCrackle', 'storm.cast': 'stormStrike',
   'sunlance.charge': 'sunlanceCharge', 'sunlance.cast': 'sunlanceBeam',
@@ -623,18 +621,6 @@ export class Sfx {
     return this.loop('magic_charge', { gain: 0.5, reverb: 0.3 });
   }
 
-  blade() {
-    if (!this.play('blade_ring', { gain: 0.35, rate: 1.2 })) this.tone('sine', 520, 1400, 0.25, 0.08);
-  }
-
-  slash() {
-    const ok = this.play('slash', { gain: 0.9, rateVar: 0.1, reverb: 0.35 });
-    this.play('magic_whoosh', { gain: 0.45, rate: 1.4, reverb: 0.4 });
-    this.play('blade_ring', { gain: 0.25, rate: 0.8, delay: 0.03, reverb: 0.5 });
-    if (!ok) this.noise(0.28, 'bandpass', 1200, 6000, 0.35, 1.5, 0.01);
-  }
-
-  /** Stone breaking. `size` grows with the number of pieces cut or thrown. */
   crack(size = 1, pos?: THREE.Vector3 | null) {
     const k = Math.min(2, size);
     const ok = this.play('rock_hit', { pos, gain: 0.6 + k * 0.25, rateVar: 0.15 });
@@ -689,27 +675,6 @@ export class Sfx {
     if (!ok) this.noise(1.2, 'lowpass', 2400, 60, 0.9 * d, 0.7, 0.004);
   }
 
-  frost(pos?: THREE.Vector3 | null) {
-    const ok = this.play('frost_wind', { pos, gain: 0.8, reverb: 0.4, duration: 1.7, offset: Math.random() * 6 });
-    this.play('ice_shimmer', { pos, gain: 0.6, reverb: 0.6 });
-    // Crystalline sparkle on top: small bells, pitched up, a few milliseconds apart.
-    for (let i = 0; i < 4; i++) this.play('rune_chime_2', { pos, gain: 0.22, rate: 1.7 + i * 0.28, rateVar: 0.03, delay: i * 0.07, reverb: 0.7 });
-    this.play('ice_crack', { pos, gain: 0.5, delay: 0.25, rateVar: 0.12, reverb: 0.5 });
-    this.play('magic_whoosh', { pos, gain: 0.35, rate: 1.6 });
-    if (!ok) this.noise(0.9, 'highpass', 3000, 9000, 0.18, 0.5, 0.05);
-  }
-
-  /** Ice forming on something. */
-  freezeHit(pos: THREE.Vector3) {
-    this.throttled('freezeHit', 0.12, 'ice_crack', { pos, gain: 0.4, rate: 1.3, rateVar: 0.2, reverb: 0.5 });
-  }
-
-  shatter(pos?: THREE.Vector3 | null) {
-    const ok = this.throttled('shatter', 0.06, 'ice_shatter', { pos, gain: 0.8, rateVar: 0.12, reverb: 0.45 });
-    this.throttled('shatterCrack', 0.15, 'ice_crack', { pos, gain: 0.5, rate: 0.85 });
-    if (!ok && !this.buffers.size) this.noise(0.4, 'highpass', 5000, 2500, 0.35, 1);
-  }
-
   // ------------------------------------------------------------------ the big spells
 
   /** Rune circles forming in the sky: a rising drone and three chimes. */
@@ -755,12 +720,6 @@ export class Sfx {
     return this.loop('wind_howl_loop', { pos, gain: 1.1, reverb: 0.3 });
   }
 
-  growth(pos: THREE.Vector3) {
-    this.play('heal_sparkle', { pos, gain: 0.8, reverb: 0.6 });
-    this.play('leaves_rustle', { pos, gain: 0.8, reverb: 0.3 });
-    this.play('ice_shimmer', { pos, gain: 0.25, rate: 0.6, delay: 0.3, reverb: 0.7 });
-  }
-
   // ------------------------------------------------------------------ the newest four
   // Their main layers are the game owner's own recordings (see CREDITS.txt). Those files
   // are louder than the rest of the library (-11 to -16 LUFS against -18 to -21 for the
@@ -799,9 +758,9 @@ export class Sfx {
   /** The dash and the strike. -11.3 LUFS file, target -17. */
   stormStrike(pos: THREE.Vector3 | null) {
     this.play('storm_edge_strike', { gain: 0.52, reverb: 0.4, rateVar: 0.03 });
-    this.play('slash', { gain: 0.55, rate: 0.8 });
+    this.play('magic_whoosh', { gain: 0.5, rate: 1.4 });
     this.play('explosion_sub', { pos, gain: 0.7, rate: 1.35, delay: 0.14, reverb: 0.3 });
-    this.play('ice_crack', { pos, gain: 0.4, rate: 0.7, delay: 0.14, reverb: 0.5 });
+    this.play('rock_hit', { pos, gain: 0.5, rate: 1.3, delay: 0.14, reverb: 0.5 });
     this.tone('sine', 140, 45, 0.35, 0.35, 0.12);
   }
 
@@ -846,44 +805,30 @@ export class Sfx {
 
   monsterStep(pos: THREE.Vector3) {
     // The low-pass takes the metal out of the heavier takes: stone on earth.
-    this.play('stomp', { pos, gain: 1.1, rateVar: 0.12, reverb: 0.3, lowpass: 520, rate: 0.85 });
+    this.play('stomp', { pos, gain: 1.4, rateVar: 0.1, reverb: 0.45, lowpass: 420, rate: 0.62 });
+    this.play('thump_deep', { pos, gain: 0.7, rate: 0.8, reverb: 0.4 });
   }
-  monsterGrowl(kind: string, pos: THREE.Vector3) {
-    if (kind === 'wisp') this.play('wisp', { pos, gain: 0.5, rateVar: 0.2, reverb: 0.5 });
-    else this.play('growl', { pos, gain: kind === 'golem' ? 0.9 : 0.55, rate: kind === 'golem' ? 0.72 : 1.35, rateVar: 0.1, reverb: 0.45 });
+  /** The giant's voice: a growl pitched far down. */
+  monsterGrowl(_kind: string, pos: THREE.Vector3) {
+    this.play('growl', { pos, gain: 1.1, rate: 0.5, rateVar: 0.08, reverb: 0.6 });
   }
-  monsterHit(kind: string, pos: THREE.Vector3) {
-    this.throttled(`hit${kind}`, 0.07, kind === 'golem' ? 'rock_hit' : 'hit', { pos, gain: 0.7, rate: kind === 'wisp' ? 1.5 : 1, rateVar: 0.15 });
+  monsterHit(_kind: string, pos: THREE.Vector3) {
+    this.throttled('hitgolem', 0.07, 'rock_hit', { pos, gain: 0.8, rate: 0.8, rateVar: 0.15 });
   }
-  monsterDeath(kind: string, pos: THREE.Vector3) {
-    if (kind === 'golem') {
-      this.play('stone_crumble', { pos, gain: 1.1, rate: 0.8, reverb: 0.5 });
-      this.play('growl', { pos, gain: 0.8, rate: 0.55, reverb: 0.6 });
-      this.play('rock_impact', { pos, gain: 0.8, delay: 0.2 });
-    } else if (kind === 'wisp') {
-      this.play('ice_shatter', { pos, gain: 0.45, rate: 1.5, reverb: 0.5 });
-      this.play('wisp', { pos, gain: 0.6, rate: 1.4, reverb: 0.6 });
-    } else {
-      this.play('monster_death', { pos, gain: 0.9, rateVar: 0.1, reverb: 0.6 });
-      this.play('leaves_rustle', { pos, gain: 0.5, delay: 0.2 });
-    }
+  /** It comes apart: stone on stone, a last groan, then the rubble landing. */
+  monsterDeath(_kind: string, pos: THREE.Vector3) {
+    this.play('stone_crumble', { pos, gain: 1.3, rate: 0.6, reverb: 0.6 });
+    this.play('growl', { pos, gain: 1, rate: 0.4, reverb: 0.7 });
+    this.play('rock_impact', { pos, gain: 1.1, rate: 0.7, delay: 0.25, reverb: 0.5 });
+    this.play('explosion_sub', { pos, gain: 1, rate: 0.7, delay: 0.1, reverb: 0.4 });
+    this.play('debris_rattle', { pos, gain: 0.8, delay: 0.6, reverb: 0.4 });
+    this.tone('sine', 50, 22, 1.6, 0.7 * this.dist(pos), 0.05);
   }
   monsterSlam(pos: THREE.Vector3) {
     this.play('rock_impact', { pos, gain: 1.1, rateVar: 0.1, reverb: 0.5 });
     this.play('thump_deep', { pos, gain: 0.8 });
     this.tone('sine', 70, 30, 0.5, 0.5 * this.dist(pos));
   }
-  monsterZap(pos: THREE.Vector3) {
-    this.play('bolt_shot', { pos, gain: 0.5, rate: 1.6, rateVar: 0.15 });
-  }
-  monsterBolt(pos: THREE.Vector3) {
-    this.play('bolt_shot', { pos, gain: 0.8, rateVar: 0.1, reverb: 0.4 });
-  }
-  monsterBoltHit(pos: THREE.Vector3) {
-    this.play('hit', { pos, gain: 0.6, rate: 0.8 });
-    this.play('magic_whoosh', { pos, gain: 0.3, rate: 1.8 });
-  }
-
   // ------------------------------------------------------------------ player
 
   step(inWater: boolean) {

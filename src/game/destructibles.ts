@@ -20,7 +20,6 @@ export interface Piece {
   building: number;
   base: THREE.Color;
   inner: THREE.Color;
-  frozen: boolean;
   /** Fragments from shattering fade out and disappear. */
   dieAt: number;
   spawnPos: THREE.Vector3;
@@ -59,12 +58,10 @@ export class Destructibles {
   terrainCollider: RAPIER.Collider | null = null;
   private nextId = 1;
   readonly material: THREE.MeshStandardMaterial;
-  readonly frozenMaterial: THREE.MeshStandardMaterial;
   private totalVolume = 0;
   private removedVolume = 0;
   private time = 0;
   private seed = 7;
-  frozenCount = 0;
   private buildingVolume: number[] = [];
   private buildingRemoved: number[] = [];
   /** Called for each piece that gets removed (for dust effects). */
@@ -73,8 +70,7 @@ export class Destructibles {
   onImpact?: (p: Piece, drop: number) => void;
 
   constructor() {
-    this.material = makeSurfaceMaterial(false);
-    this.frozenMaterial = makeSurfaceMaterial(true);
+    this.material = makeSurfaceMaterial();
   }
 
   initPhysics() {
@@ -172,7 +168,7 @@ export class Destructibles {
     this.group.add(mesh);
     const piece: Piece = {
       id, mesh, body, local, cuts, volume, radius, building, base, inner,
-      frozen: false, dieAt: Infinity,
+      dieAt: Infinity,
       spawnPos: pos.clone(), spawnQuat: quat.clone(), dynamic, layer, rest,
       prevPos: pos.clone(), prevQuat: quat.clone(), curPos: pos.clone(), curQuat: quat.clone(),
       supportId: null,
@@ -187,7 +183,7 @@ export class Destructibles {
     if (!def || def.active) return;
     def.active = true;
     for (const p of this.pieces.values()) {
-      if (p.building === b && !p.dynamic && !p.frozen && p.supportId === null) this.makeDynamic(p);
+      if (p.building === b && !p.dynamic && p.supportId === null) this.makeDynamic(p);
     }
   }
 
@@ -207,7 +203,6 @@ export class Destructibles {
     if (!this.pieces.has(p.id)) return;
     this.onRemove?.(p);
     this.pieces.delete(p.id);
-    if (p.frozen) this.frozenCount--;
     this.world.removeRigidBody(p.body);
     this.group.remove(p.mesh);
     p.mesh.geometry.dispose();
@@ -246,7 +241,6 @@ export class Destructibles {
     const linvel = p.body.linvel();
     const angvel = p.body.angvel();
     const quat = p.mesh.quaternion.clone();
-    const wasFrozen = p.frozen;
     const dynamic = opts.forceDynamic || p.dynamic || this.buildings[p.building]?.active || false;
     this.removePiece(p, false);
 
@@ -275,78 +269,9 @@ export class Destructibles {
         np.body.setLinvel({ x: linvel.x + worldN.x * side * sep, y: linvel.y + worldN.y * side * sep, z: linvel.z + worldN.z * side * sep }, true);
         np.body.setAngvel(angvel, true);
       }
-      if (wasFrozen) this.freeze(np);
       out.push(np);
     }
     return out;
-  }
-
-  freeze(p: Piece) {
-    if (p.frozen) return;
-    p.frozen = true;
-    this.frozenCount++;
-    p.mesh.material = this.frozenMaterial;
-    p.body.setBodyType(RAPIER.RigidBodyType.Fixed, false);
-  }
-
-  /** Melts the ice off a piece: it is solid again (and falls, if it was loose). */
-  thaw(p: Piece) {
-    if (!p.frozen) return;
-    p.frozen = false;
-    this.frozenCount--;
-    p.mesh.material = this.material;
-    p.body.setBodyType(p.dynamic ? RAPIER.RigidBodyType.Dynamic : RAPIER.RigidBodyType.Fixed, true);
-  }
-
-  /**
-   * Puts a loose, uncut block back where it stood in the building and fixes it there.
-   * Returns false for pieces that cannot be mended (cut, shattering, or already in place).
-   */
-  mend(p: Piece): boolean {
-    if (!p.dynamic || p.frozen || p.cuts.length || p.dieAt < Infinity) return false;
-    p.dynamic = false;
-    p.body.setBodyType(RAPIER.RigidBodyType.Fixed, true);
-    p.body.setTranslation(p.spawnPos, true);
-    p.body.setRotation(p.spawnQuat, true);
-    p.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-    p.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
-    for (const v of [p.mesh.position, p.curPos, p.prevPos]) v.copy(p.spawnPos);
-    for (const q of [p.mesh.quaternion, p.curQuat, p.prevQuat]) q.copy(p.spawnQuat);
-    p.speed = 0;
-    return true;
-  }
-
-  /** Breaks a frozen piece into icy shards that fly apart and fade. */
-  shatter(p: Piece, from: THREE.Vector3, strength = 6): Piece[] {
-    const center = p.mesh.position.clone();
-    let parts: Piece[] = [p];
-    const rnd = () => Math.random() * 2 - 1;
-    for (let k = 0; k < 3; k++) {
-      const next: Piece[] = [];
-      for (const q of parts) {
-        const n = new THREE.Vector3(rnd(), rnd(), rnd()).normalize();
-        const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n, q.mesh.position.clone().add(new THREE.Vector3(rnd(), rnd(), rnd()).multiplyScalar(q.radius * 0.2)));
-        const split = this.slicePiece(q, plane, { separate: 0, forceDynamic: true });
-        if (split.length) next.push(...split);
-        else if (this.pieces.has(q.id)) next.push(q);
-      }
-      parts = next;
-    }
-    for (const s of parts) {
-      if (!this.pieces.has(s.id)) continue;
-      if (s.frozen) {
-        s.frozen = false;
-        this.frozenCount--;
-      }
-      s.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
-      s.dynamic = false;
-      this.makeDynamic(s);
-      const dir = s.mesh.position.clone().sub(from).normalize().add(s.mesh.position.clone().sub(center).normalize()).normalize();
-      s.body.setLinvel({ x: dir.x * strength, y: dir.y * strength + 2.5, z: dir.z * strength }, true);
-      s.body.setAngvel({ x: rnd() * 6, y: rnd() * 6, z: rnd() * 6 }, true);
-      s.dieAt = this.time + 2.5 + Math.random() * 1.5;
-    }
-    return parts;
   }
 
   /** Removes the smallest loose fragments when the piece budget runs out. */
@@ -361,12 +286,12 @@ export class Destructibles {
     this.world.step();
     // Decorations let go once the wall they hang on moves, breaks or is gone.
     for (const p of this.pieces.values()) {
-      if (p.supportId === null || p.dynamic || p.frozen) continue;
+      if (p.supportId === null || p.dynamic) continue;
       const s = this.pieces.get(p.supportId);
       if (!s || (s.dynamic && (s.mesh.position.distanceTo(s.spawnPos) > 0.6 || s.mesh.quaternion.angleTo(s.spawnQuat) > 0.2))) this.makeDynamic(p);
     }
     for (const p of [...this.pieces.values()]) {
-      if (p.dynamic && !p.frozen) {
+      if (p.dynamic) {
         const t = p.body.translation();
         const r = p.body.rotation();
         p.prevPos.copy(p.curPos);
@@ -394,7 +319,7 @@ export class Destructibles {
   /** Puts every moving piece back on its latest physics pose (game logic reads meshes). */
   snap() {
     for (const p of this.pieces.values()) {
-      if (!p.dynamic || p.frozen) continue;
+      if (!p.dynamic) continue;
       p.mesh.position.copy(p.curPos);
       p.mesh.quaternion.copy(p.curQuat);
     }
@@ -406,7 +331,7 @@ export class Destructibles {
    */
   interpolate(alpha: number) {
     for (const p of this.pieces.values()) {
-      if (!p.dynamic || p.frozen) continue;
+      if (!p.dynamic) continue;
       p.mesh.position.lerpVectors(p.prevPos, p.curPos, alpha);
       p.mesh.quaternion.slerpQuaternions(p.prevQuat, p.curQuat, alpha);
     }
@@ -445,7 +370,6 @@ export class Destructibles {
     this.buildings.length = 0;
     this.totalVolume = 0;
     this.removedVolume = 0;
-    this.frozenCount = 0;
     this.buildingVolume = [];
     this.buildingRemoved = [];
   }

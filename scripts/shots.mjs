@@ -3,7 +3,7 @@
 // through the test hook (teleport, spawn), then played with real keys and mouse.
 //
 // Usage: node scripts/shots.mjs <url> --out <dir> [--headed] [--dpr 1] [--quality high]
-//          [--only staff,meteor,hole,tornado,grass,monsters,fight,hill,hand,vfx]
+//          [--only staff,meteor,hole,tornado,hill,hand,vfx]
 // `vfx` is the spell-effects review set: every spell at a fixed camera and range, at wind-up,
 // impact and aftermath, timed from the game's own counters so two builds can be compared.
 import { chromium } from 'playwright-core';
@@ -17,7 +17,7 @@ const opt = (k, d) => {
 };
 const url = args.find((a) => a.startsWith('http')) ?? 'http://localhost:4317/';
 const outDir = opt('--out', 'e2e-out/shots');
-const only = opt('--only', 'staff,meteor,hole,tornado,grass,monsters,fight,hill,hand').split(',');
+const only = opt('--only', 'staff,meteor,hole,tornado,hill,hand').split(',');
 const quality = opt('--quality', 'high');
 const headed = args.includes('--headed');
 const dpr = Number(opt('--dpr', '1'));
@@ -44,6 +44,8 @@ await sleep(600);
 await page.addStyleTag({ content: '#center-hint, #look-hint { display: none !important; }' });
 const w = (fn, ...a) => page.evaluate(([f, a]) => window.__wristcast[f](...a), [fn, a]);
 const ev = (code) => page.evaluate(code);
+/** Selects a spell by its id (the keys change when the spell list does). */
+const pick = (id) => page.evaluate((s) => window.__wristcast.game.setSpell(s), id);
 const made = [];
 const shot = async (name, clip) => {
   const path = join(outDir, `${name}.jpg`);
@@ -107,7 +109,7 @@ if (only.includes('staff')) {
 
 if (only.includes('meteor')) {
   await scene(-6, 62, 0.12, 0.2);
-  await page.keyboard.press('Digit4');
+  await pick('meteor');
   // Aim at the green cottage's roof from across the river.
   await w('lookAtBuilding', 'Green cottage', 0.3);
   await hold(1250);
@@ -122,10 +124,9 @@ if (only.includes('meteor')) {
 
 if (only.includes('hole')) {
   await scene(30, 26, -0.1, 0.08);
-  await page.keyboard.press('Digit5');
+  await pick('singularity');
   await w('lookAtBuilding', 'Blue cottage', 0.5);
   // Monsters around the target, far enough that they are still on their way when it opens.
-  for (const [k, d, s] of [['golem', 34, -7], ['shaman', 38, 6], ['wisp', 36, 0], ['wisp', 40, 4], ['wisp', 38, -4]]) await w('spawn', k, d, s);
   await hold(1050);
   await sleep(2300);
   await shot('04-singularity');
@@ -133,9 +134,8 @@ if (only.includes('hole')) {
 
 if (only.includes('tornado')) {
   await scene(-40, 36, 0.35, 0.1);
-  await page.keyboard.press('Digit6');
+  await pick('tornado');
   await w('lookAtBuilding', 'Green cottage', 0.2);
-  for (const [k, d, s] of [['shaman', 38, 3], ['golem', 44, -4]]) await w('spawn', k, d, s);
   await page.mouse.click(720, 450);
   await sleep(4200);
   await ev('window.__wristcast.game.player.view.pitch = 0.26');
@@ -143,72 +143,8 @@ if (only.includes('tornado')) {
   await shot('05-fire-tornado');
 }
 
-if (only.includes('grass')) {
-  // Three patches side by side: burnt (fireball), frozen (frost), regrown (growth over a burn).
-  await scene(...MEADOW);
-  const aimAt = async (dist, side) => {
-    const p = await ev(`(() => { const g = window.__wristcast.game; const yaw = ${MEADOW[2]}; const fx = -Math.sin(yaw), fz = -Math.cos(yaw); const x = ${MEADOW[0]} + fx * ${dist} - fz * ${side}, z = ${MEADOW[1]} + fz * ${dist} + fx * ${side}; return [x, g.groundHeight(x, z), z]; })()`);
-    await w('lookAt', ...p);
-    await sleep(120);
-  };
-  // Frost first (its cone is wide), aimed off to the left.
-  await page.keyboard.press('Digit3');
-  await aimAt(16, -22);
-  await hold(500);
-  await sleep(1500);
-  // Two burns; the right one is then regrown.
-  await page.keyboard.press('Digit2');
-  for (const side of [-2, 9]) {
-    await aimAt(15, side);
-    await page.mouse.click(720, 450);
-    await sleep(900);
-  }
-  await page.keyboard.press('Digit7');
-  await aimAt(15, 10);
-  await hold(250);
-  await sleep(2400);
-  // A fresh burn in the middle, so the embers still glow in the picture.
-  await page.keyboard.press('Digit2');
-  await aimAt(13, -1);
-  await page.mouse.click(720, 450);
-  await sleep(3400);
-  await w('lookAt', ...(await ev(`(() => { const g = window.__wristcast.game; const yaw = ${MEADOW[2]}; const x = ${MEADOW[0]} - Math.sin(yaw) * 13, z = ${MEADOW[1]} - Math.cos(yaw) * 13; return [x, g.groundHeight(x, z), z]; })()`)));
-  await sleep(900);
-  await shot('06-grass-frozen-burnt-regrown');
-  console.log('grass areas (m2):', JSON.stringify((await w('state')).grassArea));
-}
 
-if (only.includes('monsters')) {
-  for (const [kind, dist, file] of [['golem', 8.5, '07-moss-golem'], ['wisp', 5.5, '08-gloom-wisps'], ['shaman', 6.5, '09-bog-shaman']]) {
-    await scene(-34, 48, -1.05);
-    await page.keyboard.press('Digit1');
-    const ids = [];
-    if (kind === 'wisp') for (const s of [-1.6, 0.2, 1.7, -0.5]) ids.push(await w('spawn', kind, dist + Math.abs(s) * 0.8, s));
-    else ids.push(await w('spawn', kind, dist, 0));
-    await sleep(kind === 'golem' ? 900 : kind === 'wisp' ? 260 : 500);
-    await w('aimAtMonster', ids[1] ?? ids[0]);
-    await sleep(80);
-    await shot(file);
-  }
-}
 
-if (only.includes('fight')) {
-  await scene(-34, 46, 0.5, 0.04);
-  for (const [k, d, s] of [['golem', 17, -4], ['golem', 22, 6], ['shaman', 26, 0], ['shaman', 24, -11], ['wisp', 12, 3], ['wisp', 13, -2], ['wisp', 15, 6], ['wisp', 11, -6], ['wisp', 16, 0]]) await w('spawn', k, d, s, true);
-  await page.keyboard.press('Digit3');
-  await hold(900);
-  await sleep(350);
-  await page.keyboard.press('Digit6');
-  await page.mouse.click(720, 450);
-  await sleep(500);
-  await page.keyboard.press('Digit2');
-  for (let i = 0; i < 3; i++) {
-    await page.mouse.click(720, 450);
-    await sleep(330);
-  }
-  await sleep(500);
-  await shot('10-fight');
-}
 
 if (only.includes('hill')) {
   await scene(0, 24, 0);
@@ -259,13 +195,13 @@ if (only.includes('vfx')) {
   };
   let n = 0;
   const pitch = (v) => ev(`window.__wristcast.game.player.view.pitch = ${v}`);
-  // --vfx fireball,frost,meteor,hole,tornado,other,vortex,storm,sunlance,star limits the set while tuning one spell.
-  const vfxOnly = opt('--vfx', 'fireball,frost,meteor,hole,tornado,other,vortex,storm,sunlance,star,dev').split(',');
+  // --vfx fireball,meteor,hole,tornado,vortex,storm,sunlance,star,giant,webcam,dev limits the set while tuning one spell.
+  const vfxOnly = opt('--vfx', 'fireball,meteor,hole,tornado,vortex,storm,sunlance,star,giant,webcam,dev').split(',');
 
   if (vfxOnly.includes('fireball')) {
     // Fireball: in flight, impact, aftermath.
     await scene(...MEADOW);
-    await page.keyboard.press('Digit2');
+    await pick('fireball');
     await aimGround(42);
     n = await stat('explosions');
     await page.mouse.click(720, 450);
@@ -278,23 +214,11 @@ if (only.includes('vfx')) {
     await shot('v03-fireball-aftermath');
   }
 
-  if (vfxOnly.includes('frost')) {
-    // Frost: the cone leaving the staff, then what it leaves behind.
-    await scene(...MEADOW);
-    await page.keyboard.press('Digit3');
-    await aimGround(34);
-    for (const [k, d, s] of [['golem', 22, -3], ['wisp', 18, 3], ['shaman', 26, 5]]) await w('spawn', k, d, s);
-    await hold(950);
-    await sleep(430);
-    await shot('v04-frost-wave');
-    await sleep(1500);
-    await shot('v05-frost-aftermath');
-  }
 
   if (vfxOnly.includes('meteor')) {
     // Meteor: wind-up, impact, aftermath.
     await scene(...MEADOW);
-    await page.keyboard.press('Digit4');
+    await pick('meteor');
     await aimGround(46);
     n = await stat('explosions');
     await hold(1250);
@@ -315,9 +239,8 @@ if (only.includes('vfx')) {
   if (vfxOnly.includes('hole')) {
     // Singularity over the meadow with rubble and monsters to eat, then the collapse.
     await scene(...MEADOW);
-    await page.keyboard.press('Digit5');
+    await pick('singularity');
     await aimGround(38);
-    for (const [k, d, s] of [['golem', 34, -7], ['wisp', 36, 0], ['wisp', 40, 4], ['wisp', 38, -4]]) await w('spawn', k, d, s);
     n = await stat('explosions');
     await hold(1050);
     await pitch(0.1);
@@ -331,7 +254,7 @@ if (only.includes('vfx')) {
   if (vfxOnly.includes('tornado')) {
     // Fire Tornado on the meadow, looking up at it, then what it leaves.
     await scene(...MEADOW);
-    await page.keyboard.press('Digit6');
+    await pick('tornado');
     await aimGround(40);
     await page.mouse.click(720, 450);
     await sleep(3600);
@@ -344,7 +267,7 @@ if (only.includes('vfx')) {
 
     // Fire Tornado in the village: carried rubble.
     await scene(-40, 36, 0.35, 0.1);
-    await page.keyboard.press('Digit6');
+    await pick('tornado');
     await w('lookAtBuilding', 'Green cottage', 0.2);
     await page.mouse.click(720, 450);
     await sleep(4200);
@@ -353,32 +276,13 @@ if (only.includes('vfx')) {
     await shot('v14-fire-tornado-village');
   }
 
-  if (vfxOnly.includes('other')) {
-    // Growth and Cleave (not fire, shown for completeness).
-    await scene(...MEADOW);
-    await page.keyboard.press('Digit7');
-    await aimGround(20);
-    await hold(900);
-    await sleep(700);
-    await shot('v15-growth');
-    await scene(-6, 62, 0.12, 0.2);
-    await page.keyboard.press('Digit1');
-    const c = await w('lookAtBuilding', 'Green cottage', 0.4);
-    void c;
-    await page.mouse.move(520, 380);
-    await page.mouse.down();
-    await page.mouse.move(920, 520, { steps: 12 });
-    await sleep(60);
-    await shot('v16-cleave');
-    await page.mouse.up();
-  }
 
   if (vfxOnly.includes('vortex')) {
     await scene(...MEADOW);
-    await page.keyboard.press('Digit8');
+    await pick('vortex');
     await aimGround(60);
     await pitch(0.02);
-    for (const [k, d, sd] of [['golem', 14, 0], ['wisp', 20, 0.4], ['shaman', 27, -0.3]]) await w('spawn', k, d, sd);
+    await w('spawn', 'golem', 28, 0);
     await sleep(300);
     await page.mouse.down();
     await sleep(1000);
@@ -389,7 +293,7 @@ if (only.includes('vfx')) {
     await sleep(500);
     await shot('v19-vortex-orb-through');
     await scene(...MEADOW);
-    await page.keyboard.press('Digit8');
+    await pick('vortex');
     await aimGround(24);
     await hold(1100);
     await sleep(820);
@@ -398,11 +302,11 @@ if (only.includes('vfx')) {
 
   if (vfxOnly.includes('storm')) {
     await scene(...MEADOW);
-    await page.keyboard.press('Digit9');
+    await pick('storm');
     await pitch(0);
     await sleep(900);
     await shot('v21-storm-edge-held');
-    for (const [k, d, sd] of [['golem', 13, 0], ['wisp', 15, 3], ['wisp', 16, -3], ['shaman', 17, 1.5]]) await w('spawn', k, d, sd);
+    await w('spawn', 'golem', 19, 0);
     await sleep(350);
     await page.mouse.click(720, 450);
     await sleep(90);
@@ -413,9 +317,9 @@ if (only.includes('vfx')) {
 
   if (vfxOnly.includes('sunlance')) {
     await scene(...MEADOW);
-    await page.keyboard.press('Digit0');
+    await pick('sunlance');
     await aimGround(38);
-    for (const [k, d, sd] of [['golem', 26, 0], ['wisp', 30, 1]]) await w('spawn', k, d, sd);
+    await w('spawn', 'golem', 44, 0);
     await page.mouse.down();
     await sleep(1900);
     await shot('v24-sunlance-charge');
@@ -435,7 +339,7 @@ if (only.includes('vfx')) {
 
   if (vfxOnly.includes('star')) {
     await scene(...MEADOW);
-    await page.keyboard.press('Minus');
+    await pick('star');
     await aimGround(60);
     n = await stat('explosions');
     await page.mouse.down();
@@ -456,6 +360,68 @@ if (only.includes('vfx')) {
     await shot('v31-gathering-star-fireball');
     await sleep(4500);
     await shot('v32-gathering-star-aftermath');
+  }
+
+  if (vfxOnly.includes('giant')) {
+    // The one monster: seen coming from far off, close up, flinching under a meteor, and falling apart.
+    await page.keyboard.press('KeyR');
+    await w('god', true);
+    await w('teleport', ...MEADOW);
+    await pick('meteor');
+    const id = await w('spawn', 'golem', 95, 0);
+    await sleep(900);
+    await w('aimAtMonster', id);
+    await sleep(200);
+    await shot('v40-giant-far');
+    await w('spawn', 'golem', 30, 0);
+    await ev(`(() => { const mm = window.__wristcast.game.monsterMgr; mm.list[0].gone = true; })()`);
+    await sleep(1400);
+    const near = await ev('window.__wristcast.state().giant.id');
+    await w('aimAtMonster', near);
+    await pitch(0.32);
+    await sleep(200);
+    await shot('v41-giant-near');
+    await w('aimAtMonster', near);
+    n = await stat('explosions');
+    await hold(1250);
+    await untilMore('explosions', n, 6000);
+    await sleep(500);
+    await shot('v42-giant-hit');
+    await sleep(3200);
+    await ev('window.__wristcast.game.monsterMgr.giant.damage(1e6, "arcane", window.__wristcast.game.player.pos)');
+    await sleep(450);
+    await shot('v43-giant-falls');
+    await sleep(1400);
+    await shot('v44-giant-rubble');
+  }
+
+  if (vfxOnly.includes('webcam')) {
+    // With the webcam: a staff spell shows the staff alone, a bare-hand spell the hands alone.
+    await scene(...MEADOW);
+    await page.keyboard.press('Escape');
+    await ev('window.__wristcast.enter("camera")');
+    const feed = async (ms, pose, second) => {
+      const t0 = Date.now();
+      let seed = 1;
+      while (Date.now() - t0 < ms) {
+        await page.evaluate(([p, sd, sec]) => window.__wristcast.inject(p, 0.46, 0.6, 0.17, sd, false, sec), [pose, seed++, second ?? null]);
+        await sleep(33);
+      }
+    };
+    await pick('fireball');
+    await feed(1300, 'open');
+    await shot('v45-webcam-staff-spell-staff-only');
+    await pick('vortex');
+    await feed(900, 'open');
+    await feed(1100, 'fist');
+    await shot('v46-webcam-vortex-orb-hand-only');
+    await feed(300, 'open');
+    await pick('sunlance');
+    await feed(1500, 'open', [0.46, 0.62, 'down']);
+    await shot('v47-webcam-sunlance-two-hands');
+    await feed(400, 'open');
+    await ev('window.__wristcast.clearHand()');
+    await ev('window.__wristcast.enter("mouse")');
   }
 
   if (vfxOnly.includes('dev')) {

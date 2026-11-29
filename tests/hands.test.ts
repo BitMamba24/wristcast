@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { bareHands, HAND_SCRIPTS, spellHandPoses } from '../src/game/handPoses';
 import { SPELL_ORDER } from '../src/game/spells/select';
-import { classifyHand, handsRaised } from '../src/tracking/gestures';
+import { classifyHand, handsRaised, handsStacked, handsTogether } from '../src/tracking/gestures';
 import { synthHand, toImageSpace } from '../src/tracking/synth';
 
 const state = (o: Partial<{ charge: number; cast: number; appear: number; time: number }> = {}) => ({ charge: 0, cast: 0, appear: 1, time: 0, ...o });
@@ -46,15 +46,30 @@ describe('bare hands', () => {
     }
   });
 
-  it('Gathering Star raises both hands as it charges; Sunlance holds them together at the side', () => {
+  it('Gathering Star raises both hands as it charges', () => {
     const rest = spellHandPoses('star', state());
     const up = spellHandPoses('star', state({ charge: 1 }));
     expect(up[0].ndc.y).toBeGreaterThan(rest[0].ndc.y + 0.8);
     expect(up[0].ndc.y).toBeGreaterThan(0.3);
-    const [r, l] = spellHandPoses('sunlance', state({ charge: 1 }));
-    expect(Math.abs(r.ndc.x - l.ndc.x)).toBeLessThan(0.45);
-    // Off to one side, not centred.
-    expect((r.ndc.x + l.ndc.x) / 2).toBeGreaterThan(0.2);
+  });
+
+  it('Sunlance: one hand over the other at the side, top palm down and bottom palm up, then both go forward', () => {
+    const [top, bottom] = spellHandPoses('sunlance', state({ charge: 1 }));
+    // Stacked: the same place across the screen, one above the other, off to the side.
+    expect(Math.abs(top.ndc.x - bottom.ndc.x)).toBeLessThan(0.05);
+    expect(top.ndc.y - bottom.ndc.y).toBeGreaterThan(0.15);
+    expect(top.ndc.x).toBeGreaterThan(0.2);
+    // Palm normals from the knuckle line and the fingers: opposite ways up and down.
+    const normalY = (p: (typeof top)['world']) => {
+      const a = { x: p[5].x - p[0].x, y: p[5].y - p[0].y, z: p[5].z - p[0].z }, b = { x: p[17].x - p[0].x, y: p[17].y - p[0].y, z: p[17].z - p[0].z };
+      return a.z * b.x - a.x * b.z;
+    };
+    // (The left hand is a mirror image, which flips the sign of this product: undo that.)
+    expect(Math.sign(normalY(top.world))).toBe(-Math.sign(-normalY(bottom.world)));
+    const [t2, b2] = spellHandPoses('sunlance', state({ charge: 1, cast: 1 }));
+    expect(Math.abs(t2.ndc.x)).toBeLessThan(0.1);
+    expect(t2.size).toBeLessThan(top.size);
+    expect(Math.abs(t2.ndc.x - b2.ndc.x)).toBeLessThan(0.05);
   });
 
   it('moves smoothly: a small change in charge, cast or appear is a small move', () => {
@@ -100,5 +115,22 @@ describe('both hands raised', () => {
 
   it('a raised open hand is still an open hand to the classifier', () => {
     expect(classifyHand(synthHand('open', { seed: 4, maxRotation: 0.2 })).label).toBe('open');
+  });
+});
+
+describe('wrists together, one hand above the other', () => {
+  const up = (cx: number, cy: number) => toImageSpace(synthHand('open', { seed: 2, maxRotation: 0 }), cx, cy, 0.16);
+  const down = (cx: number, cy: number) => toImageSpace(synthHand('down', { seed: 3, maxRotation: 0 }), cx, cy, 0.16);
+
+  it('is seen when one hand points up and the other down from the same wrist point', () => {
+    expect(handsStacked(up(0.5, 0.55), down(0.5, 0.57))).toBe(true);
+    expect(handsStacked(down(0.5, 0.57), up(0.5, 0.55))).toBe(true);
+  });
+
+  it('is not seen for hands side by side, far apart, or alone', () => {
+    expect(handsStacked(up(0.56, 0.6), up(0.4, 0.6))).toBe(false);
+    expect(handsTogether(up(0.56, 0.6), up(0.4, 0.6))).toBe(true);
+    expect(handsStacked(up(0.5, 0.3), down(0.5, 0.8))).toBe(false);
+    expect(handsStacked(up(0.5, 0.5), null)).toBe(false);
   });
 });

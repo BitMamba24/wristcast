@@ -3,7 +3,7 @@
 // one aside, and bursts into a gale against the first wall or the ground.
 
 import * as THREE from 'three';
-import { Shockwave } from '../effects';
+import { glowTexture, Shockwave } from '../effects';
 import { bandGeometry } from '../runes';
 import type { Aim, Spell, SpellContext, SpellTarget } from './types';
 import type { LoopHandle } from '../audio';
@@ -14,6 +14,18 @@ const RANGE = 95;
 /** Radius of the thrown orb (m) for a charge of 0..1. */
 export function orbRadius(power: number) {
   return 0.7 + 0.9 * Math.min(1, Math.max(0, power));
+}
+
+/** Outer radius of the widest ring, in orb radii. */
+const RING_REACH = 1.56;
+const tmpUp = new THREE.Vector3();
+
+/**
+ * How far above the palm centre an orb of radius `r` (m) floats: it sits just clear of the palm (a
+ * centimetre under the lowest point its rings can reach), so it grows upward, never into the hand.
+ */
+export function hoverHeight(r: number) {
+  return 0.01 + Math.max(0, r) * RING_REACH;
 }
 
 /** Damage to each monster it passes through. */
@@ -33,7 +45,9 @@ const SPHERE_FRAG = /* glsl */ `
     float s = n(q * 2.5 + vec2(0.0, vP.y * 9.0)) * 0.6 + n(vec2(cos(a - uTime * 14.0), sin(a - uTime * 14.0)) * 5.0 + vP.y * 16.0) * 0.4;
     float streak = smoothstep(0.42, 0.75, s);
     float rim = pow(1.0 - max(dot(normalize(vN), normalize(vV)), 0.0), 2.2);
-    vec3 col = mix(vec3(0.06, 0.26, 0.24), vec3(0.55, 0.92, 0.82), streak) + vec3(0.25, 0.55, 0.48) * rim;
+    vec3 col = mix(vec3(0.06, 0.26, 0.24), vec3(0.26, 0.74, 0.64), streak) + vec3(0.12, 0.4, 0.34) * rim;
+    // A white-hot heart seen through the middle of the ball.
+    col += vec3(0.4, 0.62, 0.56) * pow(1.0 - rim, 6.0) * (0.75 + 0.25 * streak);
     gl_FragColor = vec4(col, (0.72 + streak * 0.28) * uFade);
   }`;
 const RING_FRAG = /* glsl */ `
@@ -46,6 +60,39 @@ const RING_FRAG = /* glsl */ `
     float across = smoothstep(0.0, 0.3, vUv.y) * smoothstep(1.0, 0.5, vUv.y);
     gl_FragColor = vec4(vec3(0.34, 0.66, 0.58) * dash * across, dash * across * uFade * 0.7);
   }`;
+
+let auraTex: THREE.Texture | null = null;
+/** A ring of soft light with thin rays, drawn once. */
+function auraTexture() {
+  if (auraTex) return auraTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d')!;
+  const grd = g.createRadialGradient(128, 128, 20, 128, 128, 128);
+  grd.addColorStop(0, 'rgba(255,255,255,0.0)');
+  grd.addColorStop(0.3, 'rgba(255,255,255,0.34)');
+  grd.addColorStop(0.55, 'rgba(255,255,255,0.12)');
+  grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 256, 256);
+  g.globalCompositeOperation = 'lighter';
+  let s = 7;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 90; i++) {
+    const a = (i / 90) * Math.PI * 2 + rnd() * 0.05, r0 = 44 + rnd() * 10, r1 = 70 + rnd() * 52;
+    const lg = g.createLinearGradient(128 + Math.cos(a) * r0, 128 + Math.sin(a) * r0, 128 + Math.cos(a) * r1, 128 + Math.sin(a) * r1);
+    lg.addColorStop(0, `rgba(255,255,255,${0.18 + rnd() * 0.3})`);
+    lg.addColorStop(1, 'rgba(255,255,255,0)');
+    g.strokeStyle = lg;
+    g.lineWidth = 0.8 + rnd() * 1.2;
+    g.beginPath();
+    g.moveTo(128 + Math.cos(a) * r0, 128 + Math.sin(a) * r0);
+    g.lineTo(128 + Math.cos(a) * r1, 128 + Math.sin(a) * r1);
+    g.stroke();
+  }
+  auraTex = new THREE.CanvasTexture(c);
+  return auraTex;
+}
 
 interface OrbMesh {
   group: THREE.Group;
@@ -68,12 +115,19 @@ function makeOrb(): OrbMesh {
   );
   group.add(sphere);
   const rings: THREE.Mesh[] = [];
-  for (const [r, tx, tz] of [[1.25, 0.5, 0.2], [1.5, -0.9, 0.5], [1.75, 0.2, -1.1]] as const) {
-    const ring = new THREE.Mesh(bandGeometry(r, r + 0.22, 48), mat(RING_FRAG, /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`));
+  for (const [r, tx, tz] of [[1.12, 0.5, 0.2], [1.26, -0.9, 0.5], [1.4, 0.2, -1.1]] as const) {
+    const ring = new THREE.Mesh(bandGeometry(r, r + 0.16, 48), mat(RING_FRAG, /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`));
     ring.rotation.set(tx, 0, tz);
     rings.push(ring);
     group.add(ring);
   }
+  // A soft aura with fine rays behind the ball, turning slowly.
+  const aura = new THREE.Sprite(new THREE.SpriteMaterial({ map: auraTexture(), color: new THREE.Color(0.3, 0.62, 0.54), blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true, opacity: 0.7 }));
+  aura.scale.setScalar(4.4);
+  const heart = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: new THREE.Color(0.22, 0.4, 0.35), blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true, opacity: 0.55 }));
+  heart.scale.setScalar(1.0);
+  group.add(aura, heart);
+  group.userData.aura = aura;
   group.traverse((o) => {
     o.frustumCulled = false;
     o.renderOrder = 9;
@@ -132,19 +186,24 @@ export class VortexOrb implements Spell {
     orb.rings[0].rotation.y += dt * 7 * speed;
     orb.rings[1].rotation.y -= dt * 9 * speed;
     orb.rings[2].rotation.x += dt * 6 * speed;
+    ((orb.group.userData.aura as THREE.Sprite).material as THREE.SpriteMaterial).rotation += dt * 0.6 * speed;
   }
 
   charging(ctx: SpellContext, aim: Aim, level: number, dt: number) {
     if (!this.handOrb) this.warmUp(ctx);
     const orb = this.handOrb!;
     orb.group.visible = true;
-    // In the hand: a little ahead of the staff's orb, growing as it winds up.
-    orb.group.position.copy(aim.origin).addScaledVector(aim.dir, 0.12);
-    orb.group.scale.setScalar(0.03 + 0.05 * level);
+    // It floats above the open palm with a gap under it, and grows upward as it winds up:
+    // the bottom of its widest ring stays clear of the fingers.
+    // Fully wound it is wider than the palm under it.
+    const r = 0.03 + 0.05 * level;
+    if (ctx.palms.length) orb.group.position.copy(ctx.palms[0]).add(tmpUp.set(0, hoverHeight(r), 0)).applyMatrix4(ctx.camera.matrixWorld);
+    else orb.group.position.copy(aim.origin).addScaledVector(aim.dir, 0.12);
+    orb.group.scale.setScalar(r);
     this.spin(orb, dt, 1 + level * 2, 0.5 + 0.5 * level);
     if (!this.hum) this.hum = ctx.sfx.vortexHold();
     this.hum.setRate(0.85 + level * 0.6, 0.05);
-    ctx.light(aim.origin, '#8ff0d8', 1 + 3 * level, 9);
+    ctx.light(aim.origin, '#8ff0d8', 0.6 + 1.6 * level, 7);
     // Air is drawn in off the ground around the caster.
     if (Math.random() < 0.5 + level) {
       const a = Math.random() * Math.PI * 2, r = 0.25 + Math.random() * 0.2;
@@ -161,10 +220,12 @@ export class VortexOrb implements Spell {
 
   cast(ctx: SpellContext, aim: Aim, power: number) {
     if (!this.handOrb) this.warmUp(ctx);
+    // It leaves from where it was floating.
+    const from = this.handOrb!.group.visible ? this.handOrb!.group.position.clone() : aim.origin.clone();
     this.chargeCancel();
     const f = this.pool.find((x) => !x.active) ?? this.pool[0];
     if (f.active) this.burst(ctx, f, f.orb.group.position.clone());
-    const dir = aim.point.clone().sub(aim.origin);
+    const dir = aim.point.clone().sub(from);
     if (dir.lengthSq() < 4) dir.copy(aim.dir);
     f.active = true;
     f.vel.copy(dir.normalize()).multiplyScalar(SPEED);
@@ -173,7 +234,7 @@ export class VortexOrb implements Spell {
     f.age = 0;
     f.trail = 0;
     f.hit.clear();
-    f.orb.group.position.copy(aim.origin);
+    f.orb.group.position.copy(from);
     f.orb.group.scale.setScalar(0.1);
     f.orb.group.visible = true;
     f.sound = ctx.sfx.vortexThrow(aim.origin);
@@ -269,10 +330,6 @@ export class VortexOrb implements Spell {
       const rel = p.mesh.position.clone().sub(at);
       const dist = rel.length();
       if (dist > R + p.radius) continue;
-      if (p.frozen) {
-        ctx.shatterPiece(p, at);
-        continue;
-      }
       touched.add(p.building);
       d.makeDynamic(p);
       rel.divideScalar(dist || 1);

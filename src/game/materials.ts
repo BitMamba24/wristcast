@@ -160,7 +160,7 @@ export function bakeSurface(
 
 // ------------------------------------------------------------------ the surface shader
 
-export function makeSurfaceMaterial(frozen = false): THREE.MeshStandardMaterial {
+export function makeSurfaceMaterial(): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, sharedUniforms);
@@ -224,30 +224,14 @@ export function makeSurfaceMaterial(frozen = false): THREE.MeshStandardMaterial 
           float glow = 0.75 + 0.25 * sin(vAUv.y * 4.0 + 1.0);
           totalEmissiveRadiance += vec3(1.0, 0.56, 0.24) * 2.4 * flick * glow;
         }
-        ${frozen ? FROZEN_GLSL : ''}`,
+        `,
       );
   };
-  m.customProgramCacheKey = () => (frozen ? 'surface-frozen' : 'surface');
+  m.customProgramCacheKey = () => 'surface';
   return m;
 }
 
-const FROZEN_GLSL = /* glsl */ `
-  {
-    vec3 V = normalize(vViewPosition);
-    float fres = pow(1.0 - abs(dot(normal, V)), 3.0);
-    // Ice: pale blue, glassy; texture detail survives as frost-filled cracks.
-    float crack = smoothstep(0.35, 0.05, texLum);
-    diffuseColor.rgb = mix(vec3(0.55, 0.8, 1.0), vec3(0.9, 0.97, 1.0), crack * 0.8);
-    roughnessFactor = 0.1 + crack * 0.4;
-    totalEmissiveRadiance += vec3(0.25, 0.65, 1.0) * (0.12 + fres * 1.1);
-    // Glints: sparse cells twinkle above white so they bloom.
-    vec2 cell = floor(vAUv * 26.0);
-    float h = surfHash(cell);
-    float tw = pow(max(0.0, sin(uTime * 2.2 + h * 60.0)), 24.0);
-    vec2 f = fract(vAUv * 26.0) - 0.5;
-    totalEmissiveRadiance += vec3(0.85, 0.95, 1.0) * step(0.93, h) * tw * smoothstep(0.22, 0.0, length(f)) * 9.0;
-  }
-`;
+
 
 // ------------------------------------------------------------------ height fog
 

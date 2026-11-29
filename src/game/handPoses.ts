@@ -41,6 +41,11 @@ interface Script {
   rest: Key;
   charged: Key;
   cast: Key;
+  /**
+   * Keys for the left hand when it is not simply the mirror image of the right: positions
+   * are then given as they are on screen (not mirrored), rotations still as for a right hand.
+   */
+  left?: { rest: Key; charged: Key; cast: Key };
 }
 
 const PALM = [0, 5, 9, 13, 17];
@@ -58,8 +63,8 @@ export const HAND_SCRIPTS: Partial<Record<SpellId, Script>> = {
   // An open palm turned up, the orb sitting in it; thrown with a push forward.
   vortex: {
     hands: 1,
-    rest: { ndc: [0.46, -0.7], size: 0.17, rot: [-66, -12, 170], curl: 0.3 },
-    charged: { ndc: [0.38, -0.52], size: 0.17, rot: [-72, -14, 176], curl: 0.4 },
+    rest: { ndc: [0.42, -0.66], size: 0.17, rot: [-78, -12, 178], curl: 0.14 },
+    charged: { ndc: [0.3, -0.5], size: 0.17, rot: [-82, -14, 180], curl: 0.12 },
     cast: { ndc: [0.2, -0.28], size: 0.12, rot: [-22, 0, 10], curl: 0.05 },
   },
   // A hooked hand held low with lightning in it, driven forward on the dash.
@@ -69,18 +74,25 @@ export const HAND_SCRIPTS: Partial<Record<SpellId, Script>> = {
     charged: { ndc: [0.46, -0.6], size: 0.17, rot: [-64, 14, 40], curl: 0.55 },
     cast: { ndc: [0.2, -0.3], size: 0.12, rot: [-82, 6, 80], curl: 0.3 },
   },
-  // Both hands cupped together at the side with the light between them, then thrust forward.
+  // The two wrists pressed together, one hand above with its palm down, one below with its
+  // palm up, fingers hooked and spread: a mouth that holds the light. Held at the side, then
+  // driven forward with the wrists still together and the mouth opening wider.
   sunlance: {
     hands: 2,
-    rest: { ndc: [0.36, -0.72], size: 0.16, rot: [-60, 0, 60], curl: 0.35 },
-    charged: { ndc: [0.19, -0.46], size: 0.17, rot: [-66, 16, 80], curl: 0.5, shift: 0.3 },
-    cast: { ndc: [0.16, -0.36], size: 0.12, rot: [-14, 12, 20], curl: 0.08 },
+    rest: { ndc: [0.38, -0.62], size: 0.16, rot: [-58, 6, 0], curl: 0.42 },
+    charged: { ndc: [0.4, -0.3], size: 0.17, rot: [-52, 18, 0], curl: 0.5 },
+    cast: { ndc: [0.02, -0.2], size: 0.125, rot: [-38, 0, 0], curl: 0.36 },
+    left: {
+      rest: { ndc: [0.38, -0.86], size: 0.16, rot: [-122, 6, 180], curl: 0.42 },
+      charged: { ndc: [0.4, -0.58], size: 0.17, rot: [-128, 18, 180], curl: 0.5 },
+      cast: { ndc: [0.02, -0.5], size: 0.125, rot: [-142, 0, 180], curl: 0.36 },
+    },
   },
   // Both hands raised, open, under the sphere; thrown down and forward.
   star: {
     hands: 2,
     rest: { ndc: [0.44, -0.72], size: 0.16, rot: [-58, 0, 160], curl: 0.3 },
-    charged: { ndc: [0.36, 0.46], size: 0.15, rot: [30, -8, 0], curl: 0.12 },
+    charged: { ndc: [0.34, 0.5], size: 0.15, rot: [38, -10, 0], curl: 0.06 },
     cast: { ndc: [0.26, -0.3], size: 0.12, rot: [-62, 0, 0], curl: 0.1 },
   },
 };
@@ -135,22 +147,24 @@ export function spellHandPoses(id: SpellId, s: HandState): HandPose[] {
   if (!script) return [];
   const charge = smooth(Math.min(1, Math.max(0, s.charge)));
   const cast = smooth(Math.min(1, Math.max(0, s.cast)));
-  const held = blend(script.rest, script.charged, charge);
-  const now = cast > 0 ? { ...blendPose(held, script.cast, cast) } : held;
   // A slow breath at rest, a tremble as the charge builds; and the rise into view.
   const bob = Math.sin(s.time * 1.7) * 0.012 * (1 - charge) + Math.sin(s.time * 31) * 0.006 * charge * (1 - cast);
   const drop = (1 - smooth(Math.min(1, Math.max(0, s.appear)))) * -0.9;
-  const pts = shape(now.curl);
   const out: HandPose[] = [];
   for (let h = 0; h < script.hands; h++) {
     const right = h === 0;
+    // The left hand follows its own keys when it has them, or mirrors the right.
+    const own = !right && script.left ? script.left : null;
+    const keys = own ?? script;
+    const held = blend(keys.rest, keys.charged, charge);
+    const now = cast > 0 ? blendPose(held, keys.cast, cast) : held;
     const m = right ? 1 : -1;
-    const world = pts.map((p) => {
+    const world = shape(now.curl).map((p) => {
       const v = p.clone().applyQuaternion(now.q);
       // Viewer's frame -> MediaPipe world (x right, y down, z away); the left hand is the mirror image.
       return { x: -v.x * m, y: -v.y, z: v.z };
     });
-    out.push({ right, world, ndc: { x: now.ndc[0] * m + now.shift, y: now.ndc[1] + bob + drop }, size: now.size });
+    out.push({ right, world, ndc: { x: (own ? now.ndc[0] : now.ndc[0] * m) + now.shift, y: now.ndc[1] + bob + drop }, size: now.size });
   }
   return out;
 }

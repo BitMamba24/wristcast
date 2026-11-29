@@ -1,6 +1,6 @@
 // Frame-time measurement in a visible (headed) Chromium window: standing in the meadow, then
-// a heavy fight (12 monsters hunting the player while frost, a fire tornado, a meteor, a
-// singularity and fireballs go off next to the village). Optional: no stored quality, to see
+// a heavy fight (the giant close by while a fire tornado, a meteor, a singularity and
+// fireballs go off next to the village; --new adds the four bare-hand spells). Optional: no stored quality, to see
 // what the first-run auto pick settles on.
 //
 // With --camera the webcam path runs too (Chrome's fake camera feeds MediaPipe every frame;
@@ -72,11 +72,11 @@ for (let run = 1; run <= runs; run++) {
   await sleep(3000);
   const idle = stats(await stop());
 
-  // The heavy fight.
+  // The heavy fight: the giant close by, every spell going off next to the village.
   await w('clearMonsters');
   await w('god', true);
   await w('teleport', 0, 24, 0);
-  for (const [k, d, s] of [['golem', 16, -5], ['golem', 20, 6], ['shaman', 24, 0], ['shaman', 22, -10], ['wisp', 10, 3], ['wisp', 11, -2], ['wisp', 13, 6], ['wisp', 9, -6], ['wisp', 14, 0], ['wisp', 12, 9], ['wisp', 15, -9], ['wisp', 16, 3]]) await w('spawn', k, d, s, true);
+  await w('spawn', 'golem', 30, 6);
   await sleep(500);
   await record();
   const cast = async (key, building, holdMs) => {
@@ -86,29 +86,26 @@ for (let run = 1; run <= runs; run++) {
     if (holdMs) await sleep(holdMs);
     await release();
   };
-  await cast('Digit3', 'Cottage', 900);
-  await sleep(500);
-  await cast('Digit6', 'Cottage');
+  await cast('Digit4', 'Cottage');
   await sleep(400);
-  await cast('Digit4', 'Tower', 1100);
+  await cast('Digit2', 'Tower', 1100);
   await sleep(300);
-  await cast('Digit5', 'Blue cottage', 900);
-  await page.keyboard.press('Digit2');
+  await cast('Digit3', 'Blue cottage', 900);
+  await page.keyboard.press('Digit1');
   for (const b of ['Cottage', 'Green cottage', 'Tower', 'Long house', 'Cottage', 'Blue cottage']) {
     await w('lookAtBuilding', b, 0.4);
     await press();
     await release();
     await sleep(420);
   }
-  await cast('Digit1', 'Tower');
-  // --new: the four bare-hand spells on top (Vortex Orb, Storm Edge, Sunlance, Gathering Star).
+  // --new: the four bare-hand spells on top (Gathering Star, Vortex Orb, Sunlance, Storm Edge).
   if (args.includes('--new')) {
-    await cast('Minus', 'Tower', 2600);
-    await cast('Digit8', 'Cottage', 900);
-    await cast('Digit0', 'Green cottage', 1500);
+    await cast('Digit8', 'Tower', 2600);
+    await cast('Digit5', 'Cottage', 900);
+    await cast('Digit7', 'Green cottage', 1500);
     await sleep(900);
-    await cast('Digit9', 'Cottage');
-    await cast('Digit8', 'Long house', 700);
+    await cast('Digit6', 'Cottage');
+    await cast('Digit5', 'Long house', 700);
   }
   await sleep(3500);
   const fight = stats(await stop());

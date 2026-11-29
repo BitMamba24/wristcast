@@ -2,9 +2,9 @@
 // transitions can be unit-tested. The game feeds it what the monster perceives each frame
 // and gets back a state, a movement wish and "attack now" events.
 
-export type MonsterKind = 'golem' | 'wisp' | 'shaman';
+export type MonsterKind = 'golem';
 
-export type AIState = 'idle' | 'wander' | 'chase' | 'windup' | 'recover' | 'retreat' | 'stagger' | 'frozen' | 'dead';
+export type AIState = 'idle' | 'wander' | 'chase' | 'windup' | 'recover' | 'retreat' | 'stagger' | 'dead';
 
 export interface AIConfig {
   /** Sees the player inside this range (metres). */
@@ -26,19 +26,19 @@ export interface AIConfig {
   ranged: boolean;
 }
 
+/** The player walks at 5.2 m/s: the giant comes at well under a third of that. */
+export const GIANT_SPEED = 1.5;
+
 export const AI_CONFIG: Record<MonsterKind, AIConfig> = {
-  golem: { notice: 30, leash: 85, attackRange: 3.4, keepAway: 0, windup: 0.75, recover: 1.5, stagger: 0, speed: 3.3, wanderSpeed: 1.1, ranged: false },
-  wisp: { notice: 34, leash: 95, attackRange: 1.5, keepAway: 0, windup: 0.25, recover: 0.9, stagger: 0.35, speed: 7.2, wanderSpeed: 2.2, ranged: false },
-  shaman: { notice: 40, leash: 90, attackRange: 26, keepAway: 12, windup: 0.9, recover: 1.9, stagger: 0.5, speed: 4.0, wanderSpeed: 1.2, ranged: true },
+  // It knows where the player is from anywhere in the valley and never gives up.
+  golem: { notice: 1e6, leash: 1e9, attackRange: 9, keepAway: 0, windup: 1.3, recover: 2.6, stagger: 0.8, speed: GIANT_SPEED, wanderSpeed: 0.6, ranged: false },
 };
 
 export interface Brain {
   state: AIState;
   /** Seconds in the current state. */
   t: number;
-  /** Seconds left frozen. */
-  frozen: number;
-  /** State to return to after a freeze or stagger. */
+  /** State to return to after a stagger. */
   resume: AIState;
   /** Wander: seconds until a new heading, and the heading. */
   wanderT: number;
@@ -73,7 +73,7 @@ export interface Intent {
 }
 
 export function newBrain(heading = 0): Brain {
-  return { state: 'idle', t: 0, frozen: 0, resume: 'idle', wanderT: 0, heading, alerted: false };
+  return { state: 'idle', t: 0, resume: 'idle', wanderT: 0, heading, alerted: false };
 }
 
 function go(b: Brain, s: AIState) {
@@ -81,13 +81,6 @@ function go(b: Brain, s: AIState) {
     b.state = s;
     b.t = 0;
   }
-}
-
-export function freeze(b: Brain, seconds: number) {
-  if (b.state === 'dead') return;
-  if (b.state !== 'frozen') b.resume = b.state === 'windup' || b.state === 'stagger' ? 'chase' : b.state;
-  b.frozen = Math.max(b.frozen, seconds);
-  go(b, 'frozen');
 }
 
 /** Advances the brain by `dt` seconds. */
@@ -100,13 +93,6 @@ export function think(b: Brain, p: Percept, cfg: AIConfig, dt: number): Intent {
   }
   b.t += dt;
 
-  if (b.state === 'frozen') {
-    b.frozen -= dt;
-    if (b.frozen > 0) return none;
-    b.frozen = 0;
-    go(b, b.resume === 'frozen' ? 'idle' : b.resume);
-    return none;
-  }
   if (p.hit && cfg.stagger > 0 && b.state !== 'stagger') {
     b.resume = 'chase';
     b.alerted = true;

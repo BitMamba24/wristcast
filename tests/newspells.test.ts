@@ -12,15 +12,14 @@ import { synthHand, toImageSpace } from '../src/tracking/synth';
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
 describe('the second row of spells: keys and gestures', () => {
-  it('8, 9, 0 and minus pick them, and every slot has a key', () => {
-    expect(spellForKey('Digit8')).toBe('vortex');
-    expect(spellForKey('Digit9')).toBe('storm');
-    expect(spellForKey('Digit0')).toBe('sunlance');
-    expect(spellForKey('Minus')).toBe('star');
-    expect(spellForKey('Numpad0')).toBe('sunlance');
-    expect(spellForKey('NumpadSubtract')).toBe('star');
-    expect(spellForKey('Digit1')).toBe('cleave');
-    expect(spellForKey('Equal')).toBeNull();
+  it('keys 5 to 8 pick them, and every slot has a key', () => {
+    expect(spellForKey('Digit5')).toBe('vortex');
+    expect(spellForKey('Digit6')).toBe('storm');
+    expect(spellForKey('Digit7')).toBe('sunlance');
+    expect(spellForKey('Digit8')).toBe('star');
+    expect(spellForKey('Numpad8')).toBe('star');
+    expect(spellForKey('Digit1')).toBe('fireball');
+    expect(spellForKey('Digit9')).toBeNull();
     expect(SPELL_KEYS.length).toBe(SPELL_ORDER.length);
   });
 
@@ -77,7 +76,7 @@ describe('Storm Edge dash', () => {
   it('stops in front of the first monster on the line and marks it', () => {
     const p = planDash(eye, fwd, 100, [mon(0, -12), mon(0, -7)]);
     expect(p.target).toBe(1);
-    expect(p.distance).toBeGreaterThan(3);
+    expect(p.distance).toBeGreaterThan(2);
     expect(p.distance).toBeLessThan(7 - 0.8);
     // It stops a few strides short: the strike has to land in front of the caster.
     expect(7 - p.distance).toBeGreaterThan(2.5);
@@ -97,7 +96,7 @@ describe('Storm Edge dash', () => {
   });
 
   it('never dashes backwards, and a monster at arm\'s length means no dash at all', () => {
-    const p = planDash(eye, fwd, 100, [mon(0, -2.5)]);
+    const p = planDash(eye, fwd, 100, [mon(0, -3.5)]);
     expect(p.target).toBe(0);
     expect(p.distance).toBe(0);
   });
@@ -134,8 +133,9 @@ describe('Gathering Star', () => {
       expect(r).toBeGreaterThanOrEqual(last);
       last = r;
     }
-    expect(starRadius(0)).toBeLessThan(1);
-    expect(starRadius(1)).toBeGreaterThan(4);
+    expect(starRadius(0)).toBeLessThan(2);
+    // Huge: wider than the meteor's whole ball of fire.
+    expect(starRadius(1)).toBeGreaterThan(10);
   });
 
   it('at full charge its ball of fire is bigger than the meteor\'s (15 m), and it rests a long time', () => {

@@ -287,6 +287,20 @@ export function handsRaised(a: readonly Vec3[], b: readonly Vec3[] | undefined |
   return (a[0].y + a[9].y) / 2 < line && (b[0].y + b[9].y) / 2 < line;
 }
 
+/**
+ * True when the two wrists are pressed together with one hand above the other: the wrists
+ * are within about a palm of each other and the palms sit one over the other (more apart
+ * up-and-down than side-to-side).
+ */
+export function handsStacked(a: readonly Vec3[], b: readonly Vec3[] | undefined | null, aspect = 4 / 3) {
+  if (!b || a.length < 10 || b.length < 10) return false;
+  const size = Math.hypot((a[9].x - a[0].x) * aspect, a[9].y - a[0].y);
+  if (size < 1e-4) return false;
+  const wrists = Math.hypot((a[0].x - b[0].x) * aspect, a[0].y - b[0].y);
+  const dx = Math.abs((a[9].x - b[9].x) * aspect), dy = Math.abs(a[9].y - b[9].y);
+  return wrists < size * 1.3 && dy > size * 0.7 && dy > dx;
+}
+
 /** True when two hands are held next to each other (wrists within about a hand and a half). */
 export function handsTogether(a: readonly Vec3[], b: readonly Vec3[] | undefined | null, aspect = 4 / 3) {
   if (!b || a.length < 10 || b.length < 10) return false;

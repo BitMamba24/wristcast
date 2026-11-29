@@ -77,13 +77,13 @@ describe('grade blending', () => {
     expect(g.storm).toBeLessThanOrEqual(1);
     expect(g.haze).toBeLessThanOrEqual(1);
     // Two equal moods: the plain average.
-    const two = blendGrades({ meteor: 1, frost: 1 });
-    expect(two.saturation).toBeCloseTo((MOODS.meteor.saturation + MOODS.frost.saturation) / 2);
+    const two = blendGrades({ meteor: 1, tornado: 1 });
+    expect(two.saturation).toBeCloseTo((MOODS.meteor.saturation + MOODS.tornado.saturation) / 2);
   });
 
   it('weights outside 0..1 are clamped', () => {
-    expect(blendGrades({ frost: 7 })).toEqual(blendGrades({ frost: 1 }));
-    expect(blendGrades({ frost: -3 })).toEqual(NEUTRAL);
+    expect(blendGrades({ tornado: 7 })).toEqual(blendGrades({ tornado: 1 }));
+    expect(blendGrades({ tornado: -3 })).toEqual(NEUTRAL);
   });
 
   it('the lens is not diluted by other moods: it belongs to one place', () => {
@@ -131,7 +131,7 @@ describe('mood mixer', () => {
 
   it('moods without a lens give no focus; reset clears everything', () => {
     const m = new MoodMixer(1000, 1000);
-    m.set('frost', 1, { x: 1, y: 1, z: 1 });
+    m.set('tornado', 1, { x: 1, y: 1, z: 1 });
     m.update(1);
     expect(m.focus()).toBeNull();
     m.reset();

@@ -61,7 +61,7 @@ export class Sunlance implements Spell {
   readonly gesture = 'rockSide';
   readonly style = 'charge';
   readonly chargeTime = 2.2;
-  readonly hint = { hand: 'Hold both hands together to gather light; part them to fire', mouse: 'Hold to gather light, let go to fire the beam', ready: 'Bring both hands together' };
+  readonly hint = { hand: 'Press your wrists together, one hand above the other, to gather light; part them to fire', mouse: 'Hold to gather light, let go to fire the beam', ready: 'Press your wrists together, one hand above the other' };
   private group: THREE.Group | null = null;
   private sheath!: THREE.Mesh;
   private core!: THREE.Mesh;
@@ -117,7 +117,7 @@ export class Sunlance implements Spell {
     this.chargeGlow = level;
     this.orb.visible = true;
     this.orb.position.copy(aim.origin).addScaledVector(aim.dir, 0.1);
-    this.orb.scale.setScalar((0.05 + 0.2 * level * level) * (1 + 0.08 * Math.sin(this.time * 40)));
+    this.orb.scale.setScalar((0.04 + 0.12 * level * level) * (1 + 0.08 * Math.sin(this.time * 40)));
     ctx.light(aim.origin, '#ffdf8a', 3 + 16 * level * level, 14 + 20 * level);
     ctx.mood('sun', 0.15 + 0.5 * level * level, aim.origin);
     ctx.addShake(dt * 0.5 * level * level);
@@ -233,10 +233,6 @@ export class Sunlance implements Spell {
       for (const p of [...d.pieces.values()]) {
         if (p.dieAt < Infinity || !d.pieces.has(p.id)) continue;
         if (p.mesh.position.distanceTo(to) > R + 0.9 + p.radius) continue;
-        if (p.frozen) {
-          ctx.shatterPiece(p, from);
-          continue;
-        }
         touched.add(p.building);
         let parts = [p];
         if (p.radius > 0.6 && Math.random() < 0.4) {

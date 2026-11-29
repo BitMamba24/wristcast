@@ -1,6 +1,6 @@
 // End-to-end run in Chromium. Plays the game the way a player with a mouse and keyboard
 // does (real key presses, mouse moves and clicks): look around, walk, sprint, jump, aim left
-// and right and cast each of the eleven spells, wreck buildings, kill each monster type, get
+// and right and cast each of the eight spells, wreck buildings, kill each monster type, get
 // hurt, die and respawn, reset. Then the gesture pipeline with synthetic hand landmarks, the
 // quality levels, the phone-width start screen and the webcam pipeline with Chrome's fake
 // camera. Fails (exit 1) on any failed check, console error or WebGL warning.
@@ -97,19 +97,38 @@ if (expectBuild) check(s.build === expectBuild, `the page is build ${expectBuild
 
 // ------------------------------------------------------------------ the world
 check(initialPieces > 400, `villages, camps and ruins are built (${initialPieces} pieces)`);
-check(s.spells.length === 11, `eleven spells in the book (${s.spells.join(', ')})`);
-check((await page.locator('#spellbar .spell').count()) === 11, 'spell bar shows eleven icons');
+check(s.spells.join(',') === 'fireball,meteor,singularity,tornado,vortex,storm,sunlance,star', `eight spells in the book, in order (${s.spells.join(', ')})`);
+check((await page.locator('#spellbar .spell').count()) === 8 && (await page.locator('#spellbar .spell .key').allTextContents()).join('') === '12345678', 'the spell bar shows eight icons on keys 1 to 8');
 check(await page.evaluate(() => { const b = document.querySelector('#spellbar').getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth; }), 'the spell bar fits the window');
 check(s.trees > 600, `forests are planted (${s.trees} trees)`);
 check(s.lod[0] > 0 && s.lod[1] > 0 && s.lod[2] > 0 && s.lod[0] + s.lod[1] + s.lod[2] === 100, `terrain chunks use three levels of detail (${s.lod.join(' / ')})`);
-check(s.monsters.golem > 0 && s.monsters.wisp > 0 && s.monsters.shaman > 0, `camps hold all three monster types (${JSON.stringify(s.monsters)})`);
 check(s.player.hp === 100 && !s.player.dead, `player starts healthy (${s.player.hp} hp)`);
 check(Math.abs(await w('groundError')) < 0.08, `player stands on the terrain (${await w('groundError')} m off)`);
 await shot('02-meadow.jpg');
 
-// Tests place their own monsters; camps and waves would make the run random.
+// ------------------------------------------------------------------ the giant
+// One monster at a time: it rises far away by itself and walks straight at the player, slowly.
+let gs = await until((st) => !!st.giant, 12000, 200);
+check(!!gs.giant && gs.monsters.total === 1, `one giant rises by itself (${JSON.stringify(gs.giant)})`);
+check(gs.giant.dist > 70, `it rises far from the player (${gs.giant.dist} m)`);
+check(gs.giant.height > 8 && gs.giant.maxHp >= 1000, `it is several times the player's height and very tough (${gs.giant.height} m, ${gs.giant.maxHp} hp)`);
+check((await page.locator('#boss.on').count()) === 1 && (await page.textContent('#boss .name')).includes('m'), 'a big health bar with its distance shows at the top');
+{
+  // Speed over the ground, measured in game time (a headless run can be slow in wall time).
+  const t0 = await page.evaluate(() => window.__wristcast.game.time);
+  await sleep(4000);
+  const g1 = (await state()).giant;
+  const t1 = await page.evaluate(() => window.__wristcast.game.time);
+  const speed = (gs.giant.dist - g1.dist) / (t1 - t0);
+  check(g1.state === 'chase' && speed > 0.9 && speed < 2.0, `it walks straight at the player at a slow pace (${speed.toFixed(2)} m/s; the player walks at 5.2)`);
+}
+await shot('02b-giant-far.jpg');
+
+// From here the tests place their own giant, so the run is not random.
 await w('clearMonsters');
 await w('god', true);
+await sleep(500);
+check((await state()).monsters.total === 0 && (await page.locator('#boss.on').count()) === 0, 'with no giant the bar goes away');
 
 // ------------------------------------------------------------------ mouse look
 let mouse = { x: 720, y: 450 };
@@ -176,7 +195,7 @@ await page.keyboard.up('ShiftLeft');
 a = (await state()).player;
 const sprintDist = Math.hypot(a.x - b.x, a.z - b.z);
 check(sprintDist > walkDist * 1.4, `Shift sprints (${sprintDist.toFixed(1)} m in 1.5 s)`);
-check((await state()).spell === 'fireball', 'number keys select spells while Shift is held');
+check((await state()).spell === 'meteor', 'number keys select spells while Shift is held');
 await page.keyboard.down('ArrowRight');
 await sleep(700);
 await page.keyboard.up('ArrowRight');
@@ -202,43 +221,16 @@ await sleep(400);
 a = (await state()).player;
 check(a.y > 8 && Math.abs(await w('groundError')) < 0.1, `the player stands on a hill ${a.y.toFixed(1)} m up`);
 
-// ------------------------------------------------------------------ buildings: cleave, frost, fire
+// ------------------------------------------------------------------ buildings break
 await w('teleport', 0, 24, 0);
-await page.keyboard.press('Digit1');
-await w('lookAtBuilding', 'Tower', 0.45);
-await sleep(200);
-const yawBefore = (await state()).player.yaw;
-await page.mouse.down();
-for (let i = 0; i < 12; i++) await moveBy(24, 7, 1);
-const during = await state();
-await page.mouse.up();
-await sleep(700);
-await shot('03-cleave.jpg');
-s = await state();
-check(Math.abs(during.player.yaw - yawBefore) < 1e-6 && during.aim.x > 0.2, `holding the button with Cleave draws a cut instead of turning (reticle at ${during.aim.x})`);
-check(s.cuts === 1 && s.slices > 0, `cleave sliced the tower (${s.slices} pieces cut)`);
-const cf = await w('cutFaces');
-check(cf.cut > 0 && cf.bad === 0, `cut pieces get the broken-stone face and keep their texture (${cf.cut} cut, ${cf.bad} wrong)`);
-s = await until((st) => st.destruction > 0, 3000);
-check(s.destruction > 0, `destruction rises after the cut (${s.destruction}%)`);
 await recenter();
-await page.keyboard.press('Digit3');
-await w('lookAtBuilding', 'Long house', 0.5);
-await page.mouse.down();
-await sleep(900);
-await page.mouse.up();
-s = await until((st) => st.frozen > 0, 3000);
-check(s.spell === 'freeze' && s.freezes === 1, 'key 3 selects Frost; hold and release casts it');
-check(s.frozen > 0, `frost wave froze building pieces (${s.frozen} frozen)`);
-check(s.grassArea.frozen > 20, `frost whitens the grass (${s.grassArea.frozen} m2 frozen)`);
-await shot('04-frozen.jpg');
-await page.keyboard.press('Digit2');
+await page.keyboard.press('Digit1');
 await w('lookAtBuilding', 'Long house', 0.5);
 await page.mouse.click(mouse.x, mouse.y);
-s = await until((st) => st.shatters > 0, 4000);
+s = await until((st) => st.explosions > 0 && st.destruction > 0, 5000);
 await shot('05-fireball.jpg');
-check(s.explosions > 0, `fireball exploded (${s.explosions})`);
-check(s.shatters > 0, `explosion shattered frozen pieces (${s.shatters})`);
+check(s.spell === 'fireball' && s.explosions > 0, `key 1 selects Fireball; a click throws it and it explodes (${s.explosions})`);
+check(s.destruction > 0, `the blast wrecks the building (${s.destruction}%)`);
 
 // ------------------------------------------------------------------ aim left and right, every spell
 await page.keyboard.press('KeyR');
@@ -264,15 +256,14 @@ const castNow = async (style) => {
   await sleep(250);
 };
 /** What each spell should put on screen besides sparks. */
-const VFX = { fireball: 'fire', freeze: 'ice', meteor: 'fire', singularity: 'dark matter', tornado: 'fire', vortex: 'wind', storm: 'lightning', sunlance: 'fire', star: 'fire' };
+const VFX = { fireball: 'fire', meteor: 'fire', singularity: 'dark matter', tornado: 'fire', vortex: 'wind', storm: 'lightning', sunlance: 'fire', star: 'fire' };
 /** Spells whose mood is too brief to poll for. */
 const NO_MOOD = ['fireball', 'vortex', 'storm'];
 const SPELLS = [
-  ['cleave', 'stroke', 'cuts'], ['fireball', 'instant', 'fireballs'], ['freeze', 'charge', 'freezes'], ['meteor', 'charge', 'meteors'],
-  ['singularity', 'charge', 'singularities'], ['tornado', 'instant', 'tornadoes'], ['growth', 'charge', 'growths'],
+  ['fireball', 'instant', 'fireballs'], ['meteor', 'charge', 'meteors'], ['singularity', 'charge', 'singularities'], ['tornado', 'instant', 'tornadoes'],
   ['vortex', 'charge', 'vortexes'], ['storm', 'instant', 'storms'], ['sunlance', 'charge', 'sunlances'], ['star', 'charge', 'stars'],
 ];
-const KEYS = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0', 'Minus'];
+const KEYS = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8'];
 for (let i = 0; i < SPELLS.length; i++) {
   const [id, style, stat] = SPELLS[i];
   await w('teleport', ...SPOT);
@@ -302,9 +293,9 @@ for (let i = 0; i < SPELLS.length; i++) {
   } else check(s.spell === id && s[stat] === before + 2, `${id}: key ${KEYS[i]} selects it, casts left and right (${stat} +${s[stat] - before})`);
   check(aimSide(left) < -2 && aimSide(right) > 2 && left.player.yaw > right.player.yaw, `${id}: aims where the mouse points (left ${aimSide(left).toFixed(1)} m, right ${aimSide(right).toFixed(1)} m)`);
   // The effects: every spell must run its solid fire / ice / screen mood without an error.
-  const fx = await until((st) => st.vfx.puffs + st.vfx.shards + st.vfx.bolts > 0 || !VFX[id], 2500, 40);
+  const fx = await until((st) => st.vfx.puffs + st.vfx.bolts > 0 || !VFX[id], 2500, 40);
   if (VFX[id]) {
-    check(fx.vfx.puffs + fx.vfx.shards + fx.vfx.bolts > 0, `${id}: solid ${VFX[id]} is drawn (${fx.vfx.puffs} puffs, ${fx.vfx.shards} crystals, ${fx.vfx.bolts} bolts)`);
+    check(fx.vfx.puffs + fx.vfx.bolts > 0, `${id}: solid ${VFX[id]} is drawn (${fx.vfx.puffs} puffs, ${fx.vfx.bolts} bolts)`);
   }
   if (VFX[id] && !NO_MOOD.includes(id)) {
     // A lone fireball only warms the picture for a moment; the big spells hold a mood.
@@ -317,187 +308,139 @@ for (let i = 0; i < SPELLS.length; i++) {
     await shot('06-tornado.jpg');
   }
 }
-// The four newest spells are cast with bare hands: the staff goes away and comes back.
-await page.keyboard.press('Digit8');
+// Four spells are cast with bare hands: the staff goes away and comes back.
+await page.keyboard.press('Digit5');
 s = await until((st) => st.hands.bare > 0.9 && st.hands.shown === 1 && st.hands.palms === 1, 3000, 50);
 check(s.hands.shown === 1 && !s.hands.staff && s.hands.palms === 1, `Vortex Orb: one bare hand, no staff (${JSON.stringify(s.hands)})`);
-await page.keyboard.press('Digit0');
+await page.keyboard.press('Digit7');
 s = await until((st) => st.hands.shown === 2, 3000, 50);
 check(s.hands.shown === 2 && !s.hands.staff, `Sunlance: two bare hands (${JSON.stringify(s.hands)})`);
-await page.keyboard.press('Digit2');
+await page.keyboard.press('Digit1');
 s = await until((st) => st.hands.bare < 0.1 && st.hands.staff, 3000, 50);
 check(s.hands.staff && s.hands.shown === 0, `back on a staff spell the hands go and the staff returns (${JSON.stringify(s.hands)})`);
 // What the spells left behind.
-s = await until((st) => st.explosions >= 6 && st.grassArea.lush > 50, 9000);
+s = await until((st) => st.explosions >= 6, 9000);
 check(s.explosions >= 6, `fireballs, meteors and singularities all end in a blast (${s.explosions} explosions)`);
 check(s.grassArea.burnt > 60, `fire burns the grass (${s.grassArea.burnt} m2 burnt)`);
-check(s.grassArea.lush > 50, `growth leaves lush grass (${s.grassArea.lush} m2)`);
-check(s.casts === 21, `every cast was counted (${s.casts})`);
+check(s.casts === 15, `every cast was counted (${s.casts})`);
 check(s.pointerLock !== 'not tried', `mouse look ran through: ${s.pointerLock}`);
-// Growth regrows a burn and heals. Start clean: a tornado still wandering from the round
-// above would burn the same grass again.
+// Start clean: a tornado still wandering from the round above would burn more grass.
 const castsSoFar = s.casts;
 await page.keyboard.press('KeyR');
 await w('clearMonsters');
 await w('god', true);
 s = await state();
-check(castsSoFar === 21 && s.tornadoes === 0 && s.grassArea.burnt === 0, 'R ends spells in flight and restores the grass');
+check(castsSoFar === 15 && s.tornadoes === 0 && s.grassArea.burnt === 0, 'R ends spells in flight and restores the grass');
 await sleep(120);
 s = await state();
 check(s.cooldowns.star === 0 && s.cooldowns.sunlance === 0, `R ends every spell's rest (${JSON.stringify(s.cooldowns)})`);
-check(s.vfx.puffs === 0 && s.vfx.shards === 0 && s.vfx.bolts === 0 && s.vfx.fires === 0 && s.vfx.mood === 0 && s.vfx.storm === 0, `R clears smoke, crystals, grass fires and the screen mood (${JSON.stringify(s.vfx)})`);
+check(s.vfx.puffs === 0 && s.vfx.bolts === 0 && s.vfx.fires === 0 && s.vfx.mood === 0 && s.vfx.storm === 0, `R clears smoke, lightning, grass fires and the screen mood (${JSON.stringify(s.vfx)})`);
 await w('teleport', ...SPOT);
 await recenter();
-await page.keyboard.press('Digit2');
+await page.keyboard.press('Digit1');
 await page.evaluate(() => (window.__wristcast.game.player.view.pitch = -0.2));
 await page.mouse.click(mouse.x, mouse.y);
 s = await until((st) => st.explosions > s.explosions, 4000);
 const burn = s.aim.ground;
 const g0 = await w('grassAt', burn[0], burn[2]);
-await w('setHp', 40);
-await page.keyboard.press('Digit7');
-await page.mouse.down();
-await sleep(600);
-await page.mouse.up();
-await sleep(2200);
-const g1 = await w('grassAt', burn[0], burn[2]);
+await sleep(900);
 s = await state();
-check(g0.burnt > 0.8 && g1.burnt < 0.1 && g1.lush > 0.5, `growth regrows burnt grass (burnt ${g0.burnt.toFixed(2)} -> ${g1.burnt.toFixed(2)}, lush ${g1.lush.toFixed(2)}; ${s.fireballs} fireballs, ${s.explosions} explosions, ${s.growths} growths, looking ${s.looking})`);
+check(g0.burnt > 0.8 && s.vfx.fires > 0, `a fireball burns the grass where it lands, and the grass catches fire (burnt ${g0.burnt.toFixed(2)}, ${s.vfx.fires} fire)`);
 check(Math.hypot(burn[0] - s.aim.ground[0], burn[2] - s.aim.ground[2]) < 1, `the aim point holds steady through a blast (${burn} then ${s.aim.ground})`);
-check(s.player.hp > 60, `growth heals the player (40 -> ${s.player.hp} hp)`);
 await shot('07-grass.jpg');
-// Growth and buildings: it melts ice, and sets whole fallen blocks back in the wall.
-await w('teleport', 0, 24, 0);
-await recenter();
-await page.keyboard.press('Digit3');
-await w('lookAtBuilding', 'Cottage', 0.4);
-await page.mouse.down();
-await sleep(500);
-await page.mouse.up();
-await until((st) => st.frozen > 0, 3000);
-await sleep(1800); // let the wave pass
-const iced = (await state()).frozen;
-await page.keyboard.press('Digit7');
-await w('lookAtBuilding', 'Cottage', 0.1);
-await page.mouse.down();
-await sleep(900);
-await page.mouse.up();
-await sleep(400);
-s = await state();
-check(iced > 0 && s.thawed > 0 && s.frozen < iced, `growth thaws frozen building pieces (${iced} frozen -> ${s.frozen}, ${s.thawed} thawed)`);
-await page.keyboard.press('Digit2');
-const blue = await w('lookAtBuilding', 'Blue cottage', 0.4);
-await page.mouse.click(mouse.x, mouse.y);
-await sleep(3200);
-const wrecked = (await state()).destruction;
-await page.keyboard.press('Digit7');
-// Aim at the ground where the cottage stands (its pieces are scattered now, so a ray at
-// wall height may pass straight through the gap).
-await w('lookAt', blue.x, blue.y - blue.height * 0.5 + 0.05, blue.z);
-await page.mouse.down();
-await sleep(900);
-await page.mouse.up();
-await sleep(500);
-s = await state();
-check(s.mended > 0 && s.destruction <= wrecked, `growth sets fallen blocks back in place (${s.mended} mended, wrecked ${wrecked}% -> ${s.destruction}%; growths ${s.growths}, explosions ${s.explosions}, aimed at ${s.aim.ground}, cottage at ${blue.x},${blue.z})`);
 
-// ------------------------------------------------------------------ monsters
-/** Casts at a monster until it dies. Aims with the hook (the monster moves), casts with the mouse. */
-const hunt = async (id, key, style, ms = 30000) => {
-  await page.keyboard.press(key);
-  const t0 = Date.now();
-  let m = await w('monster', id);
-  while (m && m.alive && Date.now() - t0 < ms) {
-    await w('aimAtMonster', id);
-    if (style === 'charge') {
-      await page.mouse.down();
-      await sleep(450);
-      await w('aimAtMonster', id);
-      await page.mouse.up();
-    } else await page.mouse.click(mouse.x, mouse.y);
-    await sleep(420);
-    m = await w('monster', id);
-  }
-  return !m || !m.alive;
-};
-for (const [kind, dist] of [['wisp', 12], ['shaman', 16], ['golem', 16]]) {
-  await w('teleport', ...SPOT);
-  await w('clearMonsters');
-  const id = await w('spawn', kind, dist, 0);
-  await sleep(400);
-  const m0 = await w('monster', id);
-  const k0 = (await state())[`kills_${kind}`];
-  // The monster is moving: aim and look a few times.
-  let found = null;
-  for (let t = 0; t < 6 && found !== kind; t++) {
-    await w('aimAtMonster', id);
-    await sleep(70);
-    found = (await state()).aim.target;
-  }
-  check(found === kind, `${kind}: the reticle finds it (${m0.hp} hp, ${m0.dist} m away)`);
-  if (kind === 'golem') {
-    // Frost stops it in its tracks, and a frozen monster takes more damage.
-    await page.keyboard.press('Digit3');
-    await page.mouse.down();
-    await sleep(700);
-    await w('aimAtMonster', id);
-    await page.mouse.up();
-    await sleep(900);
-    const fz = await w('monster', id);
-    check(fz.frozen && fz.state === 'frozen' && fz.hp < m0.hp, `golem: frost freezes it (state ${fz.state}, ${fz.hp} hp)`);
-    await shot('08-frozen-golem.jpg');
-  }
-  if (kind === 'shaman') {
-    await sleep(1500);
-    const sh = await w('monster', id);
-    check(sh.dist > 9, `shaman: keeps its distance (${sh.dist} m)`);
-  }
-  const dead = await hunt(id, 'Digit2', 'instant');
-  s = await state();
-  check(dead && s[`kills_${kind}`] === k0 + 1, `${kind}: killed with fireballs (kills ${s.kills})`);
-  if (kind === 'golem') check(s.debris > 0, `golem: breaks into ${s.debris} physics chunks`);
-}
-s = await state();
-check(s.player.kills === 3 && (await page.textContent('#kills')) === '3', `kill counter shows ${await page.textContent('#kills')}`);
-// The singularity drags monsters in; the cleave cuts them.
+// ------------------------------------------------------------------ the giant up close
 await w('teleport', ...SPOT);
 await w('clearMonsters');
-const pulled = await w('spawn', 'golem', 24, 7);
-await w('spawn', 'shaman', 20, 0);
-await sleep(300);
-const p0 = await w('monster', pulled);
-await page.keyboard.press('Digit5');
-// Open it between the two, a few metres from the golem.
-await w('lookAt', (p0.x * 2 + SPOT[0]) / 3 + 3, p0.y, (p0.z * 2 + SPOT[1]) / 3);
+await recenter();
+const gid = await w('spawn', 'golem', 42, 0);
+await sleep(500);
+let m0 = await w('monster', gid);
+let found = null;
+for (let t = 0; t < 6 && found !== 'golem'; t++) {
+  await w('aimAtMonster', gid);
+  await sleep(70);
+  found = (await state()).aim.target;
+}
+check(found === 'golem', `the reticle finds the giant (${m0.hp} hp, ${m0.dist} m away)`);
+// A meteor makes it flinch and shoves it back.
+await page.keyboard.press('Digit2');
+await w('aimAtMonster', gid);
+let ex0 = (await state()).explosions;
+await page.mouse.down();
+await sleep(1100);
+await w('aimAtMonster', gid);
+await page.mouse.up();
+await until((st) => st.explosions > ex0, 6000, 30);
+const atHit = await w('monster', gid);
+let staggered = atHit.state === 'stagger';
+let furthest = atHit.dist;
+for (let i = 0; i < 12; i++) {
+  await sleep(60);
+  const m = await w('monster', gid);
+  staggered = staggered || m.state === 'stagger';
+  furthest = Math.max(furthest, m.dist);
+}
+await shot('08-giant-hit.jpg');
+const hurt = await w('monster', gid);
+check(hurt.hp < m0.hp - 80, `a meteor hurts it (${m0.hp} -> ${hurt.hp} hp)`);
+check(staggered, 'a heavy hit makes it flinch (stagger)');
+check(furthest > atHit.dist + 0.1, `and knocks it back (${atHit.dist} -> ${furthest.toFixed(2)} m)`);
+check(Number((await page.locator('#boss-fill').evaluate((e) => e.style.width)).replace('%', '')) < 100, 'the big health bar drops');
+// A fireball alone does not make it flinch: it keeps coming.
+await sleep(1500);
+await page.keyboard.press('Digit1');
+await w('aimAtMonster', gid);
+ex0 = (await state()).explosions;
+await page.mouse.click(mouse.x, mouse.y);
+await until((st) => st.explosions > ex0, 4000, 30);
+let flinched = false;
+for (let i = 0; i < 6; i++) {
+  await sleep(60);
+  flinched = flinched || (await w('monster', gid)).state === 'stagger';
+}
+check(!flinched, 'a small hit does not stop it');
+// The singularity drags at it and hurts it.
+const p0 = await w('monster', gid);
+await page.keyboard.press('Digit3');
+await w('aimAtMonster', gid);
 await page.mouse.down();
 await sleep(900);
 await page.mouse.up();
-await sleep(2600);
+await sleep(3000);
 await shot('09-singularity.jpg');
-const p1 = await w('monster', pulled);
-check(!p1 || !p1.alive || Math.hypot(p1.x - p0.x, p1.z - p0.z) > 2.5 || p1.hp < p0.hp, `singularity pulls and hurts monsters (${p1 ? `moved ${Math.hypot(p1.x - p0.x, p1.z - p0.z).toFixed(1)} m, ${p1.hp} hp` : 'consumed'})`);
+const p1 = await w('monster', gid);
+check(p1.hp < p0.hp, `the singularity hurts it (${p0.hp} -> ${p1.hp} hp)`);
 await sleep(3500);
-await w('clearMonsters');
-const cutId = await w('spawn', 'golem', 11, 0);
-await sleep(300);
+// The last blow: it falls apart into rubble, and after a pause another rises far away.
+await page.evaluate(() => (window.__wristcast.game.monsterMgr.giant.hp = 20));
+await w('giants', true);
+const k0 = (await state()).kills_golem;
+const deathAt = Date.now();
 await page.keyboard.press('Digit1');
-await w('aimAtMonster', cutId);
-const c0 = await w('monster', cutId);
-await moveBy(-110, 0);
-await page.mouse.down();
-for (let i = 0; i < 10; i++) await moveBy(22, 0, 1);
-await page.mouse.up();
-await sleep(300);
-const c1 = await w('monster', cutId);
-check(!c1 || c1.hp < c0.hp, `cleave cuts monsters (${c0.hp} -> ${c1 ? c1.hp : 0} hp)`);
+for (let i = 0; i < 8 && (await w('monster', gid))?.alive; i++) {
+  await w('aimAtMonster', gid);
+  await page.mouse.click(mouse.x, mouse.y);
+  await sleep(700);
+}
+s = await state();
+await shot('09b-giant-falls.jpg');
+check(s.kills_golem === k0 + 1 && !s.giant, `the giant dies (kills ${s.kills})`);
+check(s.debris >= 20, `and breaks into physics rubble (${s.debris} chunks)`);
+check((await page.textContent('#kills')) === '1' && (await page.locator('#boss.on').count()) === 0, `the kill is counted (${await page.textContent('#kills')}) and its bar goes`);
+s = await until((st) => !!st.giant, 15000, 200);
+const pause = (Date.now() - deathAt) / 1000;
+check(!!s.giant && s.giant.dist > 70 && s.monsters.total === 1, `another rises far away (${s.giant?.dist} m), one at a time`);
+check(pause > 2, `after a pause (${pause.toFixed(1)} s)`);
+check((await page.textContent('#center-hint')).length > 0, `and it is announced ("${await page.textContent('#center-hint')}")`);
 
 // ------------------------------------------------------------------ taking damage, dying, respawning
 await w('clearMonsters');
 await w('teleport', ...SPOT);
 await w('god', false);
 await w('setHp', 100);
-await w('spawn', 'golem', 4, 0, true);
-for (const sd of [-2, 2, 0]) await w('spawn', 'wisp', 5, sd, true);
+// It has arrived: it winds up and slams, and it hits hard.
+await w('spawn', 'golem', 8, 0, true);
 let sawRed = 0;
 const tHurt = Date.now();
 do {
@@ -505,7 +448,12 @@ do {
   s = await state();
   sawRed = Math.max(sawRed, Number(await page.evaluate(() => getComputedStyle(document.querySelector('#hurt')).opacity)));
 } while (s.player.hp > 60 && Date.now() - tHurt < 15000);
-check(s.player.hp < 100 && s.damageTaken > 0, `monsters hurt the player (${s.player.hp} hp left, ${Math.round(s.damageTaken)} damage)`);
+// The overlay and the bar are drawn a moment after the hit.
+for (let i = 0; i < 6; i++) {
+  await sleep(70);
+  sawRed = Math.max(sawRed, Number(await page.evaluate(() => getComputedStyle(document.querySelector('#hurt')).opacity)));
+}
+check(s.player.hp <= 60 && s.damageTaken >= 40, `the giant hits hard when it reaches the player (${s.player.hp} hp left, ${Math.round(s.damageTaken)} damage in one slam)`);
 check(sawRed > 0.2, `the screen flashes red on a hit (overlay ${sawRed.toFixed(2)})`);
 check(Number((await page.locator('#hp-fill').evaluate((e) => e.style.width)).replace('%', '')) < 100, 'the health bar drops');
 await shot('10-hurt.jpg');
@@ -513,7 +461,7 @@ await w('setHp', 3);
 s = await until((st) => st.player.dead, 12000);
 check(s.player.dead && s.player.deaths === 1, 'the player falls at zero health');
 await sleep(300);
-check((await state()).monsters.chasing === 0, 'monsters give up the hunt after a kill');
+check((await state()).monsters.total === 0, 'the giant sinks away once the player has fallen');
 s = await until((st) => !st.player.dead, 6000);
 check(!s.player.dead && s.player.hp === 100 && Math.hypot(s.player.x, s.player.z - 24) < 1, `and respawns at the start with full health (${s.player.x}, ${s.player.z})`);
 await w('god', true);
@@ -561,28 +509,41 @@ s = await state();
 check(s.player.yaw < SPOT[2] - 0.15, `a hand at the screen edge turns the view that way (yaw ${SPOT[2]} -> ${s.player.yaw})`);
 await hold('open', 300);
 // Every spell has a select gesture.
-for (const [pose, id] of [['two', 'fireball'], ['three', 'freeze'], ['rock', 'meteor'], ['pinky', 'singularity'], ['side', 'tornado'], ['down', 'growth'], ['twoSide', 'vortex'], ['threeSide', 'storm'], ['rockSide', 'sunlance'], ['pinkySide', 'star'], ['point', 'cleave']]) {
+for (const [pose, id] of [['rock', 'meteor'], ['pinky', 'singularity'], ['side', 'tornado'], ['twoSide', 'vortex'], ['threeSide', 'storm'], ['rockSide', 'sunlance'], ['pinkySide', 'star'], ['two', 'fireball']]) {
   await hold(pose, 1100);
   s = await state();
   check(s.spell === id, `holding the "${pose}" gesture selects ${id} (${s.spell})`);
 }
+// The gestures of the spells that were taken out select nothing.
+for (const pose of ['point', 'three', 'down']) await hold(pose, 700);
+check((await state()).spell === 'fireball', 'the old gestures for Cleave, Frost and Growth no longer select anything');
+// A staff spell shows the staff alone: the tracked hand is not drawn with it.
+await hold('open', 500);
+s = await state();
+check(s.hands.shown === 0 && s.hands.staff && s.hands.bare === 0, `with a staff spell the hand model is hidden and only the staff shows (${JSON.stringify(s.hands)})`);
 await shot('11-hand-staff.jpg');
-// The two-hand spell: both hands together gather the light, parting them fires the beam.
+await hold('twoSide', 1100);
+await hold('open', 700);
+s = await state();
+check(s.spell === 'vortex' && s.hands.shown === 1 && !s.hands.staff, `with a bare-hand spell the hand shows and the staff is away (${JSON.stringify(s.hands)})`);
+await shot('11b-hand-bare.jpg');
+// The two-hand spell: wrists together, one hand over the other, gathers the light; parting them fires.
 await hold('rockSide', 1100);
 let two0 = (await state()).sunlances;
 const holdTwo = async (ms) => {
   const t0 = Date.now();
   let seed = 1;
   while (Date.now() - t0 < ms) {
-    await page.evaluate(([sd]) => window.__wristcast.inject('open', 0.56, 0.6, 0.18, sd, false, [0.4, 0.6]), [seed++]);
+    // Wrist to wrist: one hand pointing up, the other pointing down from the same place.
+    await page.evaluate(([sd]) => window.__wristcast.inject('open', 0.5, 0.55, 0.17, sd, false, [0.5, 0.57, 'down']), [seed++]);
     await sleep(33);
   }
 };
 await holdTwo(1300);
 s = await state();
-check(s.spell === 'sunlance' && s.handsTogether && s.action.includes('part your hands'), `two hands held together charge the Sunlance (${s.action})`);
+check(s.spell === 'sunlance' && s.handsStacked && s.action.includes('part your hands'), `wrists together with one hand above the other charge the Sunlance (${s.action})`);
 check(s.hands.shown === 2 && !s.hands.staff, `both hands are drawn and the staff is put away (${JSON.stringify(s.hands)})`);
-await hold('open', 500, 0.56, 0.6);
+await hold('open', 500, 0.5, 0.55);
 s = await state();
 check(s.sunlances === two0 + 1, `parting the hands fires the beam (${s.sunlances})`);
 await until((st) => st.cooldowns.sunlance === 0, 5000, 50);
@@ -620,16 +581,10 @@ await sleep(120);
 check(!(await state()).handsTogether, 'two hands held apart do not charge it');
 await hold('open', 300);
 // Charge spells: fist, then open.
-await hold('three', 1100);
-let n0 = (await state()).freezes;
-await hold('fist', 1100, 0.45, 0.6);
-s = await state();
-check(s.spell === 'freeze' && s.action.startsWith('Charging'), `a fist charges (${s.action})`);
-await hold('open', 600, 0.45, 0.6);
-s = await state();
-check(s.freezes === n0 + 1, `fist then open releases a frost wave (${s.freezes})`);
 await hold('rock', 1100);
-n0 = (await state()).meteors;
+let n0 = (await state()).meteors;
+await hold('fist', 500, 0.5, 0.6);
+check((await state()).action.startsWith('Charging'), 'a fist charges');
 // A fist held for a long time must not switch spells ('unknown' frames and dwell are ignored mid-charge).
 await hold('fist', 1300, 0.5, 0.6);
 await hold('open', 500, 0.5, 0.6);
@@ -648,18 +603,6 @@ for (let i = 0; i < 12; i++) {
 await hold('open', 500, 0.5, 0.6, 0.25);
 s = await state();
 check(s.fireballs === n0 + 1, `a palm push throws a fireball (${s.fireballs})`);
-// Cleave: point, pinch and drag, let go.
-await hold('point', 1100);
-await hold('point', 300, 0.3, 0.6);
-n0 = (await state()).cuts;
-await hold('pinch', 200, 0.3, 0.6);
-for (let i = 0; i <= 12; i++) {
-  await inject('pinch', 0.3 + i * 0.03, 0.6 - i * 0.012, 0.18, 70 + i);
-  await sleep(33);
-}
-await hold('point', 400, 0.66, 0.45);
-s = await state();
-check(s.cuts === n0 + 1, `pinch, drag and release performs a cut (${s.cuts} cuts)`);
 await w('clearHand');
 await sleep(500);
 s = await state();
@@ -667,36 +610,23 @@ check(s.gesture === 'none', `hand lost is reported after the grace period (${s.g
 await page.evaluate(() => window.__wristcast.enter('mouse'));
 
 // ------------------------------------------------------------------ reset
-await w('waves', true);
+await w('giants', true);
 await page.keyboard.press('KeyR');
 await sleep(900);
 s = await state();
 check(s.pieces === initialPieces, `R rebuilds every building (${s.pieces} pieces)`);
 check(s.player.kills === 0 && s.player.hp === 100 && s.casts === 0 && s.debris === 0, 'R clears the score, health, counters and rubble');
-check(s.grassArea.burnt === 0 && s.grassArea.frozen === 0 && s.grassArea.lush === 0, 'R restores the grass');
-check(s.monsters.total > 25, `R refills the camps (${s.monsters.total} monsters)`);
+check(s.grassArea.burnt === 0 && s.grassArea.lush === 0, 'R restores the grass');
+check(s.monsters.total === 0 && s.risen === 0, 'R removes the giant');
 check(s.destruction === 0, `destruction resets (${s.destruction}%)`);
-// Default play, with camps and waves on: a wave arrives and hunts the player, a cleared camp
-// refills while the player is away, and the population stays under the cap.
+// Default play: left alone, a giant rises again and comes for the player; nothing breaks.
 await w('god', true);
-const campTotal = s.monsters.total;
-await w('hurry', 2);
-s = await until((st) => st.wave >= 1 && st.monsters.chasing > 0, 8000);
-check(s.wave === 1 && s.monsters.total > campTotal && s.monsters.chasing > 0, `a wave arrives and hunts the player (wave ${s.wave}, ${s.monsters.chasing} hunting, ${s.monsters.total} monsters)`);
-check((await page.textContent('#center-hint')).includes('Wave 1'), 'the wave is announced');
-const cleared = await w('clearCamp', 3);
-await w('teleport', -230, 200, 0);
-await sleep(600);
-const afterClear = (await state()).monsters.total;
-await w('hurry', 999);
-s = await until((st) => st.monsters.total >= afterClear + cleared, 6000);
-check(cleared > 0 && s.monsters.total >= afterClear + cleared, `a cleared camp refills while the player is away (${cleared} killed, ${afterClear} -> ${s.monsters.total})`);
-// Let the world run by itself for a while: the pack reaches the player and fights.
-await w('teleport', 0, 24, 0);
-await w('hurry', 1);
-await sleep(14000);
+s = await until((st) => !!st.giant, 12000, 200);
+check(!!s.giant && s.risen === 1 && s.giant.dist > 70, `after R a new giant rises by itself (${s.giant?.dist} m away)`);
+const far0 = s.giant.dist;
+await sleep(8000);
 s = await state();
-check(s.wave >= 2 && s.monsters.total <= 52 && s.errors.length === 0 && s.fps > 0, `default play keeps running: wave ${s.wave}, ${s.monsters.total} monsters (cap 52), ${s.errors.length} errors`);
+check(s.giant && s.giant.dist < far0 - 5 && s.monsters.total === 1 && s.errors.length === 0 && s.fps > 0, `default play keeps running: the giant has come ${(far0 - (s.giant?.dist ?? far0)).toFixed(1)} m closer, ${s.errors.length} errors`);
 await w('clearMonsters');
 // A woken building that nobody hit must stay standing: overlapping parts (windows, beams)
 // would be pushed out by the physics and fly off. The hamlet stands on a hill pad, so this
@@ -722,7 +652,7 @@ await w('audioPeak'); // start a fresh measuring window
 await sleep(1500);
 const quiet = await w('audioPeak');
 const played0 = (await state()).audio.played;
-await page.keyboard.press('Digit4');
+await page.keyboard.press('Digit2');
 await page.evaluate(() => (window.__wristcast.game.player.view.pitch = -0.3));
 await page.mouse.down();
 await sleep(1200);
@@ -750,7 +680,7 @@ await page.keyboard.press('Backquote');
 await page.waitForSelector('#dev.open', { timeout: 5000 });
 s = await state();
 check(s.dev.open && (await page.evaluate(() => document.pointerLockElement === null)), 'backquote opens developer mode and frees the mouse');
-check((await page.locator('#dev .slot').count()) >= 20 && (await page.locator('#dev input[data-name]').count()) === 11, 'it lists every spell with a name field and its sound slots');
+check((await page.locator('#dev .slot').count()) >= 15 && (await page.locator('#dev input[data-name]').count()) === 8, 'it lists every spell with a name field and its sound slots');
 /** A 0.4 s 880 Hz tone as a 16-bit mono WAV. */
 const testWav = (() => {
   const rate = 22050, n = Math.floor(rate * 0.4);
@@ -760,23 +690,23 @@ const testWav = (() => {
   for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin((i / rate) * 880 * 2 * Math.PI) * 0.7 * 32767 * Math.min(1, i / 200, (n - i) / 200)), 44 + i * 2);
   return b;
 })();
-await page.setInputFiles('#dev input[type=file][data-slot="growth.cast"]', { name: 'test-tone.wav', mimeType: 'audio/wav', buffer: testWav });
-s = await until((st) => st.dev.live.includes('growth.cast'), 5000, 100);
-check(s.dev.live.includes('growth.cast') && s.dev.sounds.includes('growth.cast') && (await page.textContent('#dev .slot[data-slot="growth.cast"] .file')) === 'test-tone.wav', `a wav chosen for a slot is decoded and stored (${JSON.stringify(s.dev.sounds)}, persistent ${s.dev.persistent})`);
+await page.setInputFiles('#dev input[type=file][data-slot="fireball.cast"]', { name: 'test-tone.wav', mimeType: 'audio/wav', buffer: testWav });
+s = await until((st) => st.dev.live.includes('fireball.cast'), 5000, 100);
+check(s.dev.live.includes('fireball.cast') && s.dev.sounds.includes('fireball.cast') && (await page.textContent('#dev .slot[data-slot="fireball.cast"] .file')) === 'test-tone.wav', `a wav chosen for a slot is decoded and stored (${JSON.stringify(s.dev.sounds)}, persistent ${s.dev.persistent})`);
 await sleep(600);
 await w('audioPeak');
 await sleep(500);
 const devQuiet = await w('audioPeak');
 let plays0 = (await state()).audio.overridePlays;
-await page.click('#dev button[data-play="growth.cast"]');
+await page.click('#dev button[data-play="fireball.cast"]');
 await sleep(450);
 let devPeak = await w('audioPeak');
 s = await state();
 check(s.audio.overridePlays === plays0 + 1 && devPeak > 0.15 && devPeak > devQuiet * 2, `Play sounds the custom file through the output (peak ${devPeak.toFixed(3)} against ${devQuiet.toFixed(3)} before)`);
 // A file that is not sound is refused, and the slot keeps what it had.
-await page.setInputFiles('#dev input[type=file][data-slot="growth.cast"]', { name: 'broken.wav', mimeType: 'audio/wav', buffer: Buffer.from('this is not a wav file at all') });
+await page.setInputFiles('#dev input[type=file][data-slot="fireball.cast"]', { name: 'broken.wav', mimeType: 'audio/wav', buffer: Buffer.from('this is not a wav file at all') });
 await sleep(500);
-check((await page.textContent('#dev .slot[data-slot="growth.cast"] .file')).includes('could not be read') && (await state()).dev.live.includes('growth.cast'), 'a file that is not sound is refused with a message');
+check((await page.textContent('#dev .slot[data-slot="fireball.cast"] .file')).includes('could not be read') && (await state()).dev.live.includes('fireball.cast'), 'a file that is not sound is refused with a message');
 await page.setInputFiles('#dev input[type=file][data-slot="meteor.impact"]', { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
 await sleep(300);
 check(!(await state()).dev.sounds.includes('meteor.impact'), 'a file of the wrong type is refused');
@@ -796,13 +726,13 @@ await sleep(500);
 check((await w('audioPeak')) > 0.1, 'and it is still sounding two seconds later (0.4 s file, looped)');
 await page.click('#dev button[data-reset="tornado.cast"]');
 // Volume and name.
-await page.evaluate(() => { const r = document.querySelector('#dev input[data-volume="growth.cast"]'); r.value = '1.5'; r.dispatchEvent(new Event('input', { bubbles: true })); });
-await page.fill('#dev input[data-name="growth"]', '  Green   Thumb ');
-await page.press('#dev input[data-name="growth"]', 'Tab');
+await page.evaluate(() => { const r = document.querySelector('#dev input[data-volume="fireball.cast"]'); r.value = '1.5'; r.dispatchEvent(new Event('input', { bubbles: true })); });
+await page.fill('#dev input[data-name="fireball"]', '  Ember   Shot ');
+await page.press('#dev input[data-name="fireball"]', 'Tab');
 // The name is stored first, then drawn: wait for the bar itself.
-await page.waitForFunction(() => document.querySelector('.spell[data-spell="growth"] .name')?.textContent === 'Green Thumb', null, { timeout: 4000 }).catch(() => {});
+await page.waitForFunction(() => document.querySelector('.spell[data-spell="fireball"] .name')?.textContent === 'Ember Shot', null, { timeout: 4000 }).catch(() => {});
 s = await state();
-check(s.dev.names.growth === 'Green Thumb' && s.dev.volumes['growth.cast'] === 1.5 && (await page.textContent('.spell[data-spell="growth"] .name')) === 'Green Thumb', `renaming a spell changes the spell bar (${await page.textContent('.spell[data-spell="growth"] .name')}); slot volume ${s.dev.volumes['growth.cast']}`);
+check(s.dev.names.fireball === 'Ember Shot' && s.dev.volumes['fireball.cast'] === 1.5 && (await page.textContent('.spell[data-spell="fireball"] .name')) === 'Ember Shot', `renaming a spell changes the spell bar (${await page.textContent('.spell[data-spell="fireball"] .name')}); slot volume ${s.dev.volumes['fireball.cast']}`);
 // Typing in the panel is not playing: no spell switch, no walking.
 const spellBefore = s.spell, walkedBefore = s.player.walked;
 await page.type('#dev input[data-name="meteor"]', 'w2s3');
@@ -814,14 +744,12 @@ await sleep(200);
 check(!(await state()).dev.open && (await page.locator('#dev.open').count()) === 0, 'Escape closes it');
 // In play: casting the spell uses the custom file.
 await recenter();
-await page.keyboard.press('Digit7');
+await page.keyboard.press('Digit1');
 plays0 = (await state()).audio.overridePlays;
-await page.mouse.down();
-await sleep(700);
-await page.mouse.up();
-await sleep(300);
+await page.mouse.click(mouse.x, mouse.y);
+await sleep(400);
 s = await state();
-check(s.audio.overridePlays === plays0 + 1 && s.growths > 0, `casting the renamed spell plays the custom sound in the game (${s.audio.overridePlays - plays0} custom play)`);
+check(s.audio.overridePlays === plays0 + 1 && s.fireballs > 0, `casting the renamed spell plays the custom sound in the game (${s.audio.overridePlays - plays0} custom play)`);
 
 // ------------------------------------------------------------------ assets and quality levels
 for (let i = 0; i < 20 && !(s.handRigged && s.textures); i++) {
@@ -849,7 +777,7 @@ await sleep(200);
 check((await state()).quality === 'low', 'Space after a button click does not press the button again');
 // Spells still work after the switch.
 await recenter();
-await page.keyboard.press('Digit2');
+await page.keyboard.press('Digit1');
 await w('teleport', 0, 24, 0);
 await w('lookAtBuilding', 'Tower', 0.5);
 await page.mouse.click(mouse.x, mouse.y);
@@ -866,24 +794,24 @@ s = await state();
 check(s.quality === 'low' && !s.autoQuality, `quality choice persists across reloads (${s.quality})`);
 await page.evaluate(() => window.__wristcast.setQuality('high'));
 // Developer mode's sound and name are still there after the reload (IndexedDB), and play.
-await page.waitForFunction(() => document.querySelector('.spell[data-spell="growth"] .name')?.textContent === 'Green Thumb', null, { timeout: 4000 }).catch(() => {});
-s = await until((st) => st.dev.sounds.includes('growth.cast'), 4000, 100);
-check(s.dev.sounds.includes('growth.cast') && s.dev.names.growth === 'Green Thumb' && s.dev.volumes['growth.cast'] === 1.5 && (await page.textContent('.spell[data-spell="growth"] .name')) === 'Green Thumb', `the custom sound, its volume and the name survive a reload (${JSON.stringify(s.dev.sounds)}, ${JSON.stringify(s.dev.names)})`);
+await page.waitForFunction(() => document.querySelector('.spell[data-spell="fireball"] .name')?.textContent === 'Ember Shot', null, { timeout: 4000 }).catch(() => {});
+s = await until((st) => st.dev.sounds.includes('fireball.cast'), 4000, 100);
+check(s.dev.sounds.includes('fireball.cast') && s.dev.names.fireball === 'Ember Shot' && s.dev.volumes['fireball.cast'] === 1.5 && (await page.textContent('.spell[data-spell="fireball"] .name')) === 'Ember Shot', `the custom sound, its volume and the name survive a reload (${JSON.stringify(s.dev.sounds)}, ${JSON.stringify(s.dev.names)})`);
 await page.keyboard.press('Backquote');
 await page.waitForSelector('#dev.open', { timeout: 5000 });
-s = await until((st) => st.dev.live.includes('growth.cast'), 6000, 100);
+s = await until((st) => st.dev.live.includes('fireball.cast'), 6000, 100);
 await sleep(400);
 await w('audioPeak');
 plays0 = s.audio.overridePlays;
-await page.click('#dev button[data-play="growth.cast"]');
+await page.click('#dev button[data-play="fireball.cast"]');
 await sleep(450);
 devPeak = await w('audioPeak');
 s = await state();
-check(s.dev.live.includes('growth.cast') && s.audio.overridePlays === plays0 + 1 && devPeak > 0.15, `after the reload it is decoded again and plays (peak ${devPeak.toFixed(3)})`);
+check(s.dev.live.includes('fireball.cast') && s.audio.overridePlays === plays0 + 1 && devPeak > 0.15, `after the reload it is decoded again and plays (peak ${devPeak.toFixed(3)})`);
 await page.click('#dev-reset-all');
-await page.waitForFunction(() => document.querySelector('.spell[data-spell="growth"] .name')?.textContent === 'Growth', null, { timeout: 8000 }).catch(() => {});
-s = await until((st) => st.dev.sounds.length === 0 && st.dev.live.length === 0 && !st.dev.names.growth, 5000, 100);
-check(s.dev.sounds.length === 0 && s.dev.live.length === 0 && Object.keys(s.dev.names).length === 0 && (await page.textContent('.spell[data-spell="growth"] .name')) === 'Growth', 'Reset all puts every sound and name back');
+await page.waitForFunction(() => document.querySelector('.spell[data-spell="fireball"] .name')?.textContent === 'Fireball', null, { timeout: 8000 }).catch(() => {});
+s = await until((st) => st.dev.sounds.length === 0 && st.dev.live.length === 0 && !st.dev.names.fireball, 5000, 100);
+check(s.dev.sounds.length === 0 && s.dev.live.length === 0 && Object.keys(s.dev.names).length === 0 && (await page.textContent('.spell[data-spell="fireball"] .name')) === 'Fireball', 'Reset all puts every sound and name back');
 await page.click('#dev-close');
 // The ?dev=1 link opens it straight away.
 await page.goto(url + '?dev=1', { waitUntil: 'load' });
@@ -943,11 +871,11 @@ check(cs.mode === 'camera' && Math.hypot(cs.player.x - cp0.x, cs.player.z - cp0.
 // The real tracker looks for one hand, and for two only while a two-hand spell is picked.
 check(cs.tracker.looksFor === 1, `the tracker looks for one hand by default (${cs.tracker.looksFor})`);
 const frames0 = cs.tracker.frames;
-await p2.keyboard.press('Digit0');
+await p2.keyboard.press('Digit7');
 await sleep(1600);
 cs = await p2.evaluate(() => window.__wristcast.state());
 check(cs.spell === 'sunlance' && cs.tracker.looksFor === 2 && cs.tracker.frames > frames0 + 5, `picking a two-hand spell switches the tracker to two hands and it keeps running (${cs.tracker.frames - frames0} more detections)`);
-await p2.keyboard.press('Digit2');
+await p2.keyboard.press('Digit1');
 await sleep(900);
 cs = await p2.evaluate(() => window.__wristcast.state());
 check(cs.tracker.looksFor === 1, 'and back to one hand for the other spells');
@@ -981,7 +909,7 @@ if (headed) {
   await lp.mouse.down();
   await lp.mouse.up();
   await sleep(200);
-  check((await lp.evaluate(() => window.__wristcast.state())).casts === 0 + (l2.spell === 'cleave' ? 0 : 1), 'real pointer lock: the next click goes to the spell');
+  check((await lp.evaluate(() => window.__wristcast.state())).casts === 1, 'real pointer lock: the next click goes to the spell');
   // What Esc does: the browser drops the lock and the game frees the mouse.
   await lp.evaluate(() => document.exitPointerLock());
   await sleep(300);

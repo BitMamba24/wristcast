@@ -970,7 +970,7 @@ function makeRocks(world: World, obstacles: Obstacle[]) {
     geos.push(ng);
     if (r > 0.7) obstacles.push({ x, y: y + r * 0.1, z, r: r * 0.85, h: r * 0.6, kind: 'rock' });
   }
-  const mesh = new THREE.Mesh(mergeGeometries(geos), makeSurfaceMaterial(false));
+  const mesh = new THREE.Mesh(mergeGeometries(geos), makeSurfaceMaterial());
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;

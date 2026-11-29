@@ -128,11 +128,11 @@ describe('developer mode: overrides and storage', () => {
     };
     const o = fresh(broken);
     await o.load();
-    expect(await o.setName('growth', 'Bloom')).toBe('Bloom');
-    await o.setSound('growth.cast', { name: 'g.ogg', type: '', bytes: bytes() });
-    await o.setVolume('growth.cast', 0.5);
-    expect(o.nameOf('growth', 'Growth')).toBe('Bloom');
-    expect(o.sounds.has('growth.cast')).toBe(true);
+    expect(await o.setName('tornado', 'Twister')).toBe('Twister');
+    await o.setSound('tornado.cast', { name: 'g.ogg', type: '', bytes: bytes() });
+    await o.setVolume('tornado.cast', 0.5);
+    expect(o.nameOf('tornado', 'Fire Tornado')).toBe('Twister');
+    expect(o.sounds.has('tornado.cast')).toBe(true);
     expect(o.persistent).toBe(false);
     await o.resetAll();
     expect(o.sounds.size).toBe(0);

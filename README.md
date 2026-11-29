@@ -1,9 +1,9 @@
 # Wristcast
 
-An open-world wizard game for the browser that you play with your real hand through a
-laptop webcam (or with mouse and keys). You carry a staff across a valley of meadows,
-forests, a river and a lake, ruins and camps, and cast eleven spells at monsters, at the
-grass and at the buildings.
+An open-world wizard game for the browser that you play with your real hands through a
+laptop webcam (or with mouse and keys). You walk a valley of meadows, forests, a river and
+a lake, ruins and villages, with eight spells and one enormous problem: a moss giant that
+is walking toward you.
 
 Live: https://game.sulnius.com
 
@@ -13,37 +13,34 @@ Working name; rename freely.
 
 ### With the webcam
 
-- **Hold your hand up**, palm toward the screen. The staff floats beside it and the aim
-  reticle sits just above your palm. **Move the hand to aim.** Near a screen edge the view
-  turns that way.
+- **Hold your hand up**, palm toward the screen. The aim reticle sits just above your palm.
+  **Move the hand to aim.** Near a screen edge the view turns that way.
 - **Walk with the keyboard** while the hand casts: `W A S D` or the arrow keys, `Shift` to
   sprint, `Space` to jump, `Q` / `E` to turn.
 - **Pick a spell** by holding its gesture for about half a second (or press its number):
 
   | Key | Spell | Select gesture | Cast |
   | --- | --- | --- | --- |
-  | 1 | Cleave | point (1 finger) | point, then pinch and drag a line, let go |
-  | 2 | Fireball | 2 fingers | push an open palm toward the screen |
-  | 3 | Frost | 3 fingers | make a fist to charge, open the hand to release |
-  | 4 | Meteor | horns (index and pinky) | fist to charge, open to release |
-  | 5 | Singularity | pinky up | fist to charge, open to release |
-  | 6 | Fire Tornado | open hand turned sideways | push an open palm toward the screen |
-  | 7 | Growth | open hand pointing down | fist to charge, open to release |
-  | 8 | Vortex Orb | 2 fingers turned sideways | fist to wind it up, open to throw |
-  | 9 | Storm Edge | 3 fingers turned sideways | push an open palm toward the screen |
-  | 0 | Sunlance | horns turned sideways | hold both hands together to gather light; part them to fire |
-  | - | Gathering Star | pinky turned sideways | raise both hands above your head and hold for 4 s; lower them to throw |
-
-  The second row uses the same finger shapes as the first, with the hand turned on its
-  side (fingers pointing left or right instead of up). These four are cast with bare
-  hands: the staff sinks out of view and your hands come up instead. Sunlance and Gathering
-  Star need both hands in the picture; with only one in view the game says so. The hand
-  you aim with stays the one that was in view first. The tracker looks for a second hand only
-  while Sunlance or Gathering Star is picked: looking for two costs about twice as much per
-  camera frame (about 17 ms against 9 ms on an M5 Pro), so the other spells keep the faster
-  one-hand tracking.
+  | 1 | Fireball | 2 fingers | push an open palm toward the screen |
+  | 2 | Meteor | horns (index and pinky) | fist to charge, open to release |
+  | 3 | Singularity | pinky up | fist to charge, open to release |
+  | 4 | Fire Tornado | open hand turned sideways | push an open palm toward the screen |
+  | 5 | Vortex Orb | 2 fingers turned sideways | fist to wind it up, open to throw |
+  | 6 | Storm Edge | 3 fingers turned sideways | push an open palm toward the screen |
+  | 7 | Sunlance | horns turned sideways | press your wrists together, one hand above the other, to gather light; part them to fire |
+  | 8 | Gathering Star | pinky turned sideways | raise both hands above your head and hold for 4 s; lower them to throw |
 
   Holding a fist never switches spells, so a long charge is safe.
+
+- **Staff or hands, never both.** Spells 1 to 4 are cast with the staff: it floats where
+  your hand is and your hand itself is not drawn. Spells 5 to 8 are cast with bare hands:
+  the staff sinks out of view and your tracked hands are drawn instead. The Vortex Orb
+  floats above your palm. Sunlance and Gathering Star need both hands in the picture; with
+  only one in view the game says so. Hands held side by side also charge the Sunlance, as
+  an easier fallback. The hand you aim with stays the one that was in view first.
+- The tracker looks for a second hand only while Sunlance or Gathering Star is picked:
+  looking for two costs about twice as much per camera frame (about 17 ms against 9 ms on
+  an M5 Pro), so the other spells keep the faster one-hand tracking.
 
 ### With mouse and keys
 
@@ -51,16 +48,16 @@ Working name; rename freely.
   to the crosshair. `Esc` frees the mouse. Where a browser refuses pointer lock the mouse
   still looks, without the lock.
 - **Click** casts Fireball, Fire Tornado and Storm Edge. **Hold and let go** charges and
-  releases Frost, Meteor, Singularity, Growth, Vortex Orb, Sunlance and Gathering Star. With **Cleave**, hold the button and drag: the
-  view stays still while you draw the cut.
-- With Vortex Orb, Storm Edge, Sunlance or Gathering Star picked, the staff is put away
-  and one or two hands appear, posed for the spell: they cup, raise and thrust as you
-  charge and cast.
-- `W A S D` / arrows walk, `Shift` sprints, `Space` jumps, `Q` / `E` turn, `1`-`9`, `0` and `-` pick a
+  releases Meteor, Singularity, Vortex Orb, Sunlance and Gathering Star.
+- With spells 5 to 8 the staff is put away and one or two hands appear, posed for the
+  spell: an open palm under the orb, wrists together for the Sunlance, both arms raised
+  under the star (the view tips up to show it), and a thrust forward on the cast.
+- `W A S D` / arrows walk, `Shift` sprints, `Space` jumps, `Q` / `E` turn, `1`-`8` pick a
   spell, `R` puts the valley back as it was, `M` mutes, `H` hides the webcam preview.
 
-Area spells show a ring on the ground where they will land. The top left shows health and
-the kill count. At zero health you fall and wake up at the start.
+Area spells show a ring on the ground where they will land. The top left shows your health
+and the kill count; the top centre shows the giant's health and how far away it is. At zero
+health you fall and wake up at the start.
 
 **Quality** (button, top right): High, Medium or Low. On the first visit the game starts on
 High and steps down if the first seconds run below 50 fps; the choice is remembered.
@@ -90,30 +87,28 @@ so and the changes last until the page is closed.
 
 - **The valley**: 640 m square. A river runs through it into a lake; hills and forests rise
   on both sides; dirt paths link the starting village to a lakeside hamlet, a stone circle
-  where golems sleep, a shaman camp, a wisp hollow and three ruins.
-- **Monsters**, all modelled and animated in code:
-  - *Moss golem*: a pile of boulders with a mossy back. Slow, hits hard with a ground slam,
-    cannot be staggered, breaks into physics rubble when it dies.
-  - *Gloom wisps*: small and fast, in swarms. They weave as they come and pop in sparks.
-  - *Bog shaman*: keeps its distance and throws arcing hex bolts. Dissolves when it dies.
-
-  They live in camps (which refill while you are away) and come for you in waves.
-- **Spells**: Cleave cuts buildings and monsters along a line you draw. Fireball explodes
-  and burns the grass. Frost freezes buildings, monsters and grass (frozen things shatter
-  on the next hit and take more damage). Meteor opens rune circles in the sky, then drops a
-  rock through them. Singularity opens a black hole that drags in monsters, rubble and
-  walls, then bursts. Fire Tornado wanders after the nearest monster, burning the grass and
-  lifting whatever is loose. Growth regrows burnt and frozen grass, heals you and slows
-  monsters in the circle. Vortex Orb is wind wound into a ball in the hand: thrown, it
-  drills through monsters and bursts into a gale. Storm Edge wraps the staff in lightning,
-  then throws you forward along the aim and discharges into the first monster in the way,
-  with arcs jumping to its neighbours. Sunlance gathers light and fires a thick beam for
-  about two seconds that follows the reticle, scorches a line across the ground and drives
-  monsters back. Gathering Star draws motes of light from the whole valley into a sphere
-  over four seconds and throws it for the biggest blast in the game; it then rests for
-  14 seconds (the spell bar counts down).
-- **Grass** remembers what happened to it: burnt (with embers that cool), frozen (it
-  thaws), regrown (taller and greener).
+  and three ruins.
+- **The giant**: one monster at a time, a moss golem about eleven metres tall (the Moss
+  Colossus), modelled and animated in code. It rises about a hundred metres away and walks
+  straight at you at 1.5 m/s, well under a third of your walking pace, so it takes over a
+  minute to arrive: you always see it coming. Every footfall is heard and shakes the view
+  more the nearer it is. Small hits do not stop it; a heavy one (a meteor, a star, the
+  Storm Edge) makes it flinch and shoves it back. When it reaches you it winds up and slams
+  the ground, which takes almost half your health. When it dies it falls apart into physics
+  rubble, and after a few seconds another rises far away.
+- **Spells**: Fireball explodes and sets the grass on fire. Meteor opens rune circles in
+  the sky, then drops a rock through them. Singularity opens a black hole that drags in
+  rubble and walls, then bursts. Fire Tornado wanders after the giant, burning the grass
+  and lifting whatever is loose. Vortex Orb is wind wound into a ball above the palm:
+  thrown, it drills through and bursts into a gale. Storm Edge wraps the hand in
+  lightning, then throws you forward along the aim and discharges into the giant. Sunlance
+  gathers light between two hands and fires a thick beam for about two seconds that
+  follows the reticle and scorches a line across the ground. Gathering Star draws motes of
+  light from the whole valley into a huge sphere overhead for four seconds and throws it
+  for the biggest blast in the game; it then rests for 14 seconds (the spell bar counts
+  down).
+- **Grass** remembers what happened to it: it burns, the embers cool, and it grows back by
+  itself in about a minute and a half.
 
 ## Develop
 
@@ -134,17 +129,17 @@ Stack: Vite, TypeScript, Three.js, Rapier (physics), MediaPipe Tasks Vision Hand
 | `src/game/game.ts` | scene, loop, input to casts, aim, test hooks |
 | `src/game/spells/` | one module per spell behind a common interface (`types.ts`); `select.ts` maps gestures and keys to spells; `explosion.ts` is the shared blast |
 | `src/game/world/heightmap.ts` | the shape of the world as pure math: heights, river, lake, paths, sites, masks |
-| `src/game/world/grassState.ts` | the burnt / frozen / lush / heat map the shaders sample |
+| `src/game/world/grassState.ts` | the burnt / lush / heat map the shaders sample |
 | `src/game/environment.ts` | sky, sun, chunked terrain with three levels of detail, camera-following grass and flowers, forests, water |
 | `src/game/player.ts` | Rapier kinematic character controller, health, respawn |
 | `src/game/aim.ts` | aim ray, mouse look, edge turning, hand-to-reticle mapping (pure) |
-| `src/game/volume.ts`, `fires.ts`, `shards.ts`, `lights.ts` | solid fire and smoke puffs, grass flames, ice crystals, the pooled fire lights |
+| `src/game/volume.ts`, `fires.ts`, `lights.ts` | solid fire and smoke puffs, grass flames, the pooled fire light |
 | `src/game/reaction.ts`, `post.ts` | shake falloff and screen moods (pure), the post-processing chain |
 | `src/game/bolts.ts` | lightning: jagged, branching camera-facing ribbons |
 | `src/game/handPoses.ts`, `hand3d.ts` | poses of the bare hands for mouse play (pure), the rigged hand models (one per hand) |
 | `src/dev/` | hidden developer mode: override logic (pure, tested), the IndexedDB store, the panel |
 | `src/game/staff.ts`, `runes.ts` | the staff and the procedural rune shaders |
-| `src/game/monsterAI.ts`, `monsters.ts` | the state machine (pure) and the bodies, animation, camps, waves |
+| `src/game/monsterAI.ts`, `monsters.ts` | the giant: its state machine (pure), body, animation, one-at-a-time spawning |
 | `src/game/debris.ts` | pooled physics rubble |
 | `src/game/audio.ts` | sample-based sound: layering, HRTF panning, reverb, limiter |
 | `src/game/destructibles.ts`, `hull.ts`, `village.ts` | breakable buildings made of convex blocks |
@@ -167,13 +162,14 @@ to grey smoke. Puffs are opaque cut-outs that write depth, so they overlap like 
 clouds with no sorting and no blended overdraw; they erode and shrink instead of fading.
 The same system draws the fireball trail and blast, the meteor's mushroom and smoke column,
 the fire carried round the tornado, the flames on burning grass (`fires.ts`, driven by the
-heat channel of the grass map), frost mist and the dark matter round the singularity.
-Frost also leaves standing ice crystals (`shards.ts`).
+heat channel of the grass map), the wake of the Vortex Orb, the star's tail and the dark
+matter round the singularity.
 
 The whole screen answers a spell (`reaction.ts`, pure math with tests): camera shake falls
 off with distance, and each big spell asks for a mood that eases in and out and blends with
 the others: a warm pink sky while a meteor is called, a dark drained sky under a
-singularity, a cold grade for frost, a storm sky and wind haze for the tornado. The mood
+singularity, a storm sky and wind haze for the tornado, hot gold for the Sunlance, a
+dark sky lit cold white under the Gathering Star. The mood
 reaches the sky shader, the fog and the daylight as well as the grade pass. Fire lights
 the ground through one pooled point light next to the blast flash (`lights.ts`); a second
 cost about 5% of the High frame rate and was dropped.
@@ -188,15 +184,16 @@ camera; the vertex shader reads a height texture, a mask (paths, water, building
 grass state texture. Trees are instanced per 128 m chunk with a near and a far model.
 Buildings are convex blocks sharing one shader; a cut splits each hull by a plane, so
 slicing never needs mesh booleans. Physics runs at 60 Hz and is interpolated for
-rendering. Particles, puffs, crystals, rubble, meteors, black holes, tornadoes and lights
+rendering. Particles, puffs, rubble, meteors, black holes, tornadoes and lights
 are pooled; no light is ever added at run time. The Low and Medium tiers spawn fewer puffs
 (45% and 75%) and Low uses one noise octave inside each.
 
 ### Tests
 
 - `npm test`: gesture classifier and recognizer, filters, hand rig, quality tiers, aim-ray
-  math (checked against three.js unprojection), monster AI state transitions, gesture and
-  key to spell selection, the grass state map, the heightmap and the physics heightfield,
+  math (checked against three.js unprojection), gesture and
+  key to spell selection, the giant's slow chase (speed, stagger, slam, where it rises),
+  the grass state map (burning and natural regrowth), the heightmap and the physics heightfield,
   shake falloff, mood blending and easing, the new spells' keys, sideways gestures, dash
   planning, beam distance, star size, lightning paths, two-hand detection, the bare-hand
   poses, and developer
@@ -204,8 +201,8 @@ are pooled; no light is ever added at run time. The Low and Medium tiers spawn f
 - `npm run e2e` (`scripts/e2e.mjs [url] [--headed] [--expect-build <sha>]`): plays with real
   key presses, mouse moves and clicks: look, walk, sprint, jump, collide with a building,
   aim left and right and cast each spell (checking its solid fire or ice, its screen mood
-  and that nothing errors), wreck buildings, kill each monster type, get
-  hurt, die, respawn, reset; then drives the gesture pipeline with synthetic hands (one and
+  and that nothing errors), wreck buildings, watch the giant rise and measure its
+  pace, make it flinch, kill it and see the next one rise, get slammed, die, respawn, reset; then drives the gesture pipeline with synthetic hands (one and
   two), loads a test wav into a developer-mode slot and checks it plays and survives a
   reload, checks
   that sound reaches the output, the quality levels, the phone-width start screen and the
@@ -231,7 +228,7 @@ Asset rebuilds: `scripts/assets/hand.py` (headless Blender) and
   4 recordings): generated with ElevenLabs by the game owner. They are the owner's, not
   CC0. `scripts/assets/owner-sounds.py` cuts and levels them; they are listed at the end of
   `public/audio/CREDITS.txt`.
-- Other sound effects: 83 recordings, all CC0 1.0, from Freesound contributors and Kenney
+- Other sound effects: 63 recordings, all CC0 1.0, from Freesound contributors and Kenney
   (kenney.nl) audio packs, trimmed, normalised and converted to AAC. Every file is listed
   with its title, author and source page in `public/audio/CREDITS.txt`; the full record
   with measurements is `assets-src/audio/SOURCES.json`.

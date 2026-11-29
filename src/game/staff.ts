@@ -87,20 +87,10 @@ interface OrbStyle {
 }
 
 const STYLES: Record<SpellId, OrbStyle> = {
-  cleave: {
-    emit(fx, pos, k) {
-      fx.sparks.emit({ count: 1, pos, spread: 0.07, color: '#ffffff', color2: '#c9a8ff', intensity: 3, size: 0.018 + k * 0.012, life: 0.45, speed: 0.25 + k * 0.5 });
-    },
-  },
   fireball: {
     emit(fx, pos, k) {
       fx.flames.emit({ count: 1, pos, spread: 0.05, color: '#ffe08a', color2: '#ff7a22', endColor: '#7a1a04', intensity: 1.6, size: 0.07 + k * 0.05, life: 0.4, speed: 0.12, gravity: -0.9, grow: 0.8 });
       if (Math.random() < 0.5) fx.sparks.emit({ count: 1, pos, spread: 0.05, color: '#ffcf6b', color2: '#ff5a1a', intensity: 3.5, size: 0.014, life: 0.7, speed: 0.4, gravity: -0.6 });
-    },
-  },
-  freeze: {
-    emit(fx, pos, k) {
-      fx.ice.emit({ count: 1, pos, spread: 0.12 + k * 0.06, color: '#ffffff', color2: '#8fdcff', intensity: 2.4, size: 0.03 + k * 0.02, life: 0.7, speed: 0.08, gravity: 0.35 });
     },
   },
   meteor: {
@@ -150,11 +140,6 @@ const STYLES: Record<SpellId, OrbStyle> = {
       fx.sparks.emit({ count: 1, pos: pos.clone().add(d), spread: 0.01, vel: d.multiplyScalar(-1.8), color: Math.random() < 0.5 ? '#ffb0e0' : '#9fe8ff', color2: '#fff4c8', intensity: 3.2, size: 0.016, life: 0.5, speed: 0, drag: 0 });
     },
   },
-  growth: {
-    emit(fx, pos, k) {
-      fx.leaves.emit({ count: 1, pos, spread: 0.12, color: '#8ee66a', color2: '#d9ff9a', intensity: 1.6, size: 0.022 + k * 0.012, life: 1.1, speed: 0.12, gravity: -0.35, drag: 0.6 });
-    },
-  },
 };
 
 export interface StaffFrame {
@@ -188,7 +173,7 @@ export class Staff {
   private c2 = new THREE.Color('#ffffff');
   private shownC1 = new THREE.Color('#c9a8ff');
   private shownC2 = new THREE.Color('#ffffff');
-  private spell: SpellId = 'cleave';
+  private spell: SpellId = 'fireball';
   // Recoil spring (position along the kick, and its speed) and spell-change flourish.
   private kickX = 0;
   private kickV = 0;

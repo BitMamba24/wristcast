@@ -39,13 +39,14 @@ const soundBtn = $<HTMLButtonElement>('#sound');
 const volume = $<HTMLInputElement>('#volume');
 const qualityBtn = $<HTMLButtonElement>('#quality');
 const spellbar = $<HTMLDivElement>('#spellbar');
+const boss = $<HTMLDivElement>('#boss');
+const bossFill = $<HTMLDivElement>('#boss-fill');
+const bossDist = $<HTMLSpanElement>('#boss-dist');
 const QUALITY_LABEL = { high: 'High', medium: 'Medium', low: 'Low' } as const;
 
 /** Spell bar icons, drawn for this game (48 x 48, currentColor). */
 const ICONS: Record<SpellId, string> = {
-  cleave: '<path d="M12 36 L36 12" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/><path d="M30 10 L38 18 L36 12 Z" fill="currentColor"/><path d="M8 26 Q14 40 28 42" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.6"/>',
   fireball: '<circle cx="28" cy="20" r="9" fill="currentColor"/><path d="M21 26 Q12 32 6 42 Q16 38 24 30" fill="currentColor" opacity="0.65"/><path d="M24 16 Q14 18 10 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.5"/>',
-  freeze: '<g stroke="currentColor" stroke-width="2.6" stroke-linecap="round" fill="none"><path d="M24 6 V42"/><path d="M8.4 15 L39.6 33"/><path d="M8.4 33 L39.6 15"/><path d="M19 10 L24 14 L29 10"/><path d="M19 38 L24 34 L29 38"/></g>',
   meteor: '<ellipse cx="24" cy="10" rx="17" ry="5" fill="none" stroke="currentColor" stroke-width="2" opacity="0.7"/><ellipse cx="24" cy="10" rx="9" ry="2.6" fill="none" stroke="currentColor" stroke-width="1.4" opacity="0.5"/><path d="M27 14 L22 30" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" opacity="0.6"/><path d="M32 16 L26 31" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" opacity="0.4"/><circle cx="21" cy="36" r="7" fill="currentColor"/>',
   singularity: '<ellipse cx="24" cy="25" rx="20" ry="7" fill="none" stroke="currentColor" stroke-width="2.6" transform="rotate(-18 24 25)"/><circle cx="24" cy="25" r="9.5" fill="#120a24" stroke="currentColor" stroke-width="2"/><path d="M5.5 31 Q24 40 43 19" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>',
   tornado: '<g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M8 9 Q24 4 40 9"/><path d="M11 17 Q25 12 37 17"/><path d="M15 25 Q25 21 33 26"/><path d="M19 33 Q25 30 29 34"/><path d="M22 41 Q24 39 26 41"/></g>',
@@ -53,7 +54,6 @@ const ICONS: Record<SpellId, string> = {
   storm: '<path d="M30 4 L15 25 H24 L18 44 L35 21 H26 Z" fill="currentColor"/><g stroke="currentColor" stroke-width="2.2" stroke-linecap="round" opacity="0.55"><path d="M4 14 H13"/><path d="M3 24 H10"/><path d="M5 34 H14"/></g>',
   sunlance: '<circle cx="11" cy="24" r="7" fill="currentColor"/><path d="M18 19 H45 V29 H18 Z" fill="currentColor" opacity="0.8"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.55"><path d="M22 13 H44"/><path d="M22 35 H44"/><path d="M11 10 V13"/><path d="M11 35 V38"/></g>',
   star: '<path d="M24 5 L28 20 L43 24 L28 28 L24 43 L20 28 L5 24 L20 20 Z" fill="currentColor"/><g fill="currentColor" opacity="0.65"><circle cx="9" cy="9" r="2"/><circle cx="40" cy="10" r="1.6"/><circle cx="39" cy="39" r="2"/><circle cx="8" cy="38" r="1.6"/></g>',
-  growth: '<path d="M24 43 V22" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M24 26 Q10 26 8 11 Q22 11 24 26 Z" fill="currentColor"/><path d="M24 20 Q38 19 41 6 Q27 6 24 20 Z" fill="currentColor" opacity="0.7"/><path d="M16 43 H32" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" opacity="0.6"/>',
 };
 
 let calibrated = false;
@@ -431,8 +431,15 @@ setInterval(() => {
   hpText.textContent = String(Math.ceil(pl.hp));
   hpEl.setAttribute('aria-valuenow', String(Math.ceil(pl.hp)));
   ($('#kills') as HTMLElement).textContent = String(pl.kills);
-  const c = game.monsterMgr.counts();
-  ($('#counts') as HTMLElement).textContent = `${c.chasing ? `${c.chasing} hunting you · ` : ''}${c.total} in the valley · ${Math.round(d.destruction() * 100)}% of buildings wrecked`;
+  const giant = game.monsterMgr.giant;
+  const far = giant ? Math.round(Math.hypot(giant.pos.x - pl.pos.x, giant.pos.z - pl.pos.z)) : 0;
+  ($('#counts') as HTMLElement).textContent = `${giant ? `the giant is ${far} m away · ` : ''}${Math.round(d.destruction() * 100)}% of buildings wrecked`;
+  // The giant's health, big, at the top of the screen while one walks the valley.
+  boss.classList.toggle('on', !!giant);
+  if (giant) {
+    bossFill.style.width = `${Math.max(0, (giant.hp / giant.maxHp) * 100)}%`;
+    bossDist.textContent = `${far} m`;
+  }
   // Recharging spells show the seconds left on their button.
   document.querySelectorAll<HTMLButtonElement>('.spell').forEach((b) => {
     const left = game.spells.find((sp) => sp.id === b.dataset.spell)?.cooldownLeft?.() ?? 0;
@@ -465,7 +472,6 @@ window.__wristcast = {
     fps: Math.round(game.fps),
     cpuMs: round(game.cpuMs, 10),
     pieces: game.destructibles.pieces.size,
-    frozen: game.destructibles.frozenCount,
     destruction: Math.round(game.destructibles.destruction() * 1000) / 10,
     spell: game.spell,
     spells: game.spells.map((s) => s.id),
@@ -480,15 +486,17 @@ window.__wristcast = {
     },
     aim: { x: round(game.aimNdc.x, 1000), y: round(game.aimNdc.y, 1000), ground: [round(game.aim.ground.x), round(game.aim.ground.y), round(game.aim.ground.z)], target: game.aimTarget?.kind ?? null },
     monsters: game.monsterMgr.counts(),
-    wave: game.monsterMgr.wave,
+    giant: (() => { const m = game.monsterMgr.giant; return m ? { id: m.id, hp: round(m.hp, 10), maxHp: m.maxHp, state: m.state, dist: round(Math.hypot(m.pos.x - game.player.pos.x, m.pos.z - game.player.pos.z)), x: round(m.pos.x), z: round(m.pos.z), height: round(m.pos.y - m.feet.y) * 2 } : null; })(),
+    risen: game.monsterMgr.risen,
     grassArea: game.env.grassState.areas(),
     debris: game.debris.active,
     cooldowns: Object.fromEntries(game.spells.map((sp) => [sp.id, round(sp.cooldownLeft?.() ?? 0)])),
     handsTogether: game.handsTogether,
     handsRaised: game.handsRaised,
-    hands: { bare: round(game.bare), shown: [game.hand, game.hand2].filter((h) => h.visibleTarget).length, staff: game.staff.visible, palms: game.palms.length },
+    handsStacked: game.handsStacked,
+    hands: { bare: round(game.bare), shown: [game.hand, game.hand2].filter((h) => h.visibleTarget && !h.suppressed).length, staff: game.staff.visible, palms: game.palms.length },
     fov: round(game.camera.fov),
-    vfx: { puffs: game.vol.alive, shards: game.shards.active, bolts: game.bolts.alive, fires: game.fires.count, mood: round(game.moods.total(), 1000), storm: round(game.storm, 1000), lights: game.fireLights.lights.filter((l) => l.intensity > 0.05).length },
+    vfx: { puffs: game.vol.alive, bolts: game.bolts.alive, fires: game.fires.count, mood: round(game.moods.total(), 1000), storm: round(game.storm, 1000), lights: game.fireLights.lights.filter((l) => l.intensity > 0.05).length },
     lod: game.env.lodCounts(),
     trees: game.env.treeCount,
     errors: game.errors.slice(),
@@ -507,14 +515,14 @@ window.__wristcast = {
     tracker: tracker ? { frames: tracker.frames, delegate: tracker.delegate, detectMs: tracker.detectMs, hand: !!tracker.latest, hands: tracker.latest ? (tracker.latest.second ? 2 : 1) : 0, looksFor: tracker.hands } : null,
   }),
   /** Feed a synthetic hand pose into the real gesture pipeline (cx, cy: image coords 0..1). */
-  inject: (pose: PoseName, cx = 0.5, cy = 0.55, size = 0.18, seed = 1, left = false, second: [number, number] | null = null) => {
+  inject: (pose: PoseName, cx = 0.5, cy = 0.55, size = 0.18, seed = 1, left = false, second: [number, number] | [number, number, PoseName] | null = null) => {
     if (!(pose in POSES)) throw new Error(`unknown pose ${pose}`);
     const right = synthHand(pose, { seed, maxRotation: 0.15, noise: 0.005 });
     // A left hand is the mirror image of a right one. The label is left at 'Right' on purpose:
     // the hand's own geometry has to win.
     const world = left ? right.map((p) => ({ x: -p.x, y: p.y, z: p.z })) : right;
     // `second`: where an open second hand is in the picture (for the two-hand spell).
-    const otherWorld = second ? synthHand('open', { seed: seed + 7, maxRotation: 0.1, noise: 0.004 }).map((p) => ({ x: -p.x, y: p.y, z: p.z })) : undefined;
+    const otherWorld = second ? synthHand(second[2] ?? 'open', { seed: seed + 7, maxRotation: 0.1, noise: 0.004 }).map((p) => ({ x: -p.x, y: p.y, z: p.z })) : undefined;
     const other = second && otherWorld ? toImageSpace(otherWorld, second[0], second[1], size) : undefined;
     game.injectHand(toImageSpace(world, cx, cy, size), world, 'Right', other, otherWorld);
     drawSkeleton(toImageSpace(world, cx, cy, size));
@@ -536,7 +544,7 @@ window.__wristcast = {
   spawn: (kind: MonsterKind, dist = 14, side = 0, alerted = false) => game.spawnMonster(kind, dist, side, alerted).id,
   monster: (id: number) => {
     const m = game.monsterMgr.list.find((x) => x.id === id);
-    return m ? { alive: m.alive, hp: round(m.hp, 10), state: m.state, frozen: m.frozen > 0, x: round(m.pos.x), y: round(m.pos.y), z: round(m.pos.z), dist: round(Math.hypot(m.pos.x - game.player.pos.x, m.pos.z - game.player.pos.z)) } : null;
+    return m ? { alive: m.alive, hp: round(m.hp, 10), state: m.state, x: round(m.pos.x), y: round(m.pos.y), z: round(m.pos.z), dist: round(Math.hypot(m.pos.x - game.player.pos.x, m.pos.z - game.player.pos.z)) } : null;
   },
   /** Turns the view to a monster. Returns false when it is gone. */
   aimAtMonster: (id: number) => {
@@ -545,21 +553,15 @@ window.__wristcast = {
     game.lookAt(m.pos.x, m.pos.y, m.pos.z);
     return true;
   },
-  /** Removes every monster and stops camps and waves (tests spawn their own). */
+  /** Removes the giant and stops new ones rising (tests place their own). */
   clearMonsters: () => {
-    const mm = game.monsterMgr;
-    mm.wavesEnabled = false;
-    mm.campsEnabled = false;
-    mm.reset();
+    game.monsterMgr.enabled = false;
+    game.monsterMgr.reset();
   },
-  waves: (on: boolean) => {
-    game.monsterMgr.wavesEnabled = on;
-    game.monsterMgr.campsEnabled = on;
+  /** Lets giants rise by themselves again, the first one in `inSeconds`. */
+  giants: (on: boolean) => {
+    game.monsterMgr.enabled = on;
   },
-  /** Brings the next wave forward and marks cleared camps as due (soak test). */
-  hurry: (waveIn = 2) => game.monsterMgr.hurry(waveIn),
-  /** Kills every monster of one camp, as a player would have. */
-  clearCamp: (i: number) => game.monsterMgr.list.filter((m) => m.camp === i && m.alive).map((m) => m.damage(1e6, 'arcane')).length,
   setHp: (hp: number) => {
     game.player.hp = hp;
   },

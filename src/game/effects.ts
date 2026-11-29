@@ -1,5 +1,5 @@
 // Spell visuals: particles (sparks, embers, flame, smoke, mist, ice glints), the glowing
-// cut arc, fireballs, explosion shockwaves, the frost wave and the fingertip trail.
+// fireballs, explosion shockwaves and the fingertip trail.
 // Colours above 1.0 are deliberate: the bloom pass only picks up what is brighter than white.
 
 import * as THREE from 'three';
@@ -251,71 +251,6 @@ export class Particles {
   }
 }
 
-/** The glowing arc drawn while pinching; flares bright when the cut is released. */
-export class CutTrail {
-  readonly group = new THREE.Group();
-  private core: THREE.Mesh;
-  private glow: THREE.Mesh;
-  private fade = 0;
-  private flare = 0;
-  private coreMat: THREE.MeshBasicMaterial;
-  private glowMat: THREE.MeshBasicMaterial;
-  private tint = new THREE.Color('#b48cff');
-
-  constructor() {
-    this.coreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 4.6, 6), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
-    this.glowMat = new THREE.MeshBasicMaterial({ color: this.tint.clone().multiplyScalar(1.6), transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
-    this.core = new THREE.Mesh(new THREE.BufferGeometry(), this.coreMat);
-    this.glow = new THREE.Mesh(new THREE.BufferGeometry(), this.glowMat);
-    this.core.renderOrder = 20;
-    this.glow.renderOrder = 19;
-    this.group.add(this.glow, this.core);
-    this.group.visible = false;
-  }
-
-  setPoints(points: THREE.Vector3[]) {
-    if (points.length < 2) {
-      this.group.visible = false;
-      return;
-    }
-    const pts = points.length === 2 ? [points[0], points[0].clone().lerp(points[1], 0.5), points[1]] : points;
-    const curve = new THREE.CatmullRomCurve3(pts);
-    const segs = Math.min(96, pts.length * 3);
-    this.core.geometry.dispose();
-    this.glow.geometry.dispose();
-    this.core.geometry = new THREE.TubeGeometry(curve, segs, 0.018, 6, false);
-    this.glow.geometry = new THREE.TubeGeometry(curve, segs, 0.075, 8, false);
-    this.group.visible = true;
-    this.fade = 0;
-    this.flare = 0;
-    this.coreMat.opacity = 1;
-    this.glowMat.opacity = 0.45;
-    this.group.scale.setScalar(1);
-  }
-
-  release() {
-    this.fade = 0.45;
-    this.flare = 1;
-  }
-
-  hide() {
-    this.group.visible = false;
-    this.fade = 0;
-  }
-
-  update(dt: number) {
-    if (this.fade > 0) {
-      this.fade -= dt;
-      this.flare = Math.max(0, this.flare - dt * 5);
-      const t = Math.max(0, this.fade / 0.45);
-      this.coreMat.opacity = t;
-      this.glowMat.opacity = Math.min(1, 0.45 * t + this.flare * 0.8);
-      this.coreMat.color.setRGB(5 + this.flare * 10, 4.6 + this.flare * 9, 6 + this.flare * 10);
-      if (this.fade <= 0) this.group.visible = false;
-    }
-  }
-}
-
 export interface Fireball {
   mesh: THREE.Group;
   vel: THREE.Vector3;
@@ -370,54 +305,6 @@ export class Shockwave {
     const t = Math.min(1, this.age / this.life);
     this.mat.uniforms.uT.value = 1 - Math.pow(1 - t, 2.2);
     return t < 1;
-  }
-  dispose() {
-    this.mesh.geometry.dispose();
-    this.mat.dispose();
-  }
-}
-
-/** Cone of frost: a crystalline, noisy ring that travels and widens. */
-export class FrostWave {
-  mesh: THREE.Mesh;
-  age = 0;
-  private mat: THREE.ShaderMaterial;
-  constructor(public origin: THREE.Vector3, public dir: THREE.Vector3, public range: number, public angle: number) {
-    this.mat = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      uniforms: { uFade: { value: 1 }, uTime: { value: 0 } },
-      vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-      fragmentShader: /* glsl */ `
-        uniform float uFade, uTime; varying vec2 vUv;
-        float h(float x) { return fract(sin(x * 91.7) * 4375.85); }
-        void main() {
-          vec2 c = vUv - 0.5;
-          float r = length(c) * 2.0;
-          float a = atan(c.y, c.x);
-          float spikes = 0.82 + 0.12 * h(floor(a * 9.0 + 40.0)) + 0.05 * sin(a * 31.0 + uTime * 4.0);
-          float ring = smoothstep(spikes - 0.22, spikes, r) * smoothstep(spikes + 0.05, spikes, r);
-          float inner = smoothstep(spikes, 0.2, r) * 0.035;
-          vec3 col = mix(vec3(0.4, 0.9, 1.6), vec3(1.4, 1.9, 2.3), ring);
-          gl_FragColor = vec4(col, (ring * 0.75 + inner) * uFade);
-        }`,
-    });
-    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.mat);
-    this.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
-    this.mesh.renderOrder = 6;
-  }
-  /** Returns the current front distance; the wave dies when it passes its range. */
-  update(dt: number): number {
-    this.age += dt;
-    const d = this.age * 38;
-    this.mesh.position.copy(this.origin).addScaledVector(this.dir, d);
-    const r = Math.max(0.3, Math.tan(this.angle) * d);
-    this.mesh.scale.setScalar(r);
-    this.mat.uniforms.uFade.value = Math.max(0, 1 - d / this.range) * THREE.MathUtils.smoothstep(d, 1.5, 7);
-    this.mat.uniforms.uTime.value = this.age;
-    return d;
   }
   dispose() {
     this.mesh.geometry.dispose();

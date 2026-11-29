@@ -39,7 +39,7 @@ export function planDash(eye: THREE.Vector3, dir: THREE.Vector3, obstacle: numbe
     target = i;
   }
   const flat = Math.hypot(dir.x, dir.z);
-  const stop = target >= 0 ? best - monsters[target].radius - 2.6 : Math.min(DASH_RANGE, obstacle - 1.5);
+  const stop = target >= 0 ? best - monsters[target].radius * 1.5 - 3 : Math.min(DASH_RANGE, obstacle - 1.5);
   return { distance: Math.max(0, Math.min(DASH_RANGE, stop)) * flat, target };
 }
 
@@ -122,8 +122,6 @@ export class StormEdge implements Spell {
     if (!p) return;
     p.t -= dt;
     // Sparks peel off the caster during the dash.
-    // Well ahead of the eye: a glowing point this close would fill the view.
-    ctx.fx.sparks.emit({ count: 3, pos: ctx.aim.eye.clone().addScaledVector(p.dir, 5), spread: 3, vel: p.dir.clone().multiplyScalar(-14), color: '#ffffff', color2: GOLD, intensity: 3, size: 0.05, life: 0.3, speed: 2 });
     ctx.light(ctx.aim.origin, GOLD, 9, 20);
     if (p.t > 0) return;
     this.pending = null;
@@ -163,10 +161,6 @@ export class StormEdge implements Spell {
       const touched = new Set<number>();
       for (const piece of [...d.pieces.values()]) {
         if (piece.dieAt < Infinity || piece.mesh.position.distanceTo(at) > 2.6 + piece.radius) continue;
-        if (piece.frozen) {
-          ctx.shatterPiece(piece, at);
-          continue;
-        }
         touched.add(piece.building);
         d.makeDynamic(piece);
         const k = 7 * piece.body.mass();

@@ -2,25 +2,23 @@
 // only through SpellContext, so spells can be added without touching the game loop.
 
 import type * as THREE from 'three';
-import type { Destructibles, Piece } from '../destructibles';
+import type { Destructibles } from '../destructibles';
 import type { Particles } from '../effects';
 import type { PostFX } from '../post';
 import type { Sfx } from '../audio';
 import type { GestureLabel } from '../../tracking/gestures';
 import type { VolumeFx } from '../volume';
-import type { IceShards } from '../shards';
 import type { Bolts } from '../bolts';
 import type { MoodId } from '../reaction';
 
-export type SpellId = 'cleave' | 'fireball' | 'freeze' | 'meteor' | 'singularity' | 'tornado' | 'growth' | 'vortex' | 'storm' | 'sunlance' | 'star';
+export type SpellId = 'fireball' | 'meteor' | 'singularity' | 'tornado' | 'vortex' | 'storm' | 'sunlance' | 'star';
 
 /**
  * How a spell is cast.
- *  stroke:  draw a line (pinch and drag, or mouse drag), release to cast.
  *  instant: one push of the palm, or one click.
- *  charge:  hold (fist, or mouse button) to charge, open the hand / let go to release.
+ *  charge:  hold (fist, both hands, or the mouse button) to charge, let go to release.
  */
-export type CastStyle = 'stroke' | 'instant' | 'charge';
+export type CastStyle = 'instant' | 'charge';
 
 /** Where a cast is aimed. Built by the game from the mouse or the tracked hand. */
 export interface Aim {
@@ -36,17 +34,14 @@ export interface Aim {
   ground: THREE.Vector3;
 }
 
-export type DamageKind = 'cut' | 'fire' | 'frost' | 'arcane' | 'nature';
+export type DamageKind = 'fire' | 'arcane';
 
 /** What spells may do to a monster. */
 export interface SpellTarget {
   readonly pos: THREE.Vector3;
   readonly radius: number;
   readonly alive: boolean;
-  frozen: number;
   damage(amount: number, kind: DamageKind, from?: THREE.Vector3, knockback?: number): void;
-  freeze(seconds: number): void;
-  slow(seconds: number): void;
   /** Adds velocity (pulls, updrafts). Heavy monsters resist. */
   push(dv: THREE.Vector3): void;
 }
@@ -70,8 +65,6 @@ export interface DebrisApi {
 
 export interface GrassApi {
   burn(x: number, z: number, radius: number, amount?: number): void;
-  freeze(x: number, z: number, radius: number, amount?: number): void;
-  grow(x: number, z: number, radius: number): void;
 }
 
 export interface SpellContext {
@@ -82,8 +75,6 @@ export interface SpellContext {
   fx: SpellParticles;
   /** Solid fire, smoke and mist (see volume.ts). */
   vol: VolumeFx;
-  /** Standing ice crystals. */
-  shards: IceShards;
   /** Lightning. */
   bolts: Bolts;
   destructibles: Destructibles;
@@ -101,6 +92,8 @@ export interface SpellContext {
   mood(id: MoodId, weight: number, at?: THREE.Vector3): void;
   /** Asks for one of the pooled fire lights this frame. */
   light(pos: THREE.Vector3, color: THREE.ColorRepresentation, intensity: number, distance: number): void;
+  /** Tips the view up by `radians` while asked every frame (looks only: the aim stays put). Eases back by itself. */
+  viewLift(radians: number): void;
   /** Widens the view for a moment (speed): 1 = a hard kick. Eases back by itself. */
   fovKick(amount: number): void;
   /** A big hit at `at`: flash, radial blur and colour split, scaled by size and distance. */
@@ -123,8 +116,6 @@ export interface SpellContext {
   handsTogether: boolean;
   /** Camera-local palm points of the bare hands on show (none while the staff is out). */
   palms: THREE.Vector3[];
-  /** Breaks a frozen building piece into shards with effects. */
-  shatterPiece(p: Piece, from: THREE.Vector3): void;
   /** Direction from the eye through a screen point (NDC). */
   rayDir(ndc: THREE.Vector2): THREE.Vector3;
 }
@@ -155,12 +146,6 @@ export interface Spell {
   chargeCancel?(ctx: SpellContext): void;
   /** Instant and charge spells. `power` is 0..1 (1 for instant spells). */
   cast?(ctx: SpellContext, aim: Aim, power: number): void;
-  /** Stroke spells: screen-space line drawn by the hand or the mouse. */
-  strokeBegin?(ctx: SpellContext, ndc: THREE.Vector2): void;
-  strokeMove?(ctx: SpellContext, ndc: THREE.Vector2): void;
-  strokeEnd?(ctx: SpellContext): boolean;
-  strokeCancel?(ctx: SpellContext): void;
-  readonly stroking?: boolean;
   update(ctx: SpellContext, dt: number): void;
   /** Removes everything in flight (R key, respawn). */
   reset(ctx: SpellContext): void;

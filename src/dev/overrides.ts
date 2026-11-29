@@ -15,19 +15,14 @@ export interface SoundSlot {
 
 /** Every sound a spell makes that can be swapped, in spell-bar order. */
 export const SOUND_SLOTS: SoundSlot[] = [
-  { id: 'cleave.ready', spell: 'cleave', label: 'Blade drawn' },
-  { id: 'cleave.cast', spell: 'cleave', label: 'Cut' },
   { id: 'fireball.cast', spell: 'fireball', label: 'Throw' },
   { id: 'fireball.impact', spell: 'fireball', label: 'Explosion' },
-  { id: 'freeze.cast', spell: 'freeze', label: 'Frost wave' },
-  { id: 'freeze.impact', spell: 'freeze', label: 'Ice shatters' },
   { id: 'meteor.charge', spell: 'meteor', label: 'Circles open' },
   { id: 'meteor.cast', spell: 'meteor', label: 'Fall' },
   { id: 'meteor.impact', spell: 'meteor', label: 'Impact' },
   { id: 'singularity.cast', spell: 'singularity', label: 'Hum while it feeds (loop)' },
   { id: 'singularity.impact', spell: 'singularity', label: 'Collapse' },
   { id: 'tornado.cast', spell: 'tornado', label: 'Wind (loop)' },
-  { id: 'growth.cast', spell: 'growth', label: 'Bloom' },
   { id: 'vortex.charge', spell: 'vortex', label: 'Winding up (loop)' },
   { id: 'vortex.cast', spell: 'vortex', label: 'Throw' },
   { id: 'vortex.impact', spell: 'vortex', label: 'Burst' },
