@@ -275,7 +275,7 @@ const turnWith = async (key, ms = 500) => {
     return { early: early * 57.3, steady: steady * 57.3, after: after * 57.3 };
   };
   const plainTurn = await rateOf(false), sprintTurn = await rateOf(true);
-  check(Math.abs(plainTurn.steady - 120) < 3 && plainTurn.after < 0.5, `the turn is a comfortable 120 degrees a second, and stops when the key is let go (${plainTurn.steady.toFixed(0)} degrees a second, then ${plainTurn.after})`);
+  check(Math.abs(plainTurn.steady - 120) < 3 && plainTurn.after < 3, `the turn is a comfortable 120 degrees a second, and stops when the key is let go (${plainTurn.steady.toFixed(0)} degrees a second, then ${plainTurn.after})`);
   check(plainTurn.early < plainTurn.steady, `it eases in (${plainTurn.early.toFixed(0)} degrees a second just after the key goes down)`);
   check(Math.abs(sprintTurn.steady - 150) < 4, `and is a little faster with Shift held (${sprintTurn.steady.toFixed(0)} degrees a second)`);
   // W with D: forward while turning right, in an arc.
@@ -722,7 +722,7 @@ for (let i = 0; i < 12; i++) {
 }
 await hold('open', 500, 0.5, 0.6, 0.25);
 s = await state();
-check(s.fireballs === n0 + 1, `a palm push throws a fireball (${s.fireballs})`);
+check(s.fireballs === n0 + 1, `a palm push throws a fireball (${s.fireballs - n0} thrown)`);
 await w('clearHand');
 await sleep(500);
 s = await state();

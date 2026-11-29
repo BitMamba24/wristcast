@@ -41,8 +41,10 @@ export class OneEuro {
  *         10 Hz (some 16 ms behind); a hand held still gets 1.3 Hz and does not shiver.
  *  world: metres round the palm. Fingers curl at a few tenths of a metre a second, so beta
  *         is large: 0.3 m/s gets about 18 Hz (9 ms behind) where the old setting gave under 2.
+ * steady: the old, slow setting. Gesture recognition, the palm push and the aim keep it: they
+ *         need a hand that does not flicker, not one that is quick.
  */
-export const HAND_FILTER = { image: [1.3, 9], world: [1.6, 55] } as const;
+export const HAND_FILTER = { image: [1.3, 9], world: [1.6, 55], steady: [1.4, 0.9] } as const;
 
 export interface P3 {
   x: number;

@@ -230,6 +230,11 @@ export class Game implements SpellContext {
   private push = new PushDetector();
   private imgFilter = new OneEuroPoints(21, HAND_FILTER.image[0], HAND_FILTER.image[1]);
   private worldFilter = new OneEuroPoints(21, HAND_FILTER.world[0], HAND_FILTER.world[1]);
+  // Gestures, the palm push and the aim read a steadier copy of the hand than the one that
+  // is drawn: a quick filter keeps the drawn hand on the real one, but lets through wobble
+  // that would make a held gesture flicker.
+  private imgSteady = new OneEuroPoints(21, HAND_FILTER.steady[0], HAND_FILTER.steady[1]);
+  private worldSteady = new OneEuroPoints(21, HAND_FILTER.steady[0], HAND_FILTER.steady[1]);
   private img2Filter = new OneEuroPoints(21, HAND_FILTER.image[0], HAND_FILTER.image[1]);
   private world2Filter = new OneEuroPoints(21, HAND_FILTER.world[0], HAND_FILTER.world[1]);
   private lastHandTime = 0;
@@ -710,9 +715,10 @@ export class Game implements SpellContext {
       this.lastHandTime = frame.time;
       const img = this.imgFilter.filter(frame.image, fdt);
       const world = this.worldFilter.filter(frame.world, fdt);
-      state = this.recognizer.update(world, now);
+      const imgSteady = this.imgSteady.filter(frame.image, fdt);
+      state = this.recognizer.update(this.worldSteady.filter(frame.world, fdt), now);
       // The reticle follows the hand; the hand is drawn just below it.
-      const target = handAimNdc(img);
+      const target = handAimNdc(imgSteady);
       this.aimSmooth.update(target.x, target.y, fdt);
       this.aimNdc.set(this.aimSmooth.x, this.aimSmooth.y);
       // Bare-hand spells show the player's own hand where it really is in the picture, at the
@@ -747,13 +753,15 @@ export class Game implements SpellContext {
         this.img2Filter.reset();
         this.world2Filter.reset();
       }
-      this.applyGesture(state, img, now);
+      this.applyGesture(state, imgSteady, now);
     } else {
       this.lastHandTime = now;
       state = this.recognizer.update(null, now);
       if (!state.lost) {
         this.imgFilter.reset();
         this.worldFilter.reset();
+        this.imgSteady.reset();
+        this.worldSteady.reset();
         this.aimSmooth.reset();
         this.hand.hide();
         this.push.reset();
