@@ -1,4 +1,4 @@
-// Gathering Star: hold, and motes of light stream in from all over the valley for four
+// Spirit Bomb: hold, and motes of light stream in from all over the valley for four
 // seconds into a growing sphere that hangs above and ahead of the caster. Let go and it is
 // thrown at the reticle: the biggest blast in the game. It then needs a long rest.
 
@@ -93,7 +93,7 @@ interface Flight {
 
 export class GatheringStar implements Spell {
   readonly id = 'star';
-  readonly name = 'Gathering Star';
+  readonly name = 'Spirit Bomb';
   readonly color = '#ffb0e0';
   readonly color2 = '#fff4c8';
   readonly gesture = 'pinkySide';

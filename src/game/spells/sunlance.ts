@@ -1,4 +1,4 @@
-// Sunlance: gather light between the palms (two hands held together, or a fist, or the
+// Kamehameha: gather light between the palms (two hands held together, or a fist, or the
 // mouse held down), then let it go as a thick beam along the aim for about two seconds.
 // The beam follows the reticle while it burns: it scorches a line across the ground,
 // drives monsters back and knocks walls apart.
@@ -55,7 +55,7 @@ const BEAM_FRAG = /* glsl */ `
 
 export class Sunlance implements Spell {
   readonly id = 'sunlance';
-  readonly name = 'Sunlance';
+  readonly name = 'Kamehameha';
   readonly color = '#ffdf8a';
   readonly color2 = '#ffffff';
   readonly gesture = 'rockSide';
