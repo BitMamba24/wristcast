@@ -7,6 +7,9 @@ import type { Particles } from '../effects';
 import type { PostFX } from '../post';
 import type { Sfx } from '../audio';
 import type { GestureLabel } from '../../tracking/gestures';
+import type { VolumeFx } from '../volume';
+import type { IceShards } from '../shards';
+import type { MoodId } from '../reaction';
 
 export type SpellId = 'cleave' | 'fireball' | 'freeze' | 'meteor' | 'singularity' | 'tornado' | 'growth';
 
@@ -76,13 +79,27 @@ export interface SpellContext {
   time: number;
   frameNo: number;
   fx: SpellParticles;
+  /** Solid fire, smoke and mist (see volume.ts). */
+  vol: VolumeFx;
+  /** Standing ice crystals. */
+  shards: IceShards;
   destructibles: Destructibles;
   post: PostFX;
   sfx: Sfx;
   /** The one shared spell light (lights are never added at run time). */
   flash: THREE.PointLight;
   groundHeight(x: number, z: number): number;
-  addShake(amount: number): void;
+  /**
+   * Shakes the camera. With `at`, the shake falls off with the distance from the player
+   * out to `reach` metres (default 70); without it, it is felt in full.
+   */
+  addShake(amount: number, at?: THREE.Vector3, reach?: number): void;
+  /** Asks for a screen mood this frame (0..1); it eases in, and out once nobody asks. */
+  mood(id: MoodId, weight: number, at?: THREE.Vector3): void;
+  /** Asks for one of the pooled fire lights this frame. */
+  light(pos: THREE.Vector3, color: THREE.ColorRepresentation, intensity: number, distance: number): void;
+  /** A big hit at `at`: flash, radial blur and colour split, scaled by size and distance. */
+  impact(at: THREE.Vector3, size: number, flash?: [number, number, number]): void;
   /** Counters the HUD and the tests read. */
   stats: Record<string, number>;
   monsters: SpellTarget[];

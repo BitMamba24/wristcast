@@ -7,6 +7,12 @@ import { Destructibles, type Piece } from './destructibles';
 import { buildVillage } from './village';
 import { buildEnvironment, type Environment } from './environment';
 import { Particles } from './effects';
+import { VolumeFx } from './volume';
+import { IceShards } from './shards';
+import { FireLights } from './lights';
+import { GrassFires } from './fires';
+import { MoodMixer, shakeAt, type MoodId } from './reaction';
+import { SUN_DIR } from './environment';
 import { createSpells, DwellSelector, type Aim, type Spell, type SpellContext, type SpellId, type SpellTarget } from './spells';
 import { clearBlasts, updateBlasts } from './spells/explosion';
 import { PostFX } from './post';
@@ -113,13 +119,22 @@ export class Game implements SpellContext {
     leaves: new Particles(700, true, 'glow'),
     dark: new Particles(700, false, 'glow', 0.85),
   };
+  readonly vol = new VolumeFx(1500);
+  readonly shards = new IceShards(320);
+  readonly fireLights = new FireLights();
+  readonly fires = new GrassFires();
+  readonly moods = new MoodMixer();
   readonly spells: Spell[] = createSpells();
   post!: PostFX;
   player!: Player;
   monsterMgr!: Monsters;
   debris!: Debris;
   grass = {
-    burn: (x: number, z: number, r: number, amount?: number) => this.env.grassState.burn(x, z, r, amount),
+    burn: (x: number, z: number, r: number, amount?: number) => {
+      this.env.grassState.burn(x, z, r, amount);
+      // Fresh, strong burns catch fire; the flames follow the heat in the grass map.
+      if ((amount ?? 1) > 0.5 && r >= 1.2) this.fires.note(x, z, r);
+    },
     freeze: (x: number, z: number, r: number, amount?: number) => this.env.grassState.freeze(x, z, r, amount),
     grow: (x: number, z: number, r: number) => this.env.grassState.grow(x, z, r),
   };
@@ -218,7 +233,7 @@ export class Game implements SpellContext {
     this.destructibles.addTerrain(rapierHeights(this.env.world), GRID - 1, WORLD_SIZE, this.env.obstacles);
     this.debris = new Debris(this.destructibles.world);
     this.player = new Player(this.destructibles.world, (x, z) => this.env.world.height(x, z));
-    this.scene.add(this.destructibles.group, this.debris.mesh, ...this.particleSystems().map((p) => p.points), this.flash, this.marker.mesh);
+    this.scene.add(this.destructibles.group, this.debris.mesh, ...this.particleSystems().map((p) => p.points), this.flash, ...this.fireLights.lights, this.vol.mesh, this.shards.mesh, this.marker.mesh);
     this.post = new PostFX(this.renderer, this.scene, this.camera, this.qualitySettings);
     if (new URLSearchParams(location.search).has('dof')) void this.post.enableDof(30);
     this.destructibles.onRemove = (p) => {
@@ -282,6 +297,10 @@ export class Game implements SpellContext {
     if (frozen) frozen.mesh.material = this.destructibles.frozenMaterial;
     this.debris.spawn(at, new THREE.Vector3(), 0.3, '#888888', 0.1);
     this.debris.render(1);
+    this.vol.emit({ pos: at, size: 1, life: 1, heat: 1 });
+    this.vol.update(0, 0, this.camera, SUN_DIR, null);
+    this.shards.spawn(at, new THREE.Vector3(0, 1, 0), 1, 1);
+    this.shards.update(0.01, this.camera, SUN_DIR, null);
     this.renderer.compile(this.scene, this.camera);
     this.post.render(0, 0);
     if (frozen && keep) frozen.mesh.material = keep;
@@ -289,6 +308,8 @@ export class Game implements SpellContext {
     for (const b of beasts) b.dispose();
     for (const sp of this.spells) sp.reset(this);
     this.debris.clear();
+    this.vol.clear();
+    this.shards.clear();
     this.marker.mesh.visible = false;
     for (const k of STAT_KEYS) this.stats[k] = 0;
   }
@@ -328,6 +349,9 @@ export class Game implements SpellContext {
     this.post.apply(s);
     this.env.setQuality(s);
     for (const ps of this.particleSystems()) ps.budget = s.particles;
+    this.vol.budget = s.volume;
+    this.vol.setFine(s.fancyGrade);
+    this.shards.budget = Math.max(0.5, s.volume);
     this.debris.limit = Math.round(DEBRIS_MAX * (s.particles >= 1 ? 1 : s.particles >= 0.8 ? 0.7 : 0.45));
     this.resize();
   }
@@ -405,6 +429,13 @@ export class Game implements SpellContext {
     for (const sp of this.spells) sp.reset(this);
     clearBlasts(this);
     for (const ps of this.particleSystems()) ps.clear();
+    this.vol.clear();
+    this.shards.clear();
+    this.fires.clear();
+    this.fireLights.off();
+    this.moods.reset();
+    this.post.calm();
+    this.shake = 0;
     this.debris.clear();
     this.env.grassState.clear();
     this.monsterMgr.reset();
@@ -439,11 +470,18 @@ export class Game implements SpellContext {
     this.camera.position.y -= this.deadTilt * 1.1;
     this.camera.rotation.set(pl.view.pitch, pl.view.yaw, this.deadTilt * 0.6);
     if (this.shake > 0) {
-      this.shake = Math.max(0, this.shake - dt * 1.8);
-      const s = this.shake * this.shake * 0.25;
-      this.camera.position.x += (Math.random() - 0.5) * s;
-      this.camera.position.y += (Math.random() - 0.5) * s;
-      this.camera.rotation.z += (Math.random() - 0.5) * s * 0.06;
+      this.shake = Math.max(0, this.shake - dt * (0.9 + this.shake * 1.1));
+      // Trauma squared, driven by a few fast sines: a shudder with weight, not white noise.
+      const s = this.shake * this.shake;
+      const t = this.time;
+      const nx = Math.sin(t * 61.3) * 0.6 + Math.sin(t * 37.1 + 1.7) * 0.4;
+      const ny = Math.sin(t * 53.7 + 0.6) * 0.6 + Math.sin(t * 29.9 + 4.1) * 0.4;
+      const nr = Math.sin(t * 47.3 + 2.2) * 0.6 + Math.sin(t * 23.3 + 0.3) * 0.4;
+      this.camera.position.x += nx * s * 0.2;
+      this.camera.position.y += ny * s * 0.24;
+      this.camera.rotation.x += ny * s * 0.022;
+      this.camera.rotation.y += nx * s * 0.016;
+      this.camera.rotation.z += nr * s * 0.03;
     }
     this.camera.updateMatrixWorld();
   }
@@ -515,7 +553,13 @@ export class Game implements SpellContext {
     this.marker.update(dt, this.time, showMarker ? this.aim.ground : null, radius ?? 1, spell.color, this.charging ? this.charge : 0, (x, z) => this.groundHeight(x, z));
 
     for (const ps of this.particleSystems()) ps.update(dt);
-    this.flash.intensity = Math.max(0, this.flash.intensity - dt * 220);
+    this.flash.intensity = Math.max(0, this.flash.intensity - dt * (60 + this.flash.intensity * 4));
+    this.fires.update(dt, this.fireDeps, this.camera.position);
+    this.fireLights.update(dt, this.camera.position);
+    this.updateMood(dt);
+    const fog = this.scene.fog as THREE.FogExp2 | null;
+    this.vol.update(dt, this.time, this.camera, SUN_DIR, fog, 1 - 0.35 * this.storm);
+    this.shards.update(dt, this.camera, SUN_DIR, fog);
     const f = forward(pl.view);
     this.env.update(this.time, dt, this.camera, new THREE.Vector3(pl.pos.x + f.x * 16, pl.pos.y, pl.pos.z + f.z * 16));
     sharedUniforms.uTime.value = this.time;
@@ -787,9 +831,57 @@ export class Game implements SpellContext {
 
   // ---------------------------------------------------------------- shared spell helpers
 
-  addShake(amount: number) {
-    this.shake = Math.min(1, this.shake + amount);
+  addShake(amount: number, at?: THREE.Vector3, reach = 70) {
+    const a = at ? shakeAt(amount, at.distanceTo(this.player.pos), reach) : amount;
+    this.shake = Math.min(1, this.shake + a);
   }
+
+  mood(id: MoodId, weight: number, at?: THREE.Vector3) {
+    this.moods.set(id, weight, at);
+  }
+
+  light(pos: THREE.Vector3, color: THREE.ColorRepresentation, intensity: number, distance: number) {
+    this.fireLights.request(pos, color, intensity, distance);
+  }
+
+  private ndcTmp = new THREE.Vector3();
+  /** Where a world point is on screen (uv), and how much of it is in view (0..1). */
+  private uvOf(p: { x: number; y: number; z: number }) {
+    const v = this.ndcTmp.set(p.x, p.y, p.z).applyMatrix4(this.camera.matrixWorldInverse);
+    const front = v.z < -0.5;
+    v.applyMatrix4(this.camera.projectionMatrix);
+    const off = Math.max(Math.abs(v.x), Math.abs(v.y));
+    return { u: v.x * 0.5 + 0.5, v: v.y * 0.5 + 0.5, strength: front ? 1 - THREE.MathUtils.smoothstep(off, 1.0, 1.6) : 0 };
+  }
+
+  impact(at: THREE.Vector3, size: number, flash: [number, number, number] = [1, 0.55, 0.2]) {
+    const dist = at.distanceTo(this.camera.position);
+    // Full strength inside a few blast sizes, fading out by about fifteen.
+    const k = Math.min(1, size) * shakeAt(1, dist, 30 + size * 90);
+    if (k <= 0.01) return;
+    const s = this.uvOf(at);
+    this.post.kick(0.5 * k);
+    this.post.punch(0.95 * k * (0.35 + 0.65 * s.strength), s.u, s.v);
+    this.post.flashColor(flash[0] * 0.22 * k, flash[1] * 0.22 * k, flash[2] * 0.22 * k);
+  }
+
+  /** Spell weather this frame (0..1), read by the smoke shading. */
+  storm = 0;
+  private updateMood(dt: number) {
+    this.moods.update(dt);
+    const g = this.moods.grade();
+    this.storm = g.storm;
+    this.env.setStorm(g.storm, g.stormTint[0], g.stormTint[1], g.stormTint[2]);
+    const f = this.moods.focus();
+    this.post.setGrade(g, f ? this.uvOf(f) : null);
+  }
+
+  private fireDeps = {
+    stateAt: (x: number, z: number) => this.env.grassState.at(x, z),
+    groundHeight: (x: number, z: number) => this.groundHeight(x, z),
+    vol: this.vol,
+    light: (pos: THREE.Vector3, color: THREE.ColorRepresentation, intensity: number, distance: number) => this.light(pos, color, intensity, distance),
+  };
 
   groundHeight(x: number, z: number) {
     return this.env.world.height(x, z);

@@ -435,6 +435,7 @@ window.__wristcast = {
     wave: game.monsterMgr.wave,
     grassArea: game.env.grassState.areas(),
     debris: game.debris.active,
+    vfx: { puffs: game.vol.alive, shards: game.shards.active, fires: game.fires.count, mood: round(game.moods.total(), 1000), storm: round(game.storm, 1000), lights: game.fireLights.lights.filter((l) => l.intensity > 0.05).length },
     lod: game.env.lodCounts(),
     trees: game.env.treeCount,
     errors: game.errors.slice(),

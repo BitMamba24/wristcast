@@ -22,6 +22,11 @@ describe('quality tiers', () => {
     expect(lo.grass).toBeLessThan(hi.grass);
     expect(lo.pixelRatio).toBeLessThanOrEqual(hi.pixelRatio);
     expect(lo.msaa).toBe(0);
+    // Solid fire and smoke: fewer puffs on each lower tier, never none.
+    const med = settingsFor('medium', 2);
+    expect(lo.volume).toBeLessThan(med.volume);
+    expect(med.volume).toBeLessThan(hi.volume);
+    expect(lo.volume).toBeGreaterThan(0.2);
   });
 
   it('renders lighter while the webcam tracker shares the GPU', () => {

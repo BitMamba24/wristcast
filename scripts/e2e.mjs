@@ -262,6 +262,8 @@ const castNow = async (style) => {
   }
   await sleep(250);
 };
+/** What each spell should put on screen besides sparks. */
+const VFX = { fireball: 'fire', freeze: 'ice', meteor: 'fire', singularity: 'dark matter', tornado: 'fire' };
 const SPELLS = [
   ['cleave', 'stroke', 'cuts'], ['fireball', 'instant', 'fireballs'], ['freeze', 'charge', 'freezes'], ['meteor', 'charge', 'meteors'],
   ['singularity', 'charge', 'singularities'], ['tornado', 'instant', 'tornadoes'], ['growth', 'charge', 'growths'],
@@ -286,6 +288,17 @@ for (let i = 0; i < SPELLS.length; i++) {
   s = await state();
   check(s.spell === id && s[stat] === before + 2, `${id}: key ${i + 1} selects it, casts left and right (${stat} +${s[stat] - before})`);
   check(aimSide(left) < -2 && aimSide(right) > 2 && left.player.yaw > right.player.yaw, `${id}: aims where the mouse points (left ${aimSide(left).toFixed(1)} m, right ${aimSide(right).toFixed(1)} m)`);
+  // The effects: every spell must run its solid fire / ice / screen mood without an error.
+  const fx = await until((st) => st.vfx.puffs + st.vfx.shards > 0 || !VFX[id], 2500);
+  if (VFX[id]) {
+    check(fx.vfx.puffs + fx.vfx.shards > 0, `${id}: solid ${VFX[id]} is drawn (${fx.vfx.puffs} puffs, ${fx.vfx.shards} crystals)`);
+  }
+  if (VFX[id] && id !== 'fireball') {
+    // A lone fireball only warms the picture for a moment; the big spells hold a mood.
+    const mood = await until((st) => st.vfx.mood > 0.2, 3000, 50);
+    check(mood.vfx.mood > 0.2, `${id}: the screen answers (mood ${mood.vfx.mood}, storm ${mood.vfx.storm})`);
+  }
+  check(errors.length === 0 && fx.errors.length === 0, `${id}: no console or game errors after casting (${errors.length + fx.errors.length})`);
   if (id === 'tornado') {
     await sleep(1200);
     await shot('06-tornado.jpg');
@@ -306,6 +319,9 @@ await w('clearMonsters');
 await w('god', true);
 s = await state();
 check(castsSoFar === 14 && s.tornadoes === 0 && s.grassArea.burnt === 0, 'R ends spells in flight and restores the grass');
+await sleep(120);
+s = await state();
+check(s.vfx.puffs === 0 && s.vfx.shards === 0 && s.vfx.fires === 0 && s.vfx.mood === 0 && s.vfx.storm === 0, `R clears smoke, crystals, grass fires and the screen mood (${JSON.stringify(s.vfx)})`);
 await w('teleport', ...SPOT);
 await recenter();
 await page.keyboard.press('Digit2');
@@ -684,6 +700,10 @@ await page.mouse.click(mouse.x, mouse.y);
 s = await until((st) => st.explosions > 0, 4000);
 check(s.explosions > 0, `fireball explodes on Low quality (${s.explosions})`);
 check(s.fps > 0 && s.errors.length === 0, `game loop healthy on Low (${s.fps} fps)`);
+check(s.vfx.puffs > 0, `the blast is solid fire on Low too (${s.vfx.puffs} puffs)`);
+// Left alone, everything a blast leaves burns out and the picture returns to normal.
+s = await until((st) => st.vfx.puffs === 0 && st.vfx.fires === 0 && st.vfx.mood === 0 && st.vfx.lights === 0, 20000);
+check(s.vfx.puffs === 0 && s.vfx.fires === 0 && s.vfx.mood === 0 && s.vfx.lights === 0, `smoke, flames, firelight and mood fade out by themselves (${JSON.stringify(s.vfx)})`);
 await page.reload({ waitUntil: 'load' });
 await page.evaluate(() => window.__wristcast.ready());
 s = await state();

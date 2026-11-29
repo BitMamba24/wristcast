@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { Shockwave } from '../effects';
+import { PALETTE } from '../volume';
 import type { SpellContext } from './types';
 
 export interface BlastOptions {
@@ -13,8 +14,12 @@ export interface BlastOptions {
   force?: number;
   /** Radius of grass burnt (0 = none). */
   burn?: number;
-  /** Visual scale (1 = fireball). */
+  /** Scale of sparks, sound and the shared light (1 = fireball). */
   scale?: number;
+  /** Radius of the ball of fire in metres. Looks only: damage and physics use `radius`. */
+  visual?: number;
+  /** Seconds the smoke column keeps rising afterwards. */
+  linger?: number;
   /** Rock chunks thrown out. */
   ejecta?: number;
   kind?: 'fire' | 'arcane';
@@ -23,6 +28,61 @@ export interface BlastOptions {
 }
 
 const shockwaves: Shockwave[] = [];
+
+/** What a blast leaves behind: light on the ground, a warm sky, a column of smoke. */
+interface Afterglow {
+  at: THREE.Vector3;
+  size: number;
+  t: number;
+  linger: number;
+  arcane: boolean;
+  carry: number;
+}
+const afterglows: Afterglow[] = [];
+const tmpV = new THREE.Vector3();
+
+export interface FireburstOptions {
+  arcane?: boolean;
+  /** Seconds of smoke column afterwards (0 = none). */
+  linger?: number;
+}
+
+/**
+ * A solid ball of fire of radius `size` metres that swells, rolls upward and cools to
+ * smoke, with a skirt of dust racing along the ground. Looks only.
+ */
+export function fireburst(ctx: SpellContext, at: THREE.Vector3, size: number, o: FireburstOptions = {}) {
+  const vol = ctx.vol;
+  const arcane = !!o.arcane;
+  const palette = arcane ? PALETTE.arcane : PALETTE.fire;
+  const smoke = arcane ? '#3a2d58' : '#6b635c';
+  const hot = 1.5;
+  const burn = 0.75 + size * 0.11;
+  const life = 2.4 + size * 0.36;
+  // The ball itself: thrown outward, slowed hard, then lifted by its own heat.
+  vol.emit({ count: 10 + size * 5.2, pos: at, spread: size * 0.5, spreadY: size * 0.35, speed: size * 2.3, vel: tmpV.set(0, size * 0.7, 0), size: size * 0.33, grow: 0.85, life, heat: hot, cool: hot / burn, drag: 2.5, buoyancy: 1.2 + size * 0.22, fadeAt: 0.45, color: smoke, palette });
+  // A hotter heart that outlasts the shell.
+  vol.emit({ count: 4 + size * 1.2, pos: tmpV.set(at.x, at.y + size * 0.25, at.z), spread: size * 0.4, speed: size * 0.8, vel: new THREE.Vector3(0, size * 0.9, 0), size: size * 0.4, grow: 0.5, life: life * 0.8, heat: hot * 1.15, cool: hot / (burn * 1.5), drag: 2.2, buoyancy: 1.6 + size * 0.25, fadeAt: 0.5, color: smoke, palette });
+  if (size > 6) {
+    // Big ones throw a stem straight up that mushrooms over.
+    for (let i = 0; i < 7; i++) {
+      const k = i / 6;
+      vol.emit({ count: 2, pos: tmpV.set(at.x, at.y + size * 0.3 * k, at.z), spread: size * 0.35, vel: new THREE.Vector3(0, size * (1.4 + k * 2.2), 0), speed: size * 0.35, size: size * (0.3 + 0.12 * k), grow: 1.0, life: life * 1.15, heat: hot * 1.1, cool: hot / (burn * (1.2 + k * 0.5)), drag: 1.5, buoyancy: 0.8, fadeAt: 0.5, color: smoke, palette });
+    }
+  }
+  // The skirt along the ground.
+  const gy = ctx.groundHeight(at.x, at.z);
+  if (at.y - gy < size) {
+    const ring = Math.round((10 + size * 1.6) * Math.max(0.4, vol.budget));
+    const off = Math.random() * 6.28;
+    for (let i = 0; i < ring; i++) {
+      const a = off + (i / ring) * Math.PI * 2;
+      const sp = size * (2.1 + Math.random() * 0.9);
+      vol.emit({ count: 1 / Math.max(0.4, vol.budget), pos: tmpV.set(at.x + Math.cos(a) * size * 0.3, gy + size * 0.1, at.z + Math.sin(a) * size * 0.3), vel: new THREE.Vector3(Math.cos(a) * sp, size * 0.12, Math.sin(a) * sp), size: size * 0.2, grow: 1.1, life: 1.6 + size * 0.2, heat: arcane ? 0.55 : 0.42, cool: 0.5, drag: 2.3, buoyancy: 0.5, fadeAt: 0.3, color: arcane ? '#4a3a6a' : '#9a8873', palette });
+    }
+  }
+  afterglows.push({ at: at.clone(), size, t: 0, linger: o.linger ?? 0, arcane, carry: 0 });
+}
 
 export function warmBlast(): THREE.Object3D[] {
   return [new Shockwave(new THREE.Vector3(0, 1, 0)).mesh];
@@ -35,28 +95,23 @@ export function blast(ctx: SpellContext, at: THREE.Vector3, o: BlastOptions = {}
   const arcane = o.kind === 'arcane';
   ctx.stats.explosions++;
   if (o.sound !== false) ctx.sfx.explosion(at, scale);
-  ctx.addShake(0.55 * Math.min(1.6, scale));
+  const visual = o.visual ?? 4.6 * scale;
+  ctx.addShake(0.3 + visual * 0.055, at, 36 + visual * 13);
   ctx.flash.color.set(arcane ? '#b08cff' : '#ffaa55');
-  ctx.flash.position.copy(at).add(new THREE.Vector3(0, 1, 0));
-  ctx.flash.intensity = 30 * scale;
-  ctx.flash.distance = 30 * scale;
-  ctx.post.kick(0.4);
-  if (arcane) ctx.post.flashColor(0.04, 0.02, 0.08);
-  else ctx.post.flashColor(0.07, 0.04, 0.01);
-  const { flames, sparks, smoke, dust } = ctx.fx;
+  ctx.flash.position.copy(at).add(new THREE.Vector3(0, 1 + visual * 0.2, 0));
+  ctx.flash.intensity = 34 * scale;
+  ctx.flash.distance = 14 + visual * 5;
+  ctx.impact(at, visual / 13, arcane ? [0.5, 0.3, 1] : [1, 0.55, 0.2]);
+  const { sparks } = ctx.fx;
   const n = Math.min(2.2, scale);
-  if (arcane) {
-    flames.emit({ count: 26 * n, pos: at, spread: 1.2 * scale, color: '#d9c2ff', color2: '#7a4dff', endColor: '#1a0a3a', intensity: 1.5, size: 1.5 * scale, life: 0.6, speed: 7 * scale, drag: 3.5, grow: 1.4 });
-    sparks.emit({ count: 90 * n, pos: at, spread: 0.6, color: '#ffffff', color2: '#9a6bff', intensity: 3, size: 0.12, life: 1.5, speed: 16 * scale, gravity: 4, drag: 0.8 });
-  } else {
-    flames.emit({ count: 30 * n, pos: at, spread: 1.2 * scale, color: '#ffc867', color2: '#ff7a22', endColor: '#5a1204', intensity: scale > 1.5 ? 0.8 : 1.15, size: 1.5 * scale, life: 0.65, speed: 6.5 * scale, drag: 3.5, grow: 1.4 });
+  if (arcane) sparks.emit({ count: 90 * n, pos: at, spread: 0.6, color: '#ffffff', color2: '#9a6bff', intensity: 3, size: 0.12, life: 1.5, speed: 16 * scale, gravity: 4, drag: 0.8 });
+  else {
     sparks.emit({ count: 50 * n, pos: at, spread: 0.6, color: '#ffe08a', color2: '#ff6a1a', intensity: 1.8, size: 0.3, life: 0.4, speed: 10 * scale, drag: 4 });
-    sparks.emit({ count: 70 * n, pos: at, spread: 0.5, color: '#ffcf6b', color2: '#ff3d00', intensity: 3, size: 0.1, life: 1.8, speed: 13 * scale, gravity: 9, drag: 0.6 });
+    sparks.emit({ count: 70 * n, pos: at, spread: 0.5, color: '#ffcf6b', color2: '#ff3d00', intensity: 3, size: 0.1, life: 1.8 + visual * 0.08, speed: 9 + visual * 1.6, gravity: 9, drag: 0.6 });
   }
-  smoke.emit({ count: 20 * n, pos: at.clone().add(new THREE.Vector3(0, 0.6, 0)), spread: 1.6 * scale, color: '#3a332e', color2: '#6d645b', size: 2.4 * scale, life: 3.2, speed: 2.2 * scale, gravity: -0.9, drag: 1.4, grow: 2.6 });
-  dust.emit({ count: 20 * n, pos: at, spread: 2.2 * scale, color: '#9a8c7c', color2: '#c4b59c', size: 1.8 * scale, life: 2.0, speed: 3.5 * scale, gravity: 1.5, drag: 1.8, grow: 1.8 });
+  fireburst(ctx, at, visual, { arcane, linger: o.linger ?? (arcane ? 0 : 1.5 + visual * 0.5) });
   const gy = ctx.groundHeight(at.x, at.z);
-  const sw = new Shockwave(new THREE.Vector3(at.x, Math.max(at.y - 0.5, gy), at.z), radius * 1.5, arcane ? new THREE.Color(1.4, 0.8, 2.6) : undefined);
+  const sw = new Shockwave(new THREE.Vector3(at.x, Math.max(at.y - 0.5, gy), at.z), Math.max(radius * 1.5, visual * 2.4), arcane ? new THREE.Color(1.4, 0.8, 2.6) : undefined);
   shockwaves.push(sw);
   ctx.scene.add(sw.mesh);
 
@@ -130,6 +185,29 @@ export function blast(ctx: SpellContext, at: THREE.Vector3, o: BlastOptions = {}
 }
 
 export function updateBlasts(ctx: SpellContext, dt: number) {
+  for (let i = afterglows.length - 1; i >= 0; i--) {
+    const g = afterglows[i];
+    g.t += dt;
+    // Firelight on the ground and a warm (or violet) sky that fade as the ball cools.
+    const glow = Math.max(0, 1 - g.t / (1.2 + g.size * 0.2));
+    if (glow > 0) {
+      tmpV.set(g.at.x, g.at.y + g.size * (0.4 + g.t * 0.25), g.at.z);
+      ctx.light(tmpV, g.arcane ? '#a070ff' : '#ff8a35', glow * glow * (18 + g.size * 7), 16 + g.size * 6);
+      if (!g.arcane) ctx.mood('fire', glow * Math.min(1, g.size / 7), g.at);
+    }
+    // The column: dark smoke keeps climbing out of the crater, glowing at the root at first.
+    if (g.t < g.linger) {
+      const k = 1 - g.t / g.linger;
+      g.carry += dt * (1.2 + g.size * 0.36) * (0.4 + 0.6 * k);
+      while (g.carry >= 1) {
+        g.carry -= 1;
+        const a = Math.random() * 6.28, r = Math.random() * g.size * 0.3;
+        tmpV.set(g.at.x + Math.cos(a) * r, g.at.y + g.size * 0.1, g.at.z + Math.sin(a) * r);
+        ctx.vol.emit({ pos: tmpV, size: g.size * (0.16 + 0.1 * Math.random()), grow: 1.9, life: 4.5 + g.size * 0.45, heat: 0.75 * k * k, cool: 0.5, vel: new THREE.Vector3(0.9, 2.2 + g.size * 0.42, 0.4), speed: 0.6, drag: 0.22, buoyancy: 0.25, fadeAt: 0.4, color: '#665e58' });
+      }
+    }
+    if (glow <= 0 && g.t >= g.linger) afterglows.splice(i, 1);
+  }
   for (let i = shockwaves.length - 1; i >= 0; i--) {
     const sw = shockwaves[i];
     if (!sw.update(dt)) {
@@ -146,4 +224,5 @@ export function clearBlasts(ctx: SpellContext) {
     sw.dispose();
   }
   shockwaves.length = 0;
+  afterglows.length = 0;
 }

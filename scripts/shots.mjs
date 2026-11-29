@@ -3,7 +3,9 @@
 // through the test hook (teleport, spawn), then played with real keys and mouse.
 //
 // Usage: node scripts/shots.mjs <url> --out <dir> [--headed] [--dpr 1] [--quality high]
-//          [--only staff,meteor,hole,tornado,grass,monsters,fight,hill,hand]
+//          [--only staff,meteor,hole,tornado,grass,monsters,fight,hill,hand,vfx]
+// `vfx` is the spell-effects review set: every spell at a fixed camera and range, at wind-up,
+// impact and aftermath, timed from the game's own counters so two builds can be compared.
 import { chromium } from 'playwright-core';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,6 +23,7 @@ const headed = args.includes('--headed');
 const dpr = Number(opt('--dpr', '1'));
 mkdirSync(outDir, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const MAX_BYTES = 500 * 1024;
 
 const browser = await chromium.launch({
   headless: !headed,
@@ -44,7 +47,11 @@ const ev = (code) => page.evaluate(code);
 const made = [];
 const shot = async (name, clip) => {
   const path = join(outDir, `${name}.jpg`);
-  await page.screenshot({ path, type: 'jpeg', quality: 86, scale: 'css', ...(clip ? { clip } : {}) });
+  // Every review shot stays under 0.5 MB: step the JPEG quality down until it fits.
+  for (const q of [86, 78, 70, 60, 50]) {
+    await page.screenshot({ path, type: 'jpeg', quality: q, scale: 'css', ...(clip ? { clip } : {}) });
+    if (statSync(path).size <= MAX_BYTES) break;
+  }
   made.push(path);
   return path;
 };
@@ -230,9 +237,146 @@ if (only.includes('hand')) {
   await ev('window.__wristcast.clearHand()');
 }
 
+if (only.includes('vfx')) {
+  // Each spell at medium range over the open meadow, same camera for every build.
+  const aimGround = async (dist, side = 0) => {
+    const p = await ev(`(() => { const g = window.__wristcast.game; const yaw = ${MEADOW[2]}; const fx = -Math.sin(yaw), fz = -Math.cos(yaw); const x = ${MEADOW[0]} + fx * ${dist} - fz * ${side}, z = ${MEADOW[1]} + fz * ${dist} + fx * ${side}; return [x, g.groundHeight(x, z), z]; })()`);
+    // Twice: the first look can be taken while the player is still settling after a teleport.
+    await w('lookAt', ...p);
+    await sleep(250);
+    await w('lookAt', ...p);
+    await sleep(120);
+    return p;
+  };
+  const stat = (k) => ev(`window.__wristcast.state().${k}`);
+  const untilMore = async (k, from, ms = 8000) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      if ((await stat(k)) > from) return true;
+      await sleep(16);
+    }
+    return false;
+  };
+  let n = 0;
+  const pitch = (v) => ev(`window.__wristcast.game.player.view.pitch = ${v}`);
+  // --vfx fireball,frost,meteor,hole,tornado,other limits the set while tuning one spell.
+  const vfxOnly = opt('--vfx', 'fireball,frost,meteor,hole,tornado,other').split(',');
+
+  if (vfxOnly.includes('fireball')) {
+    // Fireball: in flight, impact, aftermath.
+    await scene(...MEADOW);
+    await page.keyboard.press('Digit2');
+    await aimGround(42);
+    n = await stat('explosions');
+    await page.mouse.click(720, 450);
+    await sleep(330);
+    await shot('v01-fireball-flight');
+    await untilMore('explosions', n);
+    await sleep(140);
+    await shot('v02-fireball-impact');
+    await sleep(2600);
+    await shot('v03-fireball-aftermath');
+  }
+
+  if (vfxOnly.includes('frost')) {
+    // Frost: the cone leaving the staff, then what it leaves behind.
+    await scene(...MEADOW);
+    await page.keyboard.press('Digit3');
+    await aimGround(34);
+    for (const [k, d, s] of [['golem', 22, -3], ['wisp', 18, 3], ['shaman', 26, 5]]) await w('spawn', k, d, s);
+    await hold(950);
+    await sleep(430);
+    await shot('v04-frost-wave');
+    await sleep(1500);
+    await shot('v05-frost-aftermath');
+  }
+
+  if (vfxOnly.includes('meteor')) {
+    // Meteor: wind-up, impact, aftermath.
+    await scene(...MEADOW);
+    await page.keyboard.press('Digit4');
+    await aimGround(46);
+    n = await stat('explosions');
+    await hold(1250);
+    await sleep(1250);
+    await pitch(0.34);
+    await sleep(120);
+    await shot('v06-meteor-windup');
+    await pitch(0.1);
+    await untilMore('explosions', n);
+    await sleep(260);
+    await shot('v07-meteor-impact');
+    await sleep(900);
+    await shot('v08-meteor-fireball');
+    await sleep(4200);
+    await shot('v09-meteor-aftermath');
+  }
+
+  if (vfxOnly.includes('hole')) {
+    // Singularity over the meadow with rubble and monsters to eat, then the collapse.
+    await scene(...MEADOW);
+    await page.keyboard.press('Digit5');
+    await aimGround(38);
+    for (const [k, d, s] of [['golem', 34, -7], ['wisp', 36, 0], ['wisp', 40, 4], ['wisp', 38, -4]]) await w('spawn', k, d, s);
+    n = await stat('explosions');
+    await hold(1050);
+    await pitch(0.1);
+    await sleep(2300);
+    await shot('v10-singularity');
+    await untilMore('explosions', n, 9000);
+    await sleep(160);
+    await shot('v11-singularity-collapse');
+  }
+
+  if (vfxOnly.includes('tornado')) {
+    // Fire Tornado on the meadow, looking up at it, then what it leaves.
+    await scene(...MEADOW);
+    await page.keyboard.press('Digit6');
+    await aimGround(40);
+    await page.mouse.click(720, 450);
+    await sleep(3600);
+    await pitch(0.3);
+    await sleep(200);
+    await shot('v12-fire-tornado');
+    await pitch(0.08);
+    await sleep(2600);
+    await shot('v13-fire-tornado-wide');
+
+    // Fire Tornado in the village: carried rubble.
+    await scene(-40, 36, 0.35, 0.1);
+    await page.keyboard.press('Digit6');
+    await w('lookAtBuilding', 'Green cottage', 0.2);
+    await page.mouse.click(720, 450);
+    await sleep(4200);
+    await pitch(0.3);
+    await sleep(250);
+    await shot('v14-fire-tornado-village');
+  }
+
+  if (vfxOnly.includes('other')) {
+    // Growth and Cleave (not fire, shown for completeness).
+    await scene(...MEADOW);
+    await page.keyboard.press('Digit7');
+    await aimGround(20);
+    await hold(900);
+    await sleep(700);
+    await shot('v15-growth');
+    await scene(-6, 62, 0.12, 0.2);
+    await page.keyboard.press('Digit1');
+    const c = await w('lookAtBuilding', 'Green cottage', 0.4);
+    void c;
+    await page.mouse.move(520, 380);
+    await page.mouse.down();
+    await page.mouse.move(920, 520, { steps: 12 });
+    await sleep(60);
+    await shot('v16-cleave');
+    await page.mouse.up();
+  }
+}
+
 for (const p of made) {
   const kb = Math.round(statSync(p).size / 1024);
-  console.log(`${kb > 3000 ? 'TOO BIG ' : ''}${kb} KB  ${p}`);
+  console.log(`${kb > 500 ? 'TOO BIG ' : ''}${kb} KB  ${p}`);
   void readFileSync;
 }
 console.log(errors.length ? `console errors:\n  ${[...new Set(errors)].join('\n  ')}` : 'no console errors');

@@ -13,6 +13,7 @@ interface Ball {
   vel: THREE.Vector3;
   age: number;
   traveled: number;
+  trail: number;
 }
 
 const SPEED = 42;
@@ -44,13 +45,13 @@ export class Fireball implements Spell {
     if (dir.lengthSq() < 4) dir.copy(aim.dir);
     // Only the newest two roar: more overlapping loops is just noise.
     const sound = this.balls.filter((b) => b.sound).length < 2 ? ctx.sfx.fireLoop(aim.origin, 0.7) : null;
-    this.balls.push({ sound, mesh, vel: dir.normalize().multiplyScalar(SPEED), age: 0, traveled: 0 });
+    this.balls.push({ sound, mesh, vel: dir.normalize().multiplyScalar(SPEED), age: 0, traveled: 0, trail: 0 });
     ctx.sfx.fireLaunch(aim.origin);
     ctx.stats.fireballs++;
   }
 
   update(ctx: SpellContext, dt: number) {
-    const { flames, sparks, smoke } = ctx.fx;
+    const { sparks } = ctx.fx;
     // One light for all fire. It rides the newest fireball, then flares at the explosion.
     const f0 = this.balls[this.balls.length - 1];
     if (f0 && ctx.flash.intensity < 8) {
@@ -85,15 +86,20 @@ export class Fireball implements Spell {
       const gp = f.mesh.position;
       if (!at && gp.y < ctx.groundHeight(gp.x, gp.z) + 0.2) at = gp.clone();
       const back = f.vel.clone().multiplyScalar(-0.05);
-      flames.emit({ count: 3, pos: gp, spread: 0.3, color: '#fff0b0', color2: '#ffb347', endColor: '#c2300a', intensity: 2, size: 0.7, life: 0.32, speed: 0.6, vel: back, grow: 0.8 });
+      // A solid tail: one puff of fire per metre flown, cooling to a line of smoke.
+      f.trail += len;
+      while (f.trail >= 1) {
+        f.trail -= 1;
+        ctx.vol.emit({ pos: gp.clone().addScaledVector(dir, -f.trail), spread: 0.25, vel: back, speed: 0.5, size: 0.55, grow: 0.9, life: 1.1, heat: 1.45, cool: 2.4, drag: 1.2, buoyancy: 1.2, fadeAt: 0.35, color: '#665e58' });
+      }
       sparks.emit({ count: 2, pos: gp, spread: 0.3, color: '#ffcf6b', color2: '#ff6a1a', intensity: 3.5, size: 0.08, life: 0.7, speed: 1.2, gravity: 2, vel: back });
-      if (Math.random() < 0.5) smoke.emit({ count: 1, pos: gp, spread: 0.2, color: '#5a5048', color2: '#7a7066', size: 0.6, life: 1.2, speed: 0.3, grow: 2.5, gravity: -0.5 });
+      ctx.light(gp, '#ff9a45', 14, 22);
       if (at || f.traveled > 220 || f.age > 7) {
         ctx.scene.remove(f.mesh);
         f.sound?.stop(0.15);
         this.pool.push(f.mesh);
         this.balls.splice(i, 1);
-        if (at) blast(ctx, at, { radius: 6.5, damage: 48, burn: 5, ejecta: 3 });
+        if (at) blast(ctx, at, { radius: 6.5, damage: 48, burn: 5.5, ejecta: 3, visual: 5.6 });
       }
     }
   }

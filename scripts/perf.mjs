@@ -6,7 +6,7 @@
 // With --camera the webcam path runs too (Chrome's fake camera feeds MediaPipe every frame;
 // casts are then triggered through the game object, since there is no hand in that picture).
 //
-// Usage: node scripts/perf.mjs <url> [--quality high|medium|low|auto] [--dpr 2] [--runs 1] [--camera]
+// Usage: node scripts/perf.mjs <url> [--quality high|medium|low|auto] [--dpr 2] [--runs 1] [--camera] [--uncapped]
 import { chromium } from 'playwright-core';
 
 const args = process.argv.slice(2);
@@ -19,6 +19,8 @@ const quality = opt('--quality', 'high');
 const dpr = Number(opt('--dpr', '2'));
 const runs = Number(opt('--runs', '1'));
 const camera = args.includes('--camera');
+// --uncapped: no vsync, so a frame costs what it costs (the display rate hides small changes).
+const uncapped = args.includes('--uncapped');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const stats = (ft) => {
   const s = [...ft].sort((a, b) => a - b);
@@ -28,7 +30,7 @@ const stats = (ft) => {
 };
 
 for (let run = 1; run <= runs; run++) {
-  const browser = await chromium.launch({ headless: false, args: ['--ignore-gpu-blocklist', '--use-angle=metal', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--autoplay-policy=no-user-gesture-required', ...(camera ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] : [])] });
+  const browser = await chromium.launch({ headless: false, args: ['--ignore-gpu-blocklist', '--use-angle=metal', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--autoplay-policy=no-user-gesture-required', ...(uncapped ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : []), ...(camera ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] : [])] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: dpr, permissions: camera ? ['camera'] : [] });
   const page = await context.newPage();
   if (quality !== 'auto') await page.addInitScript((q) => localStorage.setItem('wristcast.quality', q), quality);

@@ -325,11 +325,11 @@ export interface Fireball {
 
 export function makeFireballMesh() {
   const g = new THREE.Group();
-  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.3, 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 4.2, 1.8), fog: false }));
+  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.5, 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 4.2, 1.8), fog: false }));
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: new THREE.Color(3.2, 1.2, 0.35), blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-  glow.scale.setScalar(2.6);
+  glow.scale.setScalar(4.4);
   const glow2 = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: new THREE.Color(4, 2.6, 0.9), blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-  glow2.scale.setScalar(1.25);
+  glow2.scale.setScalar(2.1);
   // No light here: adding a light to the scene recompiles every material. The game moves
   // one of its pooled fire lights along with the fireball instead.
   g.add(core, glow, glow2);

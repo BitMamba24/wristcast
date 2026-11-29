@@ -33,6 +33,8 @@ export interface Environment {
   /** `focus` is where shadows should be sharpest (a point just ahead of the player). */
   update(t: number, dt: number, camera: THREE.Camera, focus: THREE.Vector3): void;
   setQuality(s: QualitySettings): void;
+  /** Spell weather: pulls the sky, the fog and the daylight toward `tint` (amount 0..1). */
+  setStorm(amount: number, r: number, g: number, b: number): void;
   /** Grass blades currently drawn (for tests and the HUD). */
   grassCount(): number;
   /** Terrain chunks per level of detail right now (for tests). */
@@ -114,7 +116,7 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
-      uniforms: { zenith: { value: zenith }, horizon: { value: horizon }, sunColor: { value: sunColor }, sunDir: { value: SUN_DIR }, uTime: wind.uTime },
+      uniforms: { zenith: { value: zenith }, horizon: { value: horizon }, sunColor: { value: sunColor }, sunDir: { value: SUN_DIR }, uTime: wind.uTime, uStorm: { value: 0 }, uStormTint: { value: new THREE.Color(1, 1, 1) } },
       vertexShader: /* glsl */ `
         varying vec3 vDir;
         void main() {
@@ -124,7 +126,8 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
         }`,
       fragmentShader: /* glsl */ `
         uniform vec3 zenith, horizon, sunColor, sunDir;
-        uniform float uTime;
+        uniform float uTime, uStorm;
+        uniform vec3 uStormTint;
         varying vec3 vDir;
         ${NOISE_GLSL}
         void main() {
@@ -148,6 +151,9 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
             cloud += sunColor * pow(sd, 5.0) * 0.8 * (1.0 - cov);
             col = mix(col, cloud, cov * 0.95);
           }
+          // Spell weather: the whole sky sinks toward one brooding colour, clouds and all.
+          float lum = dot(min(col, vec3(1.6)), vec3(0.2126, 0.7152, 0.0722));
+          col = mix(col, uStormTint * (0.25 + lum * 0.95), uStorm);
           gl_FragColor = vec4(col, 1.0);
         }`,
     }),
@@ -158,6 +164,10 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
 
   // ---------------------------------------------------------------- lights
   const hemi = new THREE.HemisphereLight('#bcd6ff', '#5d7438', 1.05);
+  const hemiSky = hemi.color.clone();
+  const fogBase = fogColor.clone();
+  const sunBase = sunColor.clone();
+  const stormColor = new THREE.Color();
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(sunColor, 3.3);
   sun.castShadow = true;
@@ -203,6 +213,18 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
   return {
     sun,
     world,
+    setStorm(amount: number, r: number, g: number, b: number) {
+      const k = THREE.MathUtils.clamp(amount, 0, 1);
+      const su = (sky.material as THREE.ShaderMaterial).uniforms;
+      su.uStorm.value = k;
+      su.uStormTint.value.setRGB(r, g, b);
+      stormColor.setRGB(r, g, b);
+      (scene.fog as THREE.FogExp2).color.copy(fogBase).lerp(stormColor.clone().multiplyScalar(0.8), k * 0.8);
+      sun.color.copy(sunBase).lerp(stormColor, k * 0.55);
+      sun.intensity = 3.3 * (1 - 0.42 * k);
+      hemi.color.copy(hemiSky).lerp(stormColor, k * 0.6);
+      hemi.intensity = 1.05 * (1 - 0.25 * k);
+    },
     grassState,
     obstacles,
     treeCount: trees.count,

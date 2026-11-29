@@ -98,6 +98,8 @@ Stack: Vite, TypeScript, Three.js, Rapier (physics), MediaPipe Tasks Vision Hand
 | `src/game/environment.ts` | sky, sun, chunked terrain with three levels of detail, camera-following grass and flowers, forests, water |
 | `src/game/player.ts` | Rapier kinematic character controller, health, respawn |
 | `src/game/aim.ts` | aim ray, mouse look, edge turning, hand-to-reticle mapping (pure) |
+| `src/game/volume.ts`, `fires.ts`, `shards.ts`, `lights.ts` | solid fire and smoke puffs, grass flames, ice crystals, the pooled fire lights |
+| `src/game/reaction.ts`, `post.ts` | shake falloff and screen moods (pure), the post-processing chain |
 | `src/game/staff.ts`, `runes.ts` | the staff and the procedural rune shaders |
 | `src/game/monsterAI.ts`, `monsters.ts` | the state machine (pure) and the bodies, animation, camps, waves |
 | `src/game/debris.ts` | pooled physics rubble |
@@ -111,8 +113,30 @@ style in `staff.ts`.
 ### How it is drawn
 
 HDR composer (MSAA) -> half-resolution GTAO (High) -> bloom (threshold near 1, so only
-spell effects, the sun and lit windows bloom) -> ACES tone mapping -> warm grade, vignette
-and impact chromatic aberration (`post.ts`).
+spell effects, the sun and lit windows bloom) -> ACES tone mapping -> warm grade, vignette,
+impact chromatic aberration, and the spell mood: tint, saturation, a lens pull toward the
+singularity, wind haze and a radial blur on big impacts (`post.ts`).
+
+Fire, smoke and mist are solid, not glowing dots (`volume.ts`): each puff is one
+camera-facing quad shaded as a lumpy ball, with a noise-bent outline, toon-banded sunlight
+and a temperature that runs a colour ramp from a white-hot core through orange and dark red
+to grey smoke. Puffs are opaque cut-outs that write depth, so they overlap like painted
+clouds with no sorting and no blended overdraw; they erode and shrink instead of fading.
+The same system draws the fireball trail and blast, the meteor's mushroom and smoke column,
+the fire carried round the tornado, the flames on burning grass (`fires.ts`, driven by the
+heat channel of the grass map), frost mist and the dark matter round the singularity.
+Frost also leaves standing ice crystals (`shards.ts`).
+
+The whole screen answers a spell (`reaction.ts`, pure math with tests): camera shake falls
+off with distance, and each big spell asks for a mood that eases in and out and blends with
+the others: a warm pink sky while a meteor is called, a dark drained sky under a
+singularity, a cold grade for frost, a storm sky and wind haze for the tornado. The mood
+reaches the sky shader, the fog and the daylight as well as the grade pass. Fire lights
+the ground through a fixed pool of two point lights (`lights.ts`).
+
+The size of an effect and the size of what it does are separate numbers: the meteor's ball
+of fire is 12 m across the radius while its damage radius is unchanged, and the tornado is
+48 m tall to look at while it lifts walls and monsters only in its first 15 m.
 
 The terrain is 100 chunks of 64 m with three levels of detail and skirts. Grass is two
 instanced layers (dense near, wide far) whose tiles wrap around a point ahead of the
@@ -120,23 +144,28 @@ camera; the vertex shader reads a height texture, a mask (paths, water, building
 grass state texture. Trees are instanced per 128 m chunk with a near and a far model.
 Buildings are convex blocks sharing one shader; a cut splits each hull by a plane, so
 slicing never needs mesh booleans. Physics runs at 60 Hz and is interpolated for
-rendering. Particles, rubble, meteors, black holes and tornadoes are pooled; no light is
-ever added at run time.
+rendering. Particles, puffs, crystals, rubble, meteors, black holes, tornadoes and lights
+are pooled; no light is ever added at run time. The Low and Medium tiers spawn fewer puffs
+(45% and 75%) and Low uses one noise octave inside each.
 
 ### Tests
 
 - `npm test`: gesture classifier and recognizer, filters, hand rig, quality tiers, aim-ray
   math (checked against three.js unprojection), monster AI state transitions, gesture and
-  key to spell selection, the grass state map, the heightmap and the physics heightfield.
+  key to spell selection, the grass state map, the heightmap and the physics heightfield,
+  shake falloff, mood blending and easing.
 - `npm run e2e` (`scripts/e2e.mjs [url] [--headed] [--expect-build <sha>]`): plays with real
   key presses, mouse moves and clicks: look, walk, sprint, jump, collide with a building,
-  aim left and right and cast each spell, wreck buildings, kill each monster type, get
+  aim left and right and cast each spell (checking its solid fire or ice, its screen mood
+  and that nothing errors), wreck buildings, kill each monster type, get
   hurt, die, respawn, reset; then drives the gesture pipeline with synthetic hands, checks
   that sound reaches the output, the quality levels, the phone-width start screen and the
   webcam pipeline with Chrome's fake camera. It fails on any console error.
 - `node scripts/perf.mjs <url> [--quality high|low] [--dpr 2]`: frame times in a visible
   window, standing still and in a heavy fight.
-- `node scripts/shots.mjs <url> --out <dir> [--headed]`: review screenshots.
+- `node scripts/shots.mjs <url> --out <dir> [--headed]`: review screenshots. `--only vfx`
+  is the spell-effects set (each spell at a fixed camera at wind-up, impact and aftermath,
+  every file under 0.5 MB); `--vfx meteor` limits it to one spell.
 
 Asset rebuilds: `scripts/assets/hand.py` (headless Blender) and
 `scripts/assets/pack-textures.sh`.
