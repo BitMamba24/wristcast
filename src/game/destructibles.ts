@@ -251,11 +251,15 @@ export class Destructibles {
       const merged = mergeGeometries(geos);
       geos.forEach((g) => g.dispose());
       if (!merged) continue;
-      addSmoothNormals(merged, 2e-2);
       const mesh = new THREE.Mesh(merged, this.material);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
-      mesh.userData.shell = addOutline(mesh, this.ink, true);
+      // Standing buildings get an ink line; a heap of rubble merged in mid-fight does not
+      // (the smoothed normals it needs are too slow to work out without a hitch).
+      if (only === undefined) {
+        addSmoothNormals(merged, 2e-2);
+        mesh.userData.shell = addOutline(mesh, this.ink, true);
+      }
       this.baked.add(mesh);
       this.bakedOf.set(b, mesh);
       for (const p of list) p.mesh.visible = false;
@@ -268,7 +272,7 @@ export class Destructibles {
     if (!mesh) return;
     this.bakedOf.delete(b);
     this.baked.remove(mesh);
-    dropOutline(mesh.userData.shell as THREE.Object3D);
+    if (mesh.userData.shell) dropOutline(mesh.userData.shell as THREE.Object3D);
     mesh.geometry.dispose();
     for (const p of this.pieces.values()) if (p.building === b) p.mesh.visible = true;
     const wake = this.onWake.get(b);
