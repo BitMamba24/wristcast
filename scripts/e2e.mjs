@@ -100,6 +100,8 @@ check(initialPieces > 400, `villages, camps and ruins are built (${initialPieces
 check(s.spells.join(',') === 'fireball,meteor,singularity,tornado,vortex,storm,sunlance,star', `eight spells in the book, in order (${s.spells.join(', ')})`);
 check((await page.locator('#spellbar .spell').count()) === 8 && (await page.locator('#spellbar .spell .key').allTextContents()).join('') === '12345678', 'the spell bar shows eight icons on keys 1 to 8');
 check(await page.evaluate(() => { const b = document.querySelector('#spellbar').getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth; }), 'the spell bar fits the window');
+const finalSpellNames = (await page.locator('#spellbar .spell .name').allTextContents()).slice(4);
+check(finalSpellNames.join(',') === 'Rasengan,Chidori,Kamehameha,Spirit Bomb', `keys 5 to 8 show the renamed spells (${finalSpellNames.join(', ')})`);
 check(s.trees > 600, `forests are planted (${s.trees} trees)`);
 check(s.lod[0] > 0 && s.lod[1] > 0 && s.lod[2] > 0 && s.lod[0] + s.lod[1] + s.lod[2] === 100, `terrain chunks use three levels of detail (${s.lod.join(' / ')})`);
 check(s.player.hp === 100 && !s.player.dead, `player starts healthy (${s.player.hp} hp)`);

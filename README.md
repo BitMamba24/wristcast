@@ -25,20 +25,20 @@ Working name; rename freely.
   | 2 | Meteor | horns (index and pinky) | fist to charge, open to release |
   | 3 | Singularity | pinky up | fist to charge, open to release |
   | 4 | Fire Tornado | open hand turned sideways | push an open palm toward the screen |
-  | 5 | Vortex Orb | 2 fingers turned sideways | fist to wind it up, open to throw |
-  | 6 | Storm Edge | 3 fingers turned sideways | push an open palm toward the screen |
-  | 7 | Sunlance | horns turned sideways | press your wrists together, one hand above the other, to gather light; part them to fire |
-  | 8 | Gathering Star | pinky turned sideways | raise both hands above your head and hold for 4 s; lower them to throw |
+  | 5 | Rasengan | 2 fingers turned sideways | fist to wind it up, open to throw |
+  | 6 | Chidori | 3 fingers turned sideways | push an open palm toward the screen |
+  | 7 | Kamehameha | horns turned sideways | press your wrists together, one hand above the other, to gather light; part them to fire |
+  | 8 | Spirit Bomb | pinky turned sideways | raise both hands above your head and hold for 4 s; lower them to throw |
 
   Holding a fist never switches spells, so a long charge is safe.
 
 - **Staff or hands, never both.** Spells 1 to 4 are cast with the staff: it floats where
   your hand is and your hand itself is not drawn. Spells 5 to 8 are cast with bare hands:
-  the staff sinks out of view and your tracked hands are drawn instead. The Vortex Orb
-  floats above your palm. Sunlance and Gathering Star need both hands in the picture; with
-  only one in view the game says so. Hands held side by side also charge the Sunlance, as
+  the staff sinks out of view and your tracked hands are drawn instead. The Rasengan
+  floats above your palm. Kamehameha and Spirit Bomb need both hands in the picture; with
+  only one in view the game says so. Hands held side by side also charge the Kamehameha, as
   an easier fallback. The hand you aim with stays the one that was in view first.
-- The tracker looks for a second hand only while Sunlance or Gathering Star is picked:
+- The tracker looks for a second hand only while Kamehameha or Spirit Bomb is picked:
   looking for two costs about twice as much per camera frame (about 17 ms against 9 ms on
   an M5 Pro), so the other spells keep the faster one-hand tracking.
 
@@ -47,10 +47,10 @@ Working name; rename freely.
 - **Click the scene** to take the mouse (pointer lock). Move the mouse to look; spells go
   to the crosshair. `Esc` frees the mouse. Where a browser refuses pointer lock the mouse
   still looks, without the lock.
-- **Click** casts Fireball, Fire Tornado and Storm Edge. **Hold and let go** charges and
-  releases Meteor, Singularity, Vortex Orb, Sunlance and Gathering Star.
+- **Click** casts Fireball, Fire Tornado and Chidori. **Hold and let go** charges and
+  releases Meteor, Singularity, Rasengan, Kamehameha and Spirit Bomb.
 - With spells 5 to 8 the staff is put away and one or two hands appear, posed for the
-  spell: an open palm under the orb, wrists together for the Sunlance, both arms raised
+  spell: an open palm under the orb, wrists together for the Kamehameha, both arms raised
   under the star (the view tips up to show it), and a thrust forward on the cast.
 - `W A S D` / arrows walk, `Shift` sprints, `Space` jumps, `Q` / `E` turn, `1`-`8` pick a
   spell, `R` puts the valley back as it was, `M` mutes, `H` hides the webcam preview.
@@ -93,17 +93,17 @@ so and the changes last until the page is closed.
   straight at you at 1.5 m/s, well under a third of your walking pace, so it takes over a
   minute to arrive: you always see it coming. Every footfall is heard and shakes the view
   more the nearer it is. Small hits do not stop it; a heavy one (a meteor, a star, the
-  Storm Edge) makes it flinch and shoves it back. When it reaches you it winds up and slams
+  Chidori) makes it flinch and shoves it back. When it reaches you it winds up and slams
   the ground, which takes almost half your health. When it dies it falls apart into physics
   rubble, and after a few seconds another rises far away.
 - **Spells**: Fireball explodes and sets the grass on fire. Meteor opens rune circles in
   the sky, then drops a rock through them. Singularity opens a black hole that drags in
   rubble and walls, then bursts. Fire Tornado wanders after the giant, burning the grass
-  and lifting whatever is loose. Vortex Orb is wind wound into a ball above the palm:
-  thrown, it drills through and bursts into a gale. Storm Edge wraps the hand in
-  lightning, then throws you forward along the aim and discharges into the giant. Sunlance
+  and lifting whatever is loose. Rasengan is wind wound into a ball above the palm:
+  thrown, it drills through and bursts into a gale. Chidori wraps the hand in
+  lightning, then throws you forward along the aim and discharges into the giant. Kamehameha
   gathers light between two hands and fires a thick beam for about two seconds that
-  follows the reticle and scorches a line across the ground. Gathering Star draws motes of
+  follows the reticle and scorches a line across the ground. Spirit Bomb draws motes of
   light from the whole valley into a huge sphere overhead for four seconds and throws it
   for the biggest blast in the game; it then rests for 14 seconds (the spell bar counts
   down).
@@ -162,14 +162,14 @@ to grey smoke. Puffs are opaque cut-outs that write depth, so they overlap like 
 clouds with no sorting and no blended overdraw; they erode and shrink instead of fading.
 The same system draws the fireball trail and blast, the meteor's mushroom and smoke column,
 the fire carried round the tornado, the flames on burning grass (`fires.ts`, driven by the
-heat channel of the grass map), the wake of the Vortex Orb, the star's tail and the dark
+heat channel of the grass map), the wake of the Rasengan, the star's tail and the dark
 matter round the singularity.
 
 The whole screen answers a spell (`reaction.ts`, pure math with tests): camera shake falls
 off with distance, and each big spell asks for a mood that eases in and out and blends with
 the others: a warm pink sky while a meteor is called, a dark drained sky under a
-singularity, a storm sky and wind haze for the tornado, hot gold for the Sunlance, a
-dark sky lit cold white under the Gathering Star. The mood
+singularity, a storm sky and wind haze for the tornado, hot gold for the Kamehameha, a
+dark sky lit cold white under the Spirit Bomb. The mood
 reaches the sky shader, the fog and the daylight as well as the grade pass. Fire lights
 the ground through one pooled point light next to the blast flash (`lights.ts`); a second
 cost about 5% of the High frame rate and was dropped.
@@ -224,7 +224,7 @@ Asset rebuilds: `scripts/assets/hand.py` (headless Blender) and
 - Building and rock textures: Poly Haven (CC0): clay_plaster, castle_wall_slates,
   clay_roof_tiles_02, brown_planks_03, rock_face, mossy_rock. See
   `public/assets/TEXTURES-CREDITS.txt`.
-- Sound effects for Vortex Orb, Storm Edge, Sunlance and Gathering Star (7 files cut from
+- Sound effects for Rasengan, Chidori, Kamehameha and Spirit Bomb (7 files cut from
   4 recordings): generated with ElevenLabs by the game owner. They are the owner's, not
   CC0. `scripts/assets/owner-sounds.py` cuts and levels them; they are listed at the end of
   `public/audio/CREDITS.txt`.

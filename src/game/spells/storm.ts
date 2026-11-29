@@ -1,4 +1,4 @@
-// Storm Edge: lightning gathers round the hand while the spell is held ready. Casting
+// Chidori: lightning gathers round the hand while the spell is held ready. Casting
 // throws the caster forward along the aim, a few strides in a blink, and the charge goes
 // off in the first monster in the way: one heavy hit, with arcs jumping to whatever stands
 // near. Short range, high damage.
@@ -53,7 +53,7 @@ interface Pending {
 
 export class StormEdge implements Spell {
   readonly id = 'storm';
-  readonly name = 'Storm Edge';
+  readonly name = 'Chidori';
   readonly color = GOLD;
   readonly color2 = '#fff6d8';
   readonly gesture = 'threeSide';

@@ -1,4 +1,4 @@
-// Vortex Orb: wind wound into a ball. Hold to wind it up in the hand (it grows, and its
+// Rasengan: wind wound into a ball. Hold to wind it up in the hand (it grows, and its
 // rings spin faster), let go to throw it. It drills straight through monsters, throwing each
 // one aside, and bursts into a gale against the first wall or the ground.
 
@@ -150,7 +150,7 @@ interface Flying {
 
 export class VortexOrb implements Spell {
   readonly id = 'vortex';
-  readonly name = 'Vortex Orb';
+  readonly name = 'Rasengan';
   readonly color = '#8ff0d8';
   readonly color2 = '#f2fff9';
   readonly gesture = 'twoSide';
