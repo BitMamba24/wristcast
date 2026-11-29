@@ -30,7 +30,7 @@ import { chargeEase } from './anim';
 import { TREE_KINDS, treeParts, type TreeParts } from './scenery';
 import { Monster, Monsters, type MonsterDeps } from './monsters';
 import type { MonsterKind } from './monsterAI';
-import { AimSmoother, anglesToward, applyLook, clampPitch, edgeTurn, forward, handAimNdc, handScreenNdc, marchHeight, rayFromNdc } from './aim';
+import { AimSmoother, anglesToward, applyLook, clampPitch, handEdgeTurn, forward, handAimNdc, handScreenNdc, marchHeight, rayFromNdc } from './aim';
 import { GRID, lakeDistance, rapierHeights, riverDistance, smooth, WORLD_SIZE } from './world/heightmap';
 import { GestureRecognizer, handsRaised, handsStacked, handsTogether, PushDetector, type RecognizerState, type Vec3 } from '../tracking/gestures';
 import { toImageSpace } from '../tracking/synth';
@@ -179,6 +179,14 @@ export class Game implements SpellContext {
   aimTarget: Monster | null = null;
   private aimSmooth = new AimSmoother();
   private handAiming = false;
+  /** Where the palm is in the webcam picture (0..1, not mirrored). */
+  private palmImage = { x: 0.5, y: 0.5 };
+  /** How hard the hand at the edge of the picture is turning the view, -1..1 each way (for the edge markers). */
+  readonly edgeTurn = { x: 0, y: 0 };
+  /** True while a hand is steering the aim (webcam play). */
+  get handSteering() {
+    return this.handAiming;
+  }
   private lastYaw = 0;
   private turnRate = 0;
   private deadTilt = 0;
@@ -575,11 +583,16 @@ export class Game implements SpellContext {
     // Not while a two-hand spell is held: hands raised over the head sit at the top edge of
     // the picture, and would tip the view up at the sky for the whole charge.
     const twoHeld = bareHands(this.spell) === 2 && (this.charging === 'hand' || this.handsRaised || this.handsTogether);
+    let edgeX = 0, edgeY = 0;
     if (this.handAiming && !pl.dead && !twoHeld) {
-      const turn = edgeTurn(this.aimNdc.x, this.aimNdc.y);
+      const turn = handEdgeTurn(this.palmImage.x, this.palmImage.y);
       pl.view.yaw += turn.yaw * dt;
       pl.view.pitch = clampPitch(pl.view.pitch + turn.pitch * dt);
+      edgeX = turn.amount.x;
+      edgeY = turn.amount.y;
     }
+    this.edgeTurn.x += (edgeX - this.edgeTurn.x) * Math.min(1, dt * 12);
+    this.edgeTurn.y += (edgeY - this.edgeTurn.y) * Math.min(1, dt * 12);
     pl.step(dt, this.mode === 'none' ? { forward: 0, right: 0, sprint: false, jump: false, turn: 0 } : this.input);
     this.input.jump = false;
     if (dt > 0) this.turnRate = (pl.view.yaw - this.lastYaw) / dt;
@@ -707,6 +720,8 @@ export class Game implements SpellContext {
       // hand stays under the reticle.
       const live = bareHands(this.spell) > 0;
       const pa = palmCenter(img);
+      this.palmImage.x = pa.x;
+      this.palmImage.y = pa.y;
       this.hand.depthRange = live ? [0.36, 1.05] : [0.45, 0.95];
       this.hand.setLandmarks(img, world, this.camera, this.videoAspect, frame.handedness, live ? imageToNdc(pa.x, pa.y) : handScreenNdc(this.aimNdc));
       this.handAiming = true;
@@ -1248,6 +1263,7 @@ export class Game implements SpellContext {
       buildingPieces: d.pieces.size,
       baked: d.bakedCount,
       loose: d.looseCount,
+      rubble: d.rubbleCount,
       looseAwake: d.awakeCount,
       trees: trees.length,
       treesDown: trees.filter((t) => !t.alive).length,

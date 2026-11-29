@@ -130,7 +130,8 @@ function house(d: Destructibles, x: number, z: number, rot: number, w: number, d
   }
 
   // Gable roof along x.
-  const rise = Math.min(w, depth) * 0.5;
+  // (Steeper than this and the slabs slide off when the house is woken.)
+  const rise = Math.min(w, depth) * 0.42;
   const half = depth / 2 + 0.35;
   for (const side of [1, -1] as const) add(roofSlabPoints(w + 0.6, half, rise, 0.22, side, h + 0.02), style.roof, style.roofInner, LAYER.roof, 0.03);
   for (const sx of [1, -1]) add(gablePoints(depth / 2 - 0.02, rise - 0.1, t, h + 0.02, sx * (w / 2 - t / 2)), style.wall, style.wallInner);
@@ -347,12 +348,15 @@ function wall(d: Destructibles, name: string, x0: number, z0: number, x1: number
 function keep(d: Destructibles, x: number, z: number) {
   const b = d.addBuilding('Keep');
   const add = (pts: Pts, c: string, layer: number = LAYER.stone, anchored = false, bevel = 0.08, inner = '#8d8476') => d.addStatic(place(pts, x, z, 0), c, inner, b, layer, bevel, anchored);
-  const W = 8, t = 1.0, bh = 1.5, rows = 7, bl = 2;
+  const W = 8, t = 1.3, bh = 1.5, rows = 7;
   const cols = ['#efe8d8', '#e0d7c4', '#e7dfcd'];
+  // Laid like a log cabin: each course is four long blocks, and the pair that runs the full
+  // width swaps every course, so the corners lock and the keep stands when it is woken.
   for (let r = 0; r < rows; r++) {
+    const longX = r % 2 === 0;
     for (const side of [1, -1]) {
-      for (let c = 0; c < 4; c++) add(boxPoints(bl - 0.03, bh - 0.02, t, -W / 2 + bl * (c + 0.5), bh * (r + 0.5), side * (W / 2 - t / 2)), cols[(r + c) % 3]);
-      for (let c = 0; c < 3; c++) add(boxPoints(t, bh - 0.02, bl - 0.03, side * (W / 2 - t / 2), bh * (r + 0.5), -(W - 2 * t) / 2 + bl * (c + 0.5)), cols[(r + c + 1) % 3]);
+      add(boxPoints(longX ? W : W - 2 * t - 0.02, bh - 0.02, t, 0, bh * (r + 0.5), side * (W / 2 - t / 2)), cols[(r + (side > 0 ? 0 : 1)) % 3]);
+      add(boxPoints(t, bh - 0.02, longX ? W - 2 * t - 0.02 : W, side * (W / 2 - t / 2), bh * (r + 0.5), 0), cols[(r + (side > 0 ? 2 : 1)) % 3]);
     }
   }
   const y = bh * rows;
@@ -465,18 +469,21 @@ function bridge(d: Destructibles, x: number, z: number) {
   const add = (pts: Pts, c: string, layer: number = LAYER.stone, bevel = 0.06, anchored = false) => d.addStatic(place(pts, x, z, 0), c, '#8d8476', b, layer, bevel, anchored);
   const W = 3.6, L = 6.2, top = 1.0;
   /** A slab across the bridge from z0 to z1 whose top runs from height y0 to y1. */
-  const slab = (z0: number, z1: number, y0: number, y1: number, bottom: number, w0: number, w1: number): Pts => {
+  const slab = (z0: number, z1: number, y0: number, y1: number, b0: number, b1: number): Pts => {
     const pts: Pts = [];
     for (const sx of [-1, 1]) {
-      pts.push(new THREE.Vector3(sx * w1, y0, z0), new THREE.Vector3(sx * w1, y1, z1), new THREE.Vector3(sx * w0, bottom, z0), new THREE.Vector3(sx * w0, bottom, z1));
+      pts.push(new THREE.Vector3((sx * W) / 2, y0, z0), new THREE.Vector3((sx * W) / 2, y1, z1), new THREE.Vector3((sx * W) / 2, b0, z0), new THREE.Vector3((sx * W) / 2, b1, z1));
     }
     return pts;
   };
   const zs = [-L, -2.4, 0, 2.4, L];
-  const hs = [0.02, top * 0.86, top, top * 0.86, 0.02];
-  for (let i = 0; i < 4; i++) add(slab(zs[i] + 0.01, zs[i + 1] - 0.01, hs[i], hs[i + 1], i === 0 || i === 3 ? -0.5 : 0.25, W / 2, W / 2), i % 2 ? '#d6d0c4' : '#c9c2b4');
-  // Piers standing in the river bed.
-  for (const pz of [-1.85, 1.85]) add(boxPoints(W - 0.2, 1.5, 1.0, 0, -0.52, pz), '#b9b2a4');
+  const hs = [0.14, top * 0.86, top, top * 0.86, 0.14];
+  // Undersides stay clear of the bank and the river bed: a block set into the ground is
+  // thrown out of it the moment the bridge is woken.
+  const bs = [0.03, -0.1, 0.25, -0.1, 0.03];
+  for (let i = 0; i < 4; i++) add(slab(zs[i] + 0.01, zs[i + 1] - 0.01, hs[i], hs[i + 1], i === 1 || i === 2 ? 0.25 : bs[i], i === 1 || i === 2 ? 0.25 : bs[i + 1]), i % 2 ? '#ebe3d2' : '#ddd4c1');
+  // Piers standing on the river bed.
+  for (const pz of [-1.85, 1.85]) add(boxPoints(W - 0.2, 0.94, 1.0, 0, -0.245, pz), '#cfc8ba');
   // Parapets: low walls that follow the hump, with a post and a lantern at each end.
   for (const sx of [-1, 1]) {
     for (let i = 0; i < 4; i++) {
@@ -488,7 +495,7 @@ function bridge(d: Destructibles, x: number, z: number) {
       add(pts, '#dcd6ca', LAYER.stone, 0.05, true);
     }
     for (const ez of [-L - 0.35, L + 0.35]) {
-      add(boxPoints(0.6, 1.3, 0.6, sx * (W / 2 - 0.2), 0.65, ez), '#c7c0b2');
+      add(boxPoints(0.6, 1.3, 0.6, sx * (W / 2 - 0.2), 0.68, ez), '#ddd4c1');
       add(boxPoints(0.3, 0.34, 0.3, sx * (W / 2 - 0.2), 1.48, ez), '#ffd9a0', LAYER.glass, 0, true);
       add(conePoints(4, 0.32, 1.66, 0.3, Math.PI / 4).map((p) => p.add(new THREE.Vector3(sx * (W / 2 - 0.2), 0, ez))), '#5e3d26', LAYER.wood, 0.02, true);
     }

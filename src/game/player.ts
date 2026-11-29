@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { forward, type ViewAngles } from './aim';
+import { easeTurn, forward, type ViewAngles } from './aim';
 import { SPAWN, WALK_LIMIT, WATER_LEVEL } from './world/heightmap';
 
 export interface MoveInput {
@@ -51,6 +51,11 @@ export class Player {
   collider!: RAPIER.Collider;
   private controller!: RAPIER.KinematicCharacterController;
   private bob = 0;
+  private turnRate = 0;
+  /** How fast the keys are turning the view right now (rad/s, left positive). */
+  get turning() {
+    return this.turnRate;
+  }
   private landKick = 0;
   /**
    * Where the capsule's centre is now. The physics body only moves on a physics step (60 Hz),
@@ -82,6 +87,7 @@ export class Player {
     this.vel.set(0, 0, 0);
     // A dash in progress ends here: it must not carry on from the new place.
     this.dashT = 0;
+    this.turnRate = 0;
     this.view = { yaw, pitch };
     this.center.set(x, this.pos.y + HALF_HEIGHT + RADIUS, z);
     this.body.setTranslation(this.center, true);
@@ -114,7 +120,9 @@ export class Player {
       return;
     }
     if (this.sinceHurt > 5 && this.hp < this.maxHp) this.hp = Math.min(this.maxHp, this.hp + dt * 5);
-    this.view.yaw += input.turn * dt * 1.9;
+    // Keyboard turning eases in and out (A/D and the arrows), and is a little faster at a sprint.
+    this.turnRate = easeTurn(this.turnRate, input.turn, input.sprint, dt);
+    this.view.yaw += this.turnRate * dt;
 
     const f = forward({ yaw: this.view.yaw, pitch: 0 });
     let mx = f.x * input.forward - f.z * input.right;

@@ -16,6 +16,7 @@
     <div id="hud" hidden>
       <div id="hurt" aria-hidden="true"></div>
       <div id="reticle" aria-hidden="true"><i></i></div>
+      <div id="edges" aria-hidden="true"><div id="edge-l"></div><div id="edge-r"></div><div id="edge-t"></div><div id="edge-b"></div><span class="mark l"></span><span class="mark r"></span></div>
 
       <div id="topleft">
         <div id="spellbar" role="toolbar" aria-label="Spells"></div>
@@ -45,7 +46,7 @@
 
       <div id="charge" aria-hidden="true"><div class="fill"></div><span id="charge-label">Charging</span></div>
       <div id="center-hint"></div>
-      <div id="look-hint">Click to look around</div>
+      <div id="look-hint">Click to look around · or ←/→ to turn</div>
 
       <div id="pip">
         <div id="pip-hint"></div>
@@ -73,6 +74,7 @@
           <button id="btn-camera" class="primary">Use my webcam</button>
           <button id="btn-mouse">Play with mouse and keys</button>
         </div>
+        <p class="turn-hint">Mouse or ←/→ to turn</p>
         <p id="start-status" role="status"></p>
         <details id="first-run">
           <summary>Controls</summary>

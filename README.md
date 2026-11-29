@@ -16,8 +16,12 @@ Working name; rename freely.
 
 - **Hold your hand up**, palm toward the screen. The aim reticle sits just above your palm.
   **Move the hand to aim.** Near a screen edge the view turns that way.
-- **Walk with the keyboard** while the hand casts: `W A S D` or the arrow keys, `Shift` to
-  sprint, `Space` to jump, `Q` / `E` to turn.
+- **Walk with the keyboard** while the hand casts: `W` / `S` or `↑` / `↓` forward and back,
+  `A` / `D` or `←` / `→` to turn (so `W` with `D` walks forward while turning right), `Q` /
+  `E` to step sideways, `Shift` to sprint, `Space` to jump.
+- **Turn** with the mouse too (click the scene to take it, or hold the button and drag), or
+  hold your hand in the outer quarter of the webcam picture: the view turns that way and
+  that edge of the screen lights up. Two small chevrons mark the zones.
 - **Pick a spell** by holding its gesture for about half a second (or press its number):
 
   | Key | Spell | Select gesture | Cast |
@@ -57,7 +61,11 @@ Working name; rename freely.
 - With spells 5 to 8 the staff is put away and one or two hands appear, posed for the
   spell: an open palm under the orb, wrists together for the Kamehameha, both arms raised
   under the star (the view tips up to show it), and a thrust forward on the cast.
-- `W A S D` / arrows walk, `Shift` sprints, `Space` jumps, `Q` / `E` turn, `1`-`8` pick a
+- **Mouse or `←` / `→` to turn.** `W` / `S` or `↑` / `↓` walk forward and back; `A` / `D`
+  turn like the arrows, at about 120 degrees a second, easing in and out, a little faster
+  at a sprint; `Q` / `E` step sideways. Before the mouse is taken, holding the button and
+  dragging turns the view as well.
+- `Shift` sprints, `Space` jumps, `1`-`8` pick a
   spell, `R` puts the valley back as it was, `M` mutes, `H` hides the webcam preview,
   `?` shows the controls.
 

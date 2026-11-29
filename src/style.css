@@ -118,6 +118,22 @@ html, body {
 #reticle.target { width: 26px; height: 26px; margin: -13px 0 0 -13px; border-color: #ff6a5a; box-shadow: 0 0 12px #ff6a5a; }
 #reticle.off { opacity: 0; }
 
+/* Webcam play: a hand held near an edge of the picture turns the view; that edge lights up.
+   Two faint chevrons mark the left and right zones so they can be found. */
+#edges { position: absolute; inset: 0; display: none; }
+.cam-play #edges { display: block; }
+#edges > div { position: absolute; opacity: 0; }
+#edge-l, #edge-r { top: 0; bottom: 0; width: 20%; }
+#edge-t, #edge-b { left: 0; right: 0; height: 18%; }
+#edge-l { left: 0; background: linear-gradient(90deg, rgba(255, 255, 255, 0.5), transparent); }
+#edge-r { right: 0; background: linear-gradient(270deg, rgba(255, 255, 255, 0.5), transparent); }
+#edge-t { top: 0; background: linear-gradient(180deg, rgba(255, 255, 255, 0.4), transparent); }
+#edge-b { bottom: 0; background: linear-gradient(0deg, rgba(255, 255, 255, 0.4), transparent); }
+#edges .mark { position: absolute; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-top: 3px solid rgba(255, 255, 255, 0.55); border-right: 3px solid rgba(255, 255, 255, 0.55); filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6)); }
+#edges .mark.l { left: 12px; transform: rotate(-135deg); }
+#edges .mark.r { right: 12px; transform: rotate(45deg); }
+.turn-hint { font-size: 13px; font-weight: 600; color: var(--accent); margin: 12px 0 0; }
+
 /* Damage: red edges that flash on a hit and pulse when health is low */
 #hurt { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at 50% 50%, transparent 45%, rgba(190, 20, 10, 0.75) 100%); }
 #hurt.dead { background: radial-gradient(ellipse at 50% 50%, rgba(40, 0, 0, 0.5) 0%, rgba(20, 0, 0, 0.92) 100%); }

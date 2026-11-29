@@ -94,6 +94,8 @@ check(!(await page.evaluate(() => window.__wristcast.state().hud.helpSeen)), 'fi
 await page.click('#btn-mouse');
 await sleep(1500);
 let s = await state();
+// (Read now: a giant may rise on top of a building a few seconds in, and break into it.)
+const worldAtStart = s.world;
 check(s.hud.helpSeen && !s.hud.firstRun && !s.hud.help, 'entering the game marks the controls as seen and leaves no overlay up');
 // The screen is clean: no help box, no bottom bar, no corner panels.
 const hudBoxes = await page.evaluate(() => {
@@ -132,7 +134,7 @@ if (expectBuild) check(s.build === expectBuild, `the page is build ${expectBuild
 
 // ------------------------------------------------------------------ the world
 check(initialPieces > 1000, `village, castle, windmill, bridge, fences, camps and ruins are built (${initialPieces} pieces in ${s.world.buildings} buildings)`);
-check(s.world.baked === s.world.buildings, `every untouched building is drawn as one mesh (${s.world.baked} of ${s.world.buildings})`);
+check(worldAtStart.baked === worldAtStart.buildings, `every untouched building is drawn as one mesh (${worldAtStart.baked} of ${worldAtStart.buildings})`);
 check(s.spells.join(',') === 'fireball,meteor,singularity,tornado,vortex,storm,sunlance,star', `eight spells in the book, in order (${s.spells.join(', ')})`);
 check((await page.locator('#spellbar .spell').count()) === 8 && (await page.locator('#spellbar .spell .key').allTextContents()).join('') === '12345678', 'the spell row shows eight icons on keys 1 to 8');
 check(await page.evaluate(() => { const b = document.querySelector('#spellbar').getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth; }), 'the spell bar fits the window');
@@ -234,12 +236,85 @@ a = (await state()).player;
 const sprintDist = Math.hypot(a.x - b.x, a.z - b.z);
 check(sprintDist > walkDist * 1.4, `Shift sprints (${sprintDist.toFixed(1)} m in 1.5 s)`);
 check((await state()).spell === 'meteor', 'number keys select spells while Shift is held');
-await page.keyboard.down('ArrowRight');
+await page.keyboard.down('KeyE');
 await sleep(700);
-await page.keyboard.up('ArrowRight');
+await page.keyboard.up('KeyE');
 b = (await state()).player;
 const side = (b.x - a.x) * Math.cos(0.5) + (b.z - a.z) * -Math.sin(0.5);
-check(side > 2, `the right arrow strafes right (${side.toFixed(1)} m)`);
+check(side > 2 && Math.abs(b.yaw - a.yaw) < 0.01, `E steps sideways without turning (${side.toFixed(1)} m)`);
+// Turning: A and D and the left and right arrows turn (they do not strafe), the mouse turns.
+const turnWith = async (key, ms = 500) => {
+  const y0 = (await state()).player;
+  await page.keyboard.down(key);
+  await sleep(ms);
+  await page.keyboard.up(key);
+  await sleep(80);
+  const y1 = (await state()).player;
+  return { yaw: y1.yaw - y0.yaw, moved: Math.hypot(y1.x - y0.x, y1.z - y0.z) };
+};
+{
+  await sleep(400); // the sideways step has to come to a stop first
+  const l = await turnWith('ArrowLeft'), r = await turnWith('ArrowRight'), q = await turnWith('KeyA'), e = await turnWith('KeyD');
+  check(l.yaw > 0.3 && l.moved < 0.3, `mouse play: the left arrow turns left, on the spot (yaw +${l.yaw.toFixed(2)}, moved ${l.moved.toFixed(2)} m)`);
+  check(r.yaw < -0.3 && r.moved < 0.3, `mouse play: the right arrow turns right (yaw ${r.yaw.toFixed(2)})`);
+  check(q.yaw > 0.3 && e.yaw < -0.3 && q.moved < 0.3 && e.moved < 0.3, `mouse play: A and D turn left and right, they do not step sideways (${q.yaw.toFixed(2)}, ${e.yaw.toFixed(2)})`);
+  // The rate itself, read from the game (wall-clock measures wobble on a busy machine):
+  // 120 degrees a second once up to speed, eased in, a quarter faster with Shift.
+  const rateOf = async (shift) => {
+    await sleep(350);
+    if (shift) await page.keyboard.down('ShiftLeft');
+    await page.keyboard.down('KeyD');
+    await sleep(60);
+    const early = Math.abs((await state()).player.turning);
+    await sleep(900);
+    const steady = Math.abs((await state()).player.turning);
+    await page.keyboard.up('KeyD');
+    if (shift) await page.keyboard.up('ShiftLeft');
+    await sleep(500);
+    const after = Math.abs((await state()).player.turning);
+    return { early: early * 57.3, steady: steady * 57.3, after: after * 57.3 };
+  };
+  const plainTurn = await rateOf(false), sprintTurn = await rateOf(true);
+  check(Math.abs(plainTurn.steady - 120) < 3 && plainTurn.after < 0.5, `the turn is a comfortable 120 degrees a second, and stops when the key is let go (${plainTurn.steady.toFixed(0)} degrees a second, then ${plainTurn.after})`);
+  check(plainTurn.early < plainTurn.steady, `it eases in (${plainTurn.early.toFixed(0)} degrees a second just after the key goes down)`);
+  check(Math.abs(sprintTurn.steady - 150) < 4, `and is a little faster with Shift held (${sprintTurn.steady.toFixed(0)} degrees a second)`);
+  // W with D: forward while turning right, in an arc.
+  {
+    const w0 = (await state()).player;
+    await page.keyboard.down('KeyW');
+    await page.keyboard.down('KeyD');
+    await sleep(700);
+    await page.keyboard.up('KeyD');
+    await page.keyboard.up('KeyW');
+    await sleep(80);
+    const w1 = (await state()).player;
+    check(w1.yaw < w0.yaw - 0.6 && Math.hypot(w1.x - w0.x, w1.z - w0.z) > 2, `W with D walks forward while turning right (${Math.hypot(w1.x - w0.x, w1.z - w0.z).toFixed(1)} m, yaw ${(w1.yaw - w0.yaw).toFixed(2)})`);
+  }
+  // Up and down walk.
+  await sleep(350);
+  const p0 = (await state()).player;
+  await page.keyboard.down('ArrowUp');
+  await sleep(500);
+  await page.keyboard.up('ArrowUp');
+  const p1 = (await state()).player;
+  check(Math.hypot(p1.x - p0.x, p1.z - p0.z) > 1.5 && Math.abs(p1.yaw - p0.yaw) < 0.01, `the up arrow walks forward (${Math.hypot(p1.x - p0.x, p1.z - p0.z).toFixed(1)} m, yaw ${(p1.yaw - p0.yaw).toFixed(3)})`);
+  // The mouse without a lock: free it with Esc, then hold the button and drag.
+  await page.keyboard.press('Escape');
+  await sleep(150);
+  const d0 = await state();
+  await page.mouse.move(720, 450);
+  await page.mouse.down();
+  await page.mouse.move(860, 450, { steps: 8 });
+  await sleep(120);
+  const d1 = await state();
+  await page.mouse.up();
+  // (The mouse keeps the yaw within half a turn either way, so compare the angles, not the numbers.)
+  const dragged = Math.atan2(Math.sin(d1.player.yaw - d0.player.yaw), Math.cos(d1.player.yaw - d0.player.yaw));
+  check(!d0.looking && dragged < -0.1 && d1.casts === d0.casts, `mouse play, mouse not taken: holding the button and dragging turns the view, and casts nothing (turned ${dragged.toFixed(2)})`);
+  check((await page.textContent('#look-hint')).includes('←/→') && (await page.textContent('.turn-hint')).includes('Mouse or ←/→ to turn'), 'the hints say "Mouse or ←/→ to turn"');
+  if (!(await state()).looking) await page.mouse.click(720, 450);
+  await recenter();
+}
 await page.keyboard.press('Space');
 await sleep(250);
 a = (await state()).player;
@@ -623,8 +698,7 @@ check(s.stars === two0 + 1, `lowering the hands throws it (${s.stars})`);
 await until((st) => st.vfx.puffs < 30, 30000, 250);
 // One hand far from the other is not "together".
 await page.evaluate(() => window.__wristcast.inject('open', 0.8, 0.6, 0.14, 3, false, [0.2, 0.6]));
-await sleep(120);
-check(!(await state()).handsTogether, 'two hands held apart do not charge it');
+check(!(await until((st) => !st.handsTogether, 1500, 40)).handsTogether, 'two hands held apart do not charge it');
 await hold('open', 300);
 // Charge spells: fist, then open.
 await hold('rock', 1100);
@@ -657,9 +731,87 @@ await page.evaluate(() => window.__wristcast.enter('mouse'));
 
 // ------------------------------------------------------------------ reset
 await w('giants', true);
+// ------------------------------------------------------------------ turning in webcam play
+const modeBeforeTurning = (await state()).mode;
+await w('clearHand');
+await w('enter', 'camera');
+await page.keyboard.press('Escape');
+await page.keyboard.press('KeyR');
+await sleep(600);
+await w('clearMonsters');
+await w('teleport', ...SPOT);
+await sleep(300);
+{
+  const yawBy = async (fn) => {
+    const y0 = (await state()).player.yaw;
+    await fn();
+    await sleep(100);
+    return (await state()).player.yaw - y0;
+  };
+  const key = (k, ms = 500) => async () => {
+    await page.keyboard.down(k);
+    await sleep(ms);
+    await page.keyboard.up(k);
+  };
+  const c0 = await state();
+  check(c0.mode === 'camera' && !c0.looking, 'webcam play starts with the mouse free');
+  // Dragging turns the view before the mouse is taken; a click takes it; then moving turns.
+  const drag = await yawBy(async () => {
+    await page.mouse.move(720, 450);
+    await page.mouse.down();
+    await page.mouse.move(840, 450, { steps: 8 });
+    await page.mouse.up();
+  });
+  check(drag < -0.1, `webcam play: holding the button and dragging turns the view (yaw ${drag.toFixed(2)})`);
+  let cs = await state();
+  check(cs.looking && cs.casts === c0.casts, 'webcam play: that click takes the mouse for looking and casts nothing');
+  const moved = await yawBy(async () => {
+    await page.mouse.move(600, 450, { steps: 8 });
+  });
+  check(moved > 0.1, `webcam play: with the mouse taken, moving it turns the view (yaw +${moved.toFixed(2)})`);
+  const al = await yawBy(key('ArrowLeft')), ar = await yawBy(key('ArrowRight')), aq = await yawBy(key('KeyA')), ae = await yawBy(key('KeyD'));
+  check(al > 0.3 && ar < -0.3, `webcam play: the left and right arrows turn (${al.toFixed(2)}, ${ar.toFixed(2)})`);
+  check(aq > 0.3 && ae < -0.3, `webcam play: A and D turn (${aq.toFixed(2)}, ${ae.toFixed(2)})`);
+  {
+    const w0 = (await state()).player;
+    await page.keyboard.down('KeyW');
+    await page.keyboard.down('KeyA');
+    await sleep(700);
+    await page.keyboard.up('KeyA');
+    await page.keyboard.up('KeyW');
+    await sleep(80);
+    const w1 = (await state()).player;
+    check(w1.yaw > w0.yaw + 0.6 && Math.hypot(w1.x - w0.x, w1.z - w0.z) > 2, `webcam play: W with A walks forward while turning left (${Math.hypot(w1.x - w0.x, w1.z - w0.z).toFixed(1)} m, yaw +${(w1.yaw - w0.yaw).toFixed(2)})`);
+  }
+  await page.keyboard.press('Escape');
+  await sleep(150);
+  check(!(await state()).looking, 'webcam play: Esc frees the mouse again');
+  // The hand: in the middle of the picture nothing turns; in its outer part the view turns
+  // that way and that edge of the screen lights up.
+  const edges = () => page.evaluate(() => Object.fromEntries(['l', 'r', 't', 'b'].map((k) => [k, Number(getComputedStyle(document.querySelector('#edge-' + k)).opacity)])));
+  const mid = await yawBy(() => hold('open', 700, 0.5, 0.55));
+  let eg = await edges();
+  check(Math.abs(mid) < 0.02 && eg.l < 0.05 && eg.r < 0.05, `a hand in the middle of the picture turns nothing, and no edge is lit (yaw ${mid.toFixed(3)})`);
+  const right = await yawBy(() => hold('open', 800, 0.1, 0.55));
+  eg = await edges();
+  cs = await state();
+  check(right < -0.3 && cs.edgeTurn.x > 0.5 && eg.r > 0.4 && eg.l < 0.05, `a hand in the outer part of the picture (the player's right) turns the view right, and the right edge lights up (yaw ${right.toFixed(2)}, edge ${eg.r.toFixed(2)})`);
+  const left = await yawBy(() => hold('open', 800, 0.9, 0.55));
+  eg = await edges();
+  check(left > 0.3 && eg.l > 0.4 && eg.r < 0.05, `and the same on the left (yaw +${left.toFixed(2)}, edge ${eg.l.toFixed(2)})`);
+  // (From a fresh hand: one sliding in from the edge passes through the zone on its way.)
+  await w('clearHand');
+  await sleep(700);
+  const inner = await yawBy(() => hold('open', 700, 0.3, 0.55));
+  check(Math.abs(inner) < 0.03, `the zone is the outer quarter: a hand 30% in from the side does not turn (yaw ${inner.toFixed(3)})`);
+  check(await page.evaluate(() => getComputedStyle(document.querySelector('#edges')).display !== 'none' && document.querySelectorAll('#edges .mark').length === 2), 'the turning zones are marked on screen in webcam play');
+  await w('clearHand');
+  await sleep(300);
+  check((await page.locator('#help .controls').count()) === 1 && (await page.evaluate(() => { document.querySelector('#help-btn').click(); const t = document.querySelector('#help .controls').textContent; document.querySelector('#help-close').click(); return t; })).includes('Mouse or ←/→ to turn'), 'the ? sheet says "Mouse or ←/→ to turn"');
+}
+
 // ------------------------------------------------------------------ destruction
 // (With the mouse, whatever the last section played with.)
-const modeBefore = (await state()).mode;
 await w('clearHand');
 await w('enter', 'mouse');
 if (!(await state()).looking) await page.mouse.click(720, 450);
@@ -730,9 +882,17 @@ await sleep(300);
 await shot('09c-giant-through-village.jpg');
 check(s.trampled >= 2 && s.world.loose > 20 && s.world.baked < s.world.buildings, `the giant smashes through buildings in its path instead of walking through them (${s.trampled} buildings broken into, ${s.world.loose} pieces knocked loose)`);
 await w('clearMonsters');
-s = await until((st) => st.world.loose > 0 && st.world.looseAwake <= st.world.loose * 0.15, 30000, 300);
-check(s.world.looseAwake <= s.world.loose * 0.15, `the wreckage settles and sleeps (${s.world.loose} pieces loose, ${s.world.looseAwake} still moving)`);
-if (modeBefore === 'camera') await w('enter', 'camera');
+s = await until((st) => st.world.rubble > 10 && st.world.looseAwake <= (st.world.loose + st.world.rubble) * 0.15, 30000, 300);
+check(s.world.rubble > 10 && s.world.looseAwake <= (s.world.loose + s.world.rubble) * 0.15, `the wreckage comes to rest and is frozen where it lies (${s.world.rubble} pieces at rest, ${s.world.looseAwake} still moving)`);
+// Nothing may sink into the ground: every piece of every building is above it.
+const sunk = await page.evaluate(() => {
+  const g = window.__wristcast.game;
+  let n = 0;
+  for (const p of g.destructibles.pieces.values()) if (p.mesh.position.y < g.groundHeight(p.mesh.position.x, p.mesh.position.z) - 1.2) n++;
+  return n;
+});
+check(sunk === 0, `no piece has sunk into the ground (${sunk})`);
+if (modeBeforeTurning === 'camera') await w('enter', 'camera');
 await w('giants', true);
 await page.keyboard.press('KeyR');
 await sleep(900);
@@ -742,7 +902,7 @@ check(s.player.kills === 0 && s.player.hp === 100 && s.casts === 0 && s.debris =
 check(s.grassArea.burnt === 0 && s.grassArea.lush === 0, 'R restores the grass');
 check(s.monsters.total === 0 && s.risen === 0, 'R removes the giant');
 check(s.destruction === 0, `destruction resets (${s.destruction}%)`);
-check(s.world.treesDown === 0 && s.world.shards === 0 && s.world.loose === 0 && s.world.baked === s.world.buildings, `R stands every tree up and puts every wall back (${JSON.stringify({ down: s.world.treesDown, shards: s.world.shards, loose: s.world.loose })})`);
+check(s.world.treesDown === 0 && s.world.shards === 0 && s.world.loose === 0 && s.world.rubble === 0 && s.world.baked === s.world.buildings, `R stands every tree up and puts every wall back (${JSON.stringify({ down: s.world.treesDown, shards: s.world.shards, loose: s.world.loose })})`);
 // Default play: left alone, a giant rises again and comes for the player; nothing breaks.
 await w('god', true);
 s = await until((st) => !!st.giant, 12000, 200);
@@ -755,9 +915,10 @@ await w('clearMonsters');
 // A woken building that nobody hit must stay standing: overlapping parts (windows, beams)
 // would be pushed out by the physics and fly off. The hamlet stands on a hill pad, so this
 // also proves the pads are flat and the buildings sit on them.
-for (const name of ['Cottage', 'Tower', 'Blue cottage', 'Fisher house', 'Quarry stones']) {
-  const st = await page.evaluate((n) => window.__wristcast.settle(n), name);
-  check(st && st.glass < 0.3 && st.max < 2, `${name} stands when woken: windows stay on (${st?.glass} m), max drift ${st?.max} m`);
+for (const name of ['Cottage', 'Tower', 'Blue cottage', 'Fisher house', 'Quarry stones', 'Keep', 'Windmill', 'Gate wall']) {
+  // Six seconds, not one: a building that sinks or slowly comes apart shows only after a while.
+  const st = await page.evaluate((n) => window.__wristcast.settle(n, 6000), name);
+  check(st && st.glass < 0.3 && st.max < 2 && st.fell <= st.pieces * 0.12 && st.under === 0, `${name} stands when woken: windows stay on (${st?.glass} m), max drift ${st?.max} m, ${st?.fell} of ${st?.pieces} pieces dropped, ${st?.under} under the ground`);
 }
 await page.keyboard.press('KeyR');
 await sleep(600);
@@ -1069,6 +1230,17 @@ if (headed) {
   await sleep(500);
   const l4 = await lp.evaluate(() => ({ locked: !!document.pointerLockElement, st: window.__wristcast.state() }));
   check(l4.locked && l4.st.looking && l4.st.pointerLock === 'locked', 'real pointer lock: clicking again locks again');
+  // The same lock in webcam play (no camera here: the mode is switched by hand).
+  await lp.evaluate(() => document.exitPointerLock());
+  await sleep(1700);
+  await lp.evaluate(() => window.__wristcast.enter('camera'));
+  const lc0 = await lp.evaluate(() => window.__wristcast.state());
+  await lp.mouse.click(640, 400);
+  await sleep(500);
+  await lp.mouse.move(760, 400, { steps: 6 });
+  await sleep(200);
+  const lc1 = await lp.evaluate(() => ({ locked: !!document.pointerLockElement, st: window.__wristcast.state() }));
+  check(lc1.locked && lc1.st.looking && lc1.st.player.yaw < lc0.player.yaw - 0.05 && lc1.st.casts === lc0.casts, `real pointer lock in webcam play: a click locks the mouse, moving it turns the view, nothing is cast (yaw ${lc0.player.yaw} -> ${lc1.st.player.yaw})`);
   check(lockErrors.length === 0, `real pointer lock: console errors ${lockErrors.length}${lockErrors.length ? '\n  ' + lockErrors.join('\n  ') : ''}`);
   await lb.close();
 } else console.log('SKIP  real pointer lock (needs a visible window: run with --headed)');

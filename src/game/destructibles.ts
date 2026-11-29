@@ -45,6 +45,8 @@ export interface Piece {
   settled?: boolean;
   /** Seconds it has been all but still. */
   calm?: number;
+  /** Came to rest after being knocked loose, and was made a fixed body again. */
+  frozen?: boolean;
   /** Seconds since it last moved fast. */
   looseFor?: number;
 }
@@ -76,6 +78,8 @@ export class Destructibles {
   private loose = new Set<Piece>();
   /** Fixed decorations still hanging on a wall. */
   private hung = new Set<Piece>();
+  /** Rubble that has come to rest and been made fixed again. */
+  private frozen = new Set<Piece>();
   readonly buildings: BuildingDef[] = [];
   world!: RAPIER.World;
   terrainCollider: RAPIER.Collider | null = null;
@@ -295,14 +299,15 @@ export class Destructibles {
     if (!n) return;
     const b = this.settleCursor++ % n;
     if (!this.buildings[b].active || this.bakedOf.has(b)) return;
+    // Nothing of it still moving, and some of it lying as rubble.
+    for (const p of this.loose) if (p.building === b) return;
     let count = 0;
-    for (const p of this.loose) {
-      if (p.building !== b) continue;
-      if (!p.asleep || !p.settled || p.dieAt < Infinity) return;
-      count++;
-    }
+    for (const p of this.frozen) if (p.building === b) count++;
     if (count > 3) this.bake(b);
   }
+
+  /** Freezes pieces that have come to rest (see step). */
+  forceSleep = true;
 
   /** Whether loose pieces cast shadows (a quality tier can switch it off). */
   looseShadows = true;
@@ -314,6 +319,10 @@ export class Destructibles {
   /** Loose pieces, and how many of them are still moving (for tests and the report). */
   get looseCount() {
     return this.loose.size;
+  }
+  /** Pieces knocked loose that have come to rest and been frozen. */
+  get rubbleCount() {
+    return this.frozen.size;
   }
   get awakeCount() {
     let n = 0;
@@ -336,11 +345,39 @@ export class Destructibles {
     }
   }
 
+  /**
+   * A loose piece that has come to rest becomes a fixed body again: it costs the physics
+   * nothing, can be stood on, and is woken with the rest of its building's rubble the next
+   * time anything there is knocked loose.
+   */
+  private freeze(p: Piece) {
+    if (!p.dynamic) return;
+    p.dynamic = false;
+    p.frozen = true;
+    p.calm = 0;
+    p.looseFor = 0;
+    this.loose.delete(p);
+    this.frozen.add(p);
+    p.prevPos.copy(p.curPos);
+    p.prevQuat.copy(p.curQuat);
+    p.mesh.position.copy(p.curPos);
+    p.mesh.quaternion.copy(p.curQuat);
+    p.mesh.updateMatrix();
+    p.body.setBodyType(RAPIER.RigidBodyType.Fixed, false);
+  }
+
   makeDynamic(p: Piece) {
     p.supportId = null;
     this.hung.delete(p);
     if (p.dynamic) return;
     this.unbake(p.building);
+    const thaw = p.frozen;
+    p.frozen = false;
+    this.frozen.delete(p);
+    p.calm = 0;
+    p.looseFor = 0;
+    p.asleep = false;
+    p.settled = false;
     p.dynamic = true;
     this.loose.add(p);
     if (!this.looseShadows) p.mesh.castShadow = false;
@@ -350,6 +387,9 @@ export class Destructibles {
     p.curQuat.copy(p.mesh.quaternion);
     p.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
     p.body.wakeUp();
+    // Rubble stirred: whatever else of this building lies frozen wakes too, or it would
+    // hang in the air when what it rests on goes.
+    if (thaw) for (const q of [...this.frozen]) if (q.building === p.building) this.makeDynamic(q);
   }
 
   removePiece(p: Piece, countAsDestroyed = true) {
@@ -359,6 +399,7 @@ export class Destructibles {
     this.pieces.delete(p.id);
     this.loose.delete(p);
     this.hung.delete(p);
+    this.frozen.delete(p);
     this.world.removeRigidBody(p.body);
     this.group.remove(p.mesh);
     p.mesh.geometry.dispose();
@@ -487,14 +528,18 @@ export class Destructibles {
           const sp = Math.hypot(v.x, v.y, v.z);
           if (this.onImpact && p.speed - sp > 3.5 && p.volume > 0.03) this.onImpact(p, p.speed - sp);
           p.speed = sp;
-          // Rubble in a heap can rock for ever without quite falling asleep: once it has
-          // barely moved for a second and a half, put it to sleep.
+          // Rubble in a heap can rock for ever without falling asleep. Once a piece has barely
+          // moved for a second (or has ground on slowly for ten) it is frozen where it lies:
+          // a fixed body again, until something disturbs its building (see freeze).
+          // (Never body.sleep(): a body put to sleep by hand keeps falling with nothing
+          // holding it up, and a woken tower sank through the ground that way.)
           const w = p.body.angvel();
           p.calm = sp < 0.6 && Math.hypot(w.x, w.y, w.z) < 1.4 ? (p.calm ?? 0) + dt : 0;
-          // A heap can also grind on slowly for a long time: after ten seconds loose, whatever
-          // is not really flying is stopped where it lies.
           p.looseFor = sp > 3 ? 0 : (p.looseFor ?? 0) + dt;
-          if ((p.calm > 0.8 || p.looseFor > 10) && !asleep) p.body.sleep();
+          if (this.forceSleep && p.dieAt === Infinity && (p.calm > 1 || (p.looseFor > 10 && sp < 1.5))) {
+            this.freeze(p);
+            continue;
+          }
         }
         // Squeezed through the ground (it happens in a collapsing heap): gone.
         if (t.y < -8) this.removePiece(p);
@@ -540,7 +585,7 @@ export class Destructibles {
     const n = this.buildings.length;
     if (n === 0) return 0;
     const moved = this.buildingRemoved.slice();
-    for (const p of this.loose) {
+    for (const p of [...this.loose, ...this.frozen]) {
       const d = p.mesh.position.distanceTo(p.spawnPos);
       const ang = p.mesh.quaternion.angleTo(p.spawnQuat);
       if (d > 0.75 || ang > 0.35) moved[p.building] = (moved[p.building] ?? 0) + p.volume;
@@ -566,6 +611,7 @@ export class Destructibles {
     for (const p of [...this.pieces.values()]) this.removePiece(p, false);
     this.loose.clear();
     this.hung.clear();
+    this.frozen.clear();
     this.buildings.length = 0;
     this.totalVolume = 0;
     this.removedVolume = 0;

@@ -49,6 +49,7 @@ const settingsEl = $<HTMLDivElement>('#settings');
 const settingsBtn = $<HTMLButtonElement>('#settings-btn');
 const previewBtn = $<HTMLButtonElement>('#preview-btn');
 const firstRun = $<HTMLDetailsElement>('#first-run');
+const edgeEls = { l: $<HTMLDivElement>('#edge-l'), r: $<HTMLDivElement>('#edge-r'), t: $<HTMLDivElement>('#edge-t'), b: $<HTMLDivElement>('#edge-b') };
 const QUALITY_LABEL = { high: 'High', medium: 'Medium', low: 'Low' } as const;
 
 /** Spell bar icons, drawn for this game (48 x 48, currentColor). */
@@ -165,10 +166,10 @@ function controlsHtml() {
     .map((sp, i) => `<tr><td>${SPELL_KEYS[i] ?? ''}</td><td>${sp.name}</td><td>${sp.hint.mouse}</td><td class="cam-only">hold "${GESTURE_NAMES[sp.gesture]}" to pick; ${sp.hint.hand}</td></tr>`)
     .join('');
   return `<dl>
-    <dt>Mouse</dt><dd>click the scene to look around; spells go to the crosshair; Esc frees the mouse</dd>
-    <dt>W A S D</dt><dd>walk (arrows too) · Shift sprint · Space jump · Q E turn</dd>
+    <dt>Turn</dt><dd><b>Mouse or ←/→ to turn</b> (A and D turn too). Click the scene to take the mouse, or hold the button and drag; Esc frees it</dd>
+    <dt>Walk</dt><dd>W S or ↑/↓ forward and back, so W with D walks while turning right · Q E step sideways · Shift sprint · Space jump</dd>
     <dt>1 to 8</dt><dd>pick a spell · R puts the valley back · M sound · H webcam preview · ? this page</dd>
-    <dt>Webcam</dt><dd>hold your hand up, palm to the screen, and move it to aim; hold a gesture half a second to pick a spell</dd>
+    <dt>Webcam</dt><dd>hold your hand up, palm to the screen, and move it to aim; a hand held near the edge of the picture turns the view that way (the edge lights up); hold a gesture half a second to pick a spell</dd>
   </dl>
   <table><thead><tr><th></th><th>Spell</th><th>With the mouse</th><th class="cam-only">With your hand</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
@@ -239,11 +240,11 @@ function fallbackLook() {
   // the player just clicks again. Only a browser that never locks gets free look.
   if (everLocked) return;
   freeLook = true;
-  if (game.mode === 'mouse') game.looking = true;
+  if (game.mode !== 'none') game.looking = true;
   syncLook();
 }
 function engageLook() {
-  if (game.mode !== 'mouse' || game.looking) return;
+  if (game.mode === 'none' || game.looking) return;
   if (freeLook) {
     game.looking = true;
     syncLook();
@@ -269,19 +270,27 @@ document.addEventListener('pointerlockchange', () => {
   syncLook();
 });
 document.addEventListener('pointerlockerror', () => fallbackLook());
+/** The left button is down on the scene: until the mouse is taken, dragging turns the view. */
+let dragging = false;
 canvas.addEventListener('mousedown', (e) => {
-  if (game.mode !== 'mouse' || e.button !== 0) return;
+  if (game.mode === 'none' || e.button !== 0) return;
   game.sfx.unlock();
   syncSound();
-  // The click that takes the mouse never casts.
+  dragging = true;
+  // The click that takes the mouse never casts. With the webcam the hand casts, so there a
+  // click only ever takes the mouse for looking.
   if (!game.looking) engageLook();
-  else game.pointerDown();
+  else if (game.mode === 'mouse') game.pointerDown();
 });
 window.addEventListener('mouseup', (e) => {
-  if (e.button === 0 && game.mode === 'mouse') game.pointerUp();
+  if (e.button !== 0) return;
+  dragging = false;
+  if (game.mode === 'mouse') game.pointerUp();
 });
 document.addEventListener('mousemove', (e) => {
-  if (game.mode === 'mouse' && game.looking) game.look(e.movementX, e.movementY);
+  // The mouse turns the view in every mode: once it is taken (locked, or free look where
+  // the browser will not lock), and before that while the button is held (drag).
+  if (game.mode !== 'none' && (game.looking || dragging)) game.look(e.movementX, e.movementY);
 });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -292,9 +301,11 @@ const MOVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'Arro
 function syncMove() {
   const k = (c: string) => (down.has(c) ? 1 : 0);
   game.input.forward = Math.max(k('KeyW'), k('ArrowUp')) - Math.max(k('KeyS'), k('ArrowDown'));
-  game.input.right = Math.max(k('KeyD'), k('ArrowRight')) - Math.max(k('KeyA'), k('ArrowLeft'));
+  // A and D (and the left and right arrows) turn, so W with D walks forward while turning
+  // right. Q and E step sideways.
+  game.input.right = k('KeyE') - k('KeyQ');
   game.input.sprint = down.has('ShiftLeft') || down.has('ShiftRight');
-  game.input.turn = k('KeyQ') - k('KeyE');
+  game.input.turn = Math.max(k('KeyA'), k('ArrowLeft')) - Math.max(k('KeyD'), k('ArrowRight'));
 }
 function releaseKeys() {
   down.clear();
@@ -429,6 +440,7 @@ function enterGame(m: 'camera' | 'mouse') {
   hud.hidden = false;
   pip.classList.toggle('mouse-mode', m === 'mouse');
   hud.classList.toggle('mouse-play', m === 'mouse');
+  hud.classList.toggle('cam-play', m === 'camera');
   saveHelpSeen();
   hudAct('enter');
   renderControls();
@@ -438,10 +450,10 @@ function enterGame(m: 'camera' | 'mouse') {
   game.beginAutoQuality();
   syncQuality();
   syncLook();
-  if (m === 'mouse') showHint('Click to look around. W A S D to walk.', 3200);
+  if (m === 'mouse') showHint('Mouse or ←/→ to turn. W to walk.', 3600);
   else {
     pipHint.textContent = 'Hold your hand up, palm toward the screen';
-    showHint('Hold your hand up', 2600);
+    showHint('Hold your hand up. Mouse or ←/→ to turn.', 3600);
   }
 }
 
@@ -502,6 +514,12 @@ function hudFrame() {
   const w = canvas.clientWidth, h = canvas.clientHeight;
   reticle.style.transform = `translate(${((game.aimNdc.x * w) / 2).toFixed(1)}px, ${((-game.aimNdc.y * h) / 2).toFixed(1)}px)`;
   reticle.classList.toggle('target', !!game.aimTarget);
+  // Webcam play: the screen edges show where a hand turns the view, and light up as it does.
+  const et = game.edgeTurn;
+  edgeEls.r.style.opacity = String(Math.max(0, et.x));
+  edgeEls.l.style.opacity = String(Math.max(0, -et.x));
+  edgeEls.t.style.opacity = String(Math.max(0, et.y));
+  edgeEls.b.style.opacity = String(Math.max(0, -et.y));
   const low = pl.hp < 30 && !pl.dead ? 0.25 + 0.15 * Math.sin(performance.now() / 180) : 0;
   hurtEl.style.opacity = String(pl.dead ? 1 : Math.max(pl.hurtFlash * 0.9, low));
   hurtEl.classList.toggle('dead', pl.dead);
@@ -570,7 +588,7 @@ window.__wristcast = {
       x: round(game.player.pos.x), y: round(game.player.pos.y), z: round(game.player.pos.z),
       yaw: round(game.player.view.yaw, 1000), pitch: round(game.player.view.pitch, 1000),
       hp: round(game.player.hp, 10), dead: game.player.dead, kills: game.player.kills, deaths: game.player.deaths,
-      walked: round(game.player.walked), grounded: game.player.grounded,
+      walked: round(game.player.walked), grounded: game.player.grounded, turning: round(game.player.turning, 1000),
     },
     aim: { x: round(game.aimNdc.x, 1000), y: round(game.aimNdc.y, 1000), ground: [round(game.aim.ground.x), round(game.aim.ground.y), round(game.aim.ground.z)], target: game.aimTarget?.kind ?? null },
     monsters: game.monsterMgr.counts(),
@@ -602,6 +620,7 @@ window.__wristcast = {
     pointerLock: everLocked ? 'locked' : freeLook ? 'free look' : 'not tried',
     dev: dev.state(),
     hud: { ...hudState, helpSeen: loadHelpSeen() },
+    edgeTurn: { x: round(game.edgeTurn.x, 1000), y: round(game.edgeTurn.y, 1000) },
     world: game.worldStats(),
     audio: { overridePlays: game.sfx.overridePlays, ready: game.sfx.ready, loaded: game.sfx.loaded, total: game.sfx.total, muted: game.sfx.muted, volume: game.sfx.volume, played: game.sfx.played },
     tracker: tracker ? { frames: tracker.frames, delegate: tracker.delegate, detectMs: tracker.detectMs, hand: !!tracker.latest, hands: tracker.latest ? (tracker.latest.second ? 2 : 1) : 0, looksFor: tracker.hands, fast: tracker.fast, lagMs: round(tracker.lagMs, 10), cameraFps: round(tracker.cameraFps, 10) } : null,
@@ -701,14 +720,21 @@ window.__wristcast = {
     await new Promise((r) => setTimeout(r, ms));
     let max = 0;
     let glass = 0;
+    let fell = 0;
+    let under = 0;
     for (const p of d.pieces.values()) {
       const s = start.get(p.id);
       if (!s) continue;
       const m = p.mesh.position.distanceTo(s);
-      max = Math.max(max, m);
+      // Small trims and beams may drop off; the measure is what the structure itself does.
+      if (p.volume > 0.5) max = Math.max(max, m);
       if (p.layer === 6) glass = Math.max(glass, m);
+      if (s.y - p.mesh.position.y > 0.5) fell++;
+      if (p.mesh.position.y < game.groundHeight(p.mesh.position.x, p.mesh.position.z) - 1.2) under++;
     }
-    return { max: Math.round(max * 100) / 100, glass: Math.round(glass * 100) / 100 };
+    // Pieces that are gone altogether fell out of the world.
+    under += start.size - [...start.keys()].filter((id) => d.pieces.has(id)).length;
+    return { max: Math.round(max * 100) / 100, glass: Math.round(glass * 100) / 100, fell, under, pieces: start.size };
   },
   enter: (m: 'camera' | 'mouse') => enterGame(m),
   setQuality: (q: 'low' | 'medium' | 'high') => {

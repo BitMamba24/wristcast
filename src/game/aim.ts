@@ -72,6 +72,47 @@ export function edgeTurn(ndcX: number, ndcY: number, dead = 0.55, maxYaw = 1.7, 
   return { yaw: -ramp(ndcX) * maxYaw || 0, pitch: ramp(ndcY) * maxPitch || 0 };
 }
 
+/** Keyboard turning: a comfortable 120 degrees a second, a little faster at a sprint. */
+export const TURN_SPEED = (120 * Math.PI) / 180;
+export const TURN_SPRINT = 1.25;
+
+/**
+ * Eases the keyboard turn rate (rad/s, left positive) toward what the keys ask for
+ * (`want` -1..1), so a turn starts and stops smoothly instead of snapping.
+ */
+export function easeTurn(rate: number, want: number, sprint: boolean, dt: number) {
+  const target = Math.max(-1, Math.min(1, want)) * TURN_SPEED * (sprint ? TURN_SPRINT : 1);
+  // About a tenth of a second to get up to speed, a little quicker to stop.
+  const k = 1 - Math.exp(-Math.max(0, dt) * (target === 0 ? 16 : 11));
+  const next = rate + (target - rate) * k;
+  return Math.abs(next) < 2e-3 && target === 0 ? 0 : next;
+}
+
+/** How far in from the edge of the webcam picture the turning zone starts, and where it is at full speed. */
+export const EDGE_ZONE = 0.25;
+export const EDGE_FULL = 0.1;
+
+/**
+ * Turning the view with the hand itself (webcam play): a palm held in the outer part of the
+ * webcam picture turns the view that way, slowly at the inner edge of the zone and at full
+ * speed near the edge of the picture. `x`, `y` are the palm in the picture (0..1, not
+ * mirrored). Returns the rates (rad/s) and `amount`, each -1..1, for the on-screen marker
+ * (x positive = turning right, y positive = looking up).
+ */
+export function handEdgeTurn(x: number, y: number, maxYaw = 1.7, maxPitch = 0.9): ViewAngles & { amount: { x: number; y: number } } {
+  const ramp = (v: number) => {
+    // v: 0 at the middle of the picture, 1 at its edge.
+    const a = Math.abs(v);
+    const from = 1 - 2 * EDGE_ZONE, to = 1 - 2 * EDGE_FULL;
+    if (a <= from) return 0;
+    const t = Math.min(1, (a - from) / (to - from));
+    return Math.sign(v) * t * t * (3 - 2 * t);
+  };
+  // The picture is a mirror: a hand at its left edge (x near 0) is at the player's right.
+  const ax = ramp((0.5 - x) * 2), ay = ramp((0.5 - y) * 2);
+  return { yaw: -ax * maxYaw || 0, pitch: ay * maxPitch || 0, amount: { x: ax, y: ay } };
+}
+
 /**
  * Maps a (non-mirrored) webcam image point to screen NDC: mirrored, with a little gain so
  * the player can reach the screen edges without leaving the camera frame.

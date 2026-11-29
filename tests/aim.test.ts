@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { AimSmoother, anglesToward, applyLook, edgeTurn, forward, handAimNdc, handScreenNdc, imageToNdc, marchHeight, PITCH_LIMIT, rayFromNdc } from '../src/game/aim';
+import { AimSmoother, anglesToward, applyLook, EDGE_FULL, EDGE_ZONE, easeTurn, edgeTurn, handEdgeTurn, TURN_SPEED, TURN_SPRINT, forward, handAimNdc, handScreenNdc, imageToNdc, marchHeight, PITCH_LIMIT, rayFromNdc } from '../src/game/aim';
 import { synthHand, toImageSpace } from '../src/tracking/synth';
 
 const len = (v: { x: number; y: number; z: number }) => Math.hypot(v.x, v.y, v.z);
@@ -175,5 +175,90 @@ describe('terrain ray march', () => {
     const h = marchHeight({ x: 0, y: 5, z: 0 }, { x: 1, y: 0, z: 0 }, hill)!;
     expect(h).toBeGreaterThan(9.4);
     expect(h).toBeLessThan(10.6);
+  });
+});
+
+describe('turning the view with the hand at the edge of the webcam picture', () => {
+  it('does nothing while the palm is in the middle part of the picture', () => {
+    for (const x of [0.3, 0.4, 0.5, 0.6, 0.7]) {
+      for (const y of [0.3, 0.5, 0.7]) {
+        const t = handEdgeTurn(x, y);
+        expect(t.yaw).toBe(0);
+        expect(t.pitch).toBe(0);
+        expect(t.amount).toEqual({ x: 0, y: 0 });
+      }
+    }
+  });
+
+  it('starts in the outer quarter and is at full speed a tenth from the edge', () => {
+    expect(EDGE_ZONE).toBeCloseTo(0.25);
+    expect(handEdgeTurn(EDGE_ZONE + 0.01, 0.5).yaw).toBe(0);
+    expect(handEdgeTurn(EDGE_ZONE - 0.03, 0.5).yaw).not.toBe(0);
+    expect(Math.abs(handEdgeTurn(EDGE_FULL, 0.5).yaw)).toBeCloseTo(1.7, 5);
+    expect(Math.abs(handEdgeTurn(0, 0.5).yaw)).toBeCloseTo(1.7, 5);
+    expect(Math.abs(handEdgeTurn(-0.3, 0.5).yaw)).toBeCloseTo(1.7, 5);
+  });
+
+  it('turns the way the hand is, seen in the mirror', () => {
+    // The picture is not mirrored: its left edge is the player's right.
+    const right = handEdgeTurn(0.1, 0.5), left = handEdgeTurn(0.9, 0.5);
+    expect(right.yaw).toBeLessThan(0);
+    expect(right.amount.x).toBeGreaterThan(0);
+    expect(left.yaw).toBeGreaterThan(0);
+    expect(left.amount.x).toBeLessThan(0);
+    expect(handEdgeTurn(0.5, 0.05).pitch).toBeGreaterThan(0);
+    expect(handEdgeTurn(0.5, 0.95).pitch).toBeLessThan(0);
+  });
+
+  it('eases in smoothly: no jump at the inner edge of the zone, faster the further out', () => {
+    let last = 0;
+    for (let x = 0.3; x >= 0.05; x -= 0.005) {
+      const a = handEdgeTurn(x, 0.5).amount.x;
+      expect(a).toBeGreaterThanOrEqual(last - 1e-9);
+      expect(a - last).toBeLessThan(0.08);
+      last = a;
+    }
+    expect(last).toBe(1);
+  });
+});
+
+describe('turning with the keys', () => {
+  const run = (want: number, sprint: boolean, seconds: number, rate = 0, fps = 120) => {
+    let yaw = 0;
+    for (let i = 0; i < Math.round(seconds * fps); i++) {
+      rate = easeTurn(rate, want, sprint, 1 / fps);
+      yaw += rate / fps;
+    }
+    return { rate, yaw };
+  };
+
+  it('settles at 120 degrees a second, a quarter faster at a sprint', () => {
+    expect((run(1, false, 1).rate * 180) / Math.PI).toBeCloseTo(120, 0);
+    expect((run(-1, false, 1).rate * 180) / Math.PI).toBeCloseTo(-120, 0);
+    expect(run(1, true, 1).rate).toBeCloseTo(TURN_SPEED * TURN_SPRINT, 2);
+    expect(TURN_SPRINT).toBeGreaterThan(1.1);
+    expect(TURN_SPRINT).toBeLessThan(1.5);
+  });
+
+  it('eases in: slow in the first instant, most of the way there in a fifth of a second', () => {
+    expect(run(1, false, 1 / 120).rate).toBeLessThan(TURN_SPEED * 0.15);
+    expect(run(1, false, 0.2).rate).toBeGreaterThan(TURN_SPEED * 0.85);
+    expect(run(1, false, 0.2).rate).toBeLessThan(TURN_SPEED);
+  });
+
+  it('eases out to a dead stop when the key is let go', () => {
+    const turning = run(1, false, 1).rate;
+    expect(run(0, false, 1 / 120, turning).rate).toBeGreaterThan(turning * 0.8);
+    expect(run(0, false, 0.5, turning).rate).toBe(0);
+    // It coasts only a few degrees.
+    expect((run(0, false, 0.5, turning).yaw * 180) / Math.PI).toBeLessThan(10);
+  });
+
+  it('turns the same amount at any frame rate, and ignores a bad frame time', () => {
+    const a = run(1, false, 1, 0, 30).yaw, b = run(1, false, 1, 0, 144).yaw;
+    expect(Math.abs(a - b)).toBeLessThan(0.08);
+    expect(easeTurn(1, 1, false, 0)).toBe(1);
+    expect(easeTurn(1, 1, false, -1)).toBe(1);
+    expect(easeTurn(0, 5, false, 10)).toBeCloseTo(TURN_SPEED, 5);
   });
 });

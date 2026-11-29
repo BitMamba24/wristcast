@@ -23,6 +23,8 @@ class ShardSet {
   private asleep: Uint8Array;
   private calm: Float32Array;
   private age: Float32Array;
+  private mass: Float32Array;
+  private dirty: Uint8Array;
   private m = new THREE.Matrix4();
   private p = new THREE.Vector3();
   private q = new THREE.Quaternion();
@@ -35,6 +37,8 @@ class ShardSet {
     this.asleep = new Uint8Array(capacity);
     this.calm = new Float32Array(capacity);
     this.age = new Float32Array(capacity);
+    this.mass = new Float32Array(capacity);
+    this.dirty = new Uint8Array(capacity);
     this.mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.92 }), capacity);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.castShadow = true;
@@ -85,6 +89,7 @@ class ShardSet {
     this.asleep[i] = 0;
     this.calm[i] = 0;
     this.age[i] = 0;
+    this.mass[i] = body.mass() || 1;
     this.mesh.setColorAt(i, this.color.set(color).offsetHSL(0, 0, (Math.random() - 0.5) * 0.06));
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
@@ -92,8 +97,16 @@ class ShardSet {
   forEach(cb: (pos: THREE.Vector3, mass: number) => THREE.Vector3 | null) {
     for (let i = 0; i < this.pool.capacity; i++) {
       if (!this.pool.isActive(i)) continue;
-      const imp = cb(this.cur[i], this.bodies[i].mass());
-      if (imp) this.bodies[i].applyImpulse(imp, true);
+      const imp = cb(this.cur[i], this.mass[i]);
+      if (!imp) continue;
+      if (this.asleep[i] === 2) {
+        // A blast reaches a piece that was lying still: back into the physics.
+        this.bodies[i].setEnabled(true);
+        this.asleep[i] = 0;
+        this.calm[i] = 0;
+        this.age[i] = 0;
+      }
+      this.bodies[i].applyImpulse(imp, true);
     }
   }
 
@@ -108,6 +121,7 @@ class ShardSet {
     for (let i = 0; i < this.pool.capacity; i++) {
       if (!this.pool.isActive(i)) continue;
       const body = this.bodies[i];
+      if (this.asleep[i] === 2) continue; // at rest and switched off
       const was = this.asleep[i];
       this.asleep[i] = body.isSleeping() ? 1 : 0;
       if (was && this.asleep[i]) continue;
@@ -117,8 +131,20 @@ class ShardSet {
         const sp = Math.hypot(v.x, v.y, v.z);
         this.calm[i] = sp < 0.5 && Math.hypot(w.x, w.y, w.z) < 1.5 ? this.calm[i] + dt : 0;
         this.age[i] += dt;
-        // And anything still trundling downhill after a few seconds is stopped where it is.
-        if (this.calm[i] > 0.8 || (this.age[i] > (this.kind === 'log' ? 6 : 3.5) && sp < 2.5)) body.sleep();
+        // And anything still trundling downhill after a few seconds is stopped where it is
+        // (never with body.sleep(), which leaves a body falling with nothing under it).
+        if (this.calm[i] > 0.8 || (this.age[i] > (this.kind === 'log' ? 6 : 3.5) && sp < 2.5)) {
+          // Left lying where it is, out of the physics until a blast reaches it (see forEach).
+          const t = body.translation(), r = body.rotation();
+          this.prev[i].set(t.x, t.y, t.z);
+          this.cur[i].copy(this.prev[i]);
+          this.prevQ[i].set(r.x, r.y, r.z, r.w);
+          this.curQ[i].copy(this.prevQ[i]);
+          body.setEnabled(false);
+          this.asleep[i] = 2;
+          this.dirty[i] = 1;
+          continue;
+        }
       }
       const t = body.translation();
       const r = body.rotation();
@@ -139,7 +165,8 @@ class ShardSet {
       if (!this.pool.isActive(i)) continue;
       const left = this.pool.left(i);
       // At rest and not fading: the matrix written last time still holds.
-      if (this.asleep[i] === 1 && left > 0.7 && this.asleep[i] === 1 && this.prev[i].equals(this.cur[i])) continue;
+      if (this.asleep[i] && left > 0.7 && !this.dirty[i] && this.prev[i].equals(this.cur[i])) continue;
+      this.dirty[i] = 0;
       const fade = Math.min(1, left / 0.6);
       this.p.lerpVectors(this.prev[i], this.cur[i], alpha);
       this.q.slerpQuaternions(this.prevQ[i], this.curQ[i], alpha);
@@ -153,7 +180,7 @@ class ShardSet {
 
   awake() {
     let n = 0;
-    for (let i = 0; i < this.pool.capacity; i++) if (this.pool.isActive(i) && !this.asleep[i]) n++;
+    for (let i = 0; i < this.pool.capacity; i++) if (this.pool.isActive(i) && this.asleep[i] === 0) n++;
     return n;
   }
 
