@@ -182,3 +182,66 @@ export function addOutline<T extends THREE.Mesh>(src: T, mat: THREE.ShaderMateri
   src.add(shell);
   return shell;
 }
+
+/**
+ * A charge aura: the shape drawn again as a flickering shell of light that licks upward,
+ * like flame round a hand or a staff. `uniforms.uAura` (0..1) fades it in; at 0 nothing shows.
+ */
+export function auraMaterial(uniforms: { uAura: { value: number }; uColor: { value: THREE.Color }; uTime: { value: number } }, base = 0.012, flick = 0.034): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+    uniforms: { ...uniforms, uBase: { value: base }, uFlick: { value: flick } },
+    vertexShader: /* glsl */ `
+      #include <common>
+      #include <skinning_pars_vertex>
+      uniform float uAura, uTime, uBase, uFlick;
+      varying float vFl;
+      void main() {
+        #include <beginnormal_vertex>
+        #include <skinbase_vertex>
+        #include <skinnormal_vertex>
+        #include <defaultnormal_vertex>
+        #ifdef FLIP_SIDED
+          transformedNormal = -transformedNormal;
+        #endif
+        #include <begin_vertex>
+        #include <skinning_vertex>
+        #include <project_vertex>
+        // Tongues of flame: two waves running up the shape at different speeds.
+        float fl = (sin(position.y * 41.0 - uTime * 11.0 + position.x * 23.0) * 0.5 + 0.5) * (sin(position.x * 33.0 + position.z * 29.0 + uTime * 7.3) * 0.5 + 0.5);
+        fl = pow(fl, 0.7);
+        vFl = fl;
+        float d = clamp(-mvPosition.z, 0.25, 3.0);
+        mvPosition.xyz += normalize(transformedNormal) * uAura * (uBase + uFlick * fl) * d;
+        mvPosition.y += uAura * fl * uFlick * 1.2 * d;
+        gl_Position = projectionMatrix * mvPosition;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor; uniform float uAura; varying float vFl;
+      void main() {
+        if (uAura < 0.003) discard;
+        gl_FragColor = vec4(uColor * (0.9 + vFl * 1.3), uAura * (0.25 + 0.75 * vFl));
+      }`,
+  });
+}
+
+/** Adds an aura shell to a mesh (same sharing rules as addOutline). */
+export function addAura<T extends THREE.Mesh>(src: T, mat: THREE.ShaderMaterial): THREE.Mesh {
+  const skin = src as unknown as THREE.SkinnedMesh;
+  let shell: THREE.Mesh;
+  if (skin.isSkinnedMesh) {
+    const s = new THREE.SkinnedMesh(src.geometry, mat);
+    s.bind(skin.skeleton, skin.bindMatrix);
+    shell = s;
+  } else shell = new THREE.Mesh(src.geometry, mat);
+  shell.frustumCulled = false;
+  shell.renderOrder = 31;
+  shell.userData.noAO = true;
+  shell.userData.outline = true;
+  src.add(shell);
+  return shell;
+}

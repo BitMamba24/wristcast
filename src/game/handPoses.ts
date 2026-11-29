@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import type { Vec3 } from '../tracking/gestures';
 import { localHand } from '../tracking/synth';
 import type { SpellId } from './spells/types';
+import { chargeEase, tremble } from './anim';
 
 export interface HandPose {
   right: boolean;
@@ -129,7 +130,10 @@ function shape(curl: number): THREE.Vector3[] {
 export interface HandState {
   /** 0..1 while the spell is being charged. */
   charge: number;
-  /** 1 at the moment of the cast, easing to 0: the thrust. */
+  /**
+   * How far into the thrust the hands are: 0 held, 1 thrust out. Values from castCurve run
+   * below 0 (the pull back before the release) and above 1 (the overshoot).
+   */
   cast: number;
   /** 0..1: the hands coming up into view after the spell is picked. */
   appear: number;
@@ -145,10 +149,15 @@ export function bareHands(id: SpellId): 0 | 1 | 2 {
 export function spellHandPoses(id: SpellId, s: HandState): HandPose[] {
   const script = HAND_SCRIPTS[id];
   if (!script) return [];
-  const charge = smooth(Math.min(1, Math.max(0, s.charge)));
-  const cast = smooth(Math.min(1, Math.max(0, s.cast)));
-  // A slow breath at rest, a tremble as the charge builds; and the rise into view.
-  const bob = Math.sin(s.time * 1.7) * 0.012 * (1 - charge) + Math.sin(s.time * 31) * 0.006 * charge * (1 - cast);
+  const charge = chargeEase(s.charge);
+  // Inside 0..1 the thrust is eased; outside it the pose runs on past its keys.
+  const raw = Math.min(1.3, Math.max(-0.35, s.cast));
+  const cast = raw <= 0 || raw >= 1 ? raw : smooth(raw);
+  // A slow breath at rest, a tremble that grows near full charge; and the rise into view.
+  const held = Math.max(0, 1 - Math.abs(cast));
+  const [tx, ty] = tremble(s.charge, s.time);
+  const bob = Math.sin(s.time * 1.7) * 0.012 * (1 - charge) + ty * 0.014 * held;
+  const jitter = tx * 0.01 * held;
   const drop = (1 - smooth(Math.min(1, Math.max(0, s.appear)))) * -0.9;
   const out: HandPose[] = [];
   for (let h = 0; h < script.hands; h++) {
@@ -156,15 +165,17 @@ export function spellHandPoses(id: SpellId, s: HandState): HandPose[] {
     // The left hand follows its own keys when it has them, or mirrors the right.
     const own = !right && script.left ? script.left : null;
     const keys = own ?? script;
-    const held = blend(keys.rest, keys.charged, charge);
-    const now = cast > 0 ? blendPose(held, keys.cast, cast) : held;
+    const held_ = blend(keys.rest, keys.charged, charge);
+    const now = cast !== 0 ? blendPose(held_, keys.cast, cast) : held_;
+    // Fingers lead and trail the hand: they tighten in the pull back and fly open past the mark.
+    now.curl = Math.min(1, Math.max(0, now.curl + Math.max(0, -cast) * 0.5 - Math.max(0, cast - 1) * 0.9));
     const m = right ? 1 : -1;
     const world = shape(now.curl).map((p) => {
       const v = p.clone().applyQuaternion(now.q);
       // Viewer's frame -> MediaPipe world (x right, y down, z away); the left hand is the mirror image.
       return { x: -v.x * m, y: -v.y, z: v.z };
     });
-    out.push({ right, world, ndc: { x: (own ? now.ndc[0] : now.ndc[0] * m) + now.shift, y: now.ndc[1] + bob + drop }, size: now.size });
+    out.push({ right, world, ndc: { x: (own ? now.ndc[0] : now.ndc[0] * m) + now.shift + jitter * (own ? 1 : m), y: now.ndc[1] + bob + drop }, size: now.size });
   }
   return out;
 }

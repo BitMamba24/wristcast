@@ -142,7 +142,7 @@ function house(d: Destructibles, x: number, z: number, rot: number, w: number, d
 
 function tower(d: Destructibles, x: number, z: number, name = 'Tower', R = 2.6, courses = 6, roof = '#4a5cc4') {
   const b = d.addBuilding(name);
-  const stone = '#d6d0c4';
+  const stone = '#ebe3d2';
   const stoneInner = '#8d8476';
   const add = (pts: Pts, c = stone, i = stoneInner, layer: number = LAYER.stone, bevel = 0.05, anchored = false) => d.addStatic(place(pts, x, z, 0), c, i, b, layer, bevel, anchored);
   const segH = 2.4;
@@ -160,7 +160,7 @@ function tower(d: Destructibles, x: number, z: number, name = 'Tower', R = 2.6, 
         pts.push(new THREE.Vector3(Math.cos(a) * r0, y + 0.01, Math.sin(a) * r0));
         pts.push(new THREE.Vector3(Math.cos(a) * r1, y + segH - 0.01, Math.sin(a) * r1));
       }
-      add(pts, s % 2 ? stone : '#c9c2b4');
+      add(pts, s % 2 ? stone : '#ded5c2');
     }
     y += segH;
   }
@@ -333,7 +333,7 @@ function wall(d: Destructibles, name: string, x0: number, z0: number, x1: number
         }
         continue;
       }
-      add(boxPoints(bl - 0.03, bh - 0.02, th, -len / 2 + bl * (c + 0.5), bh * (r + 0.5), 0), (r + c) % 2 ? '#d6d0c4' : '#c7c0b2');
+      add(boxPoints(bl - 0.03, bh - 0.02, th, -len / 2 + bl * (c + 0.5), bh * (r + 0.5), 0), (r + c) % 2 ? '#ebe3d2' : '#ddd4c1');
     }
   }
   for (let c = 0; c < cols; c += 2) add(boxPoints(bl * 0.62, 0.8, th * 0.8, -len / 2 + bl * (c + 0.5), bh * rows + 0.4, 0), '#d6d0c4', LAYER.stone, true);
@@ -348,7 +348,7 @@ function keep(d: Destructibles, x: number, z: number) {
   const b = d.addBuilding('Keep');
   const add = (pts: Pts, c: string, layer: number = LAYER.stone, anchored = false, bevel = 0.08, inner = '#8d8476') => d.addStatic(place(pts, x, z, 0), c, inner, b, layer, bevel, anchored);
   const W = 8, t = 1.0, bh = 1.5, rows = 7, bl = 2;
-  const cols = ['#dcd6ca', '#cdc6b8', '#d4cdc0'];
+  const cols = ['#efe8d8', '#e0d7c4', '#e7dfcd'];
   for (let r = 0; r < rows; r++) {
     for (const side of [1, -1]) {
       for (let c = 0; c < 4; c++) add(boxPoints(bl - 0.03, bh - 0.02, t, -W / 2 + bl * (c + 0.5), bh * (r + 0.5), side * (W / 2 - t / 2)), cols[(r + c) % 3]);

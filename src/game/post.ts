@@ -149,7 +149,7 @@ const GradeShader = {
       }
       // Impact frame: for an instant the picture is pure ink and paper.
       if (uImpact.x > 0.003) {
-        float bw = smoothstep(0.34, 0.42, l + (hash(floor(vUv * vec2(240.0, 150.0))) - 0.5) * 0.04);
+        float bw = smoothstep(0.5, 0.58, l + (hash(floor(vUv * vec2(240.0, 150.0))) - 0.5) * 0.04);
         if (uImpact.y > 0.5) bw = 1.0 - bw;
         col = mix(col, vec3(bw), uImpact.x);
       }
@@ -305,6 +305,10 @@ export class PostFX {
   setImpact(amount: number, inverted: boolean) {
     this.impactAmount = amount;
     this.impactInverted = inverted;
+  }
+
+  get speedAmount() {
+    return this.speed;
   }
 
   /** Speed lines at the screen edges (0..1), set every frame. */

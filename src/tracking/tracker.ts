@@ -33,6 +33,15 @@ export class HandTracker {
   private lastRun = -Infinity;
   /** Shortest time between two detections (ms). */
   minInterval = 30;
+  /** Every camera frame is tracked, and the camera is asked for 60 a second (bare-hand spells). */
+  fast = false;
+  /** When the camera took the picture now being shown (ms, page clock), if the browser says. */
+  private captured = 0;
+  /** Smoothed milliseconds from the camera taking a picture to its landmarks being ready. */
+  lagMs = 0;
+  /** Camera frames a second, measured. */
+  cameraFps = 0;
+  private lastFrameAt = 0;
   latest: HandFrame | null = null;
   /** Time of the last processed frame (with or without a hand). */
   lastDetect = 0;
@@ -85,11 +94,15 @@ export class HandTracker {
     const v = this.video as FrameVideo;
     if (typeof v.requestVideoFrameCallback === 'function') {
       this.hasFrameCallback = true;
-      const onFrame = () => {
+      const onFrame = (now?: number, meta?: { captureTime?: number; presentationTime?: number }) => {
         this.fresh = true;
-        if (this.running) v.requestVideoFrameCallback!(onFrame);
+        this.captured = meta?.captureTime ?? meta?.presentationTime ?? now ?? performance.now();
+        const at = now ?? performance.now();
+        if (this.lastFrameAt && at > this.lastFrameAt) this.cameraFps = this.cameraFps * 0.9 + (1000 / (at - this.lastFrameAt)) * 0.1;
+        this.lastFrameAt = at;
+        if (this.running) v.requestVideoFrameCallback!(onFrame as () => void);
       };
-      v.requestVideoFrameCallback(onFrame);
+      v.requestVideoFrameCallback(onFrame as () => void);
     }
     onStatus('');
   }
@@ -108,6 +121,10 @@ export class HandTracker {
     const t0 = performance.now();
     const res = this.landmarker.detectForVideo(this.video, now);
     this.detectMs = this.detectMs * 0.9 + (performance.now() - t0) * 0.1;
+    if (this.captured > 0) {
+      const lag = performance.now() - this.captured;
+      if (lag >= 0 && lag < 500) this.lagMs = this.lagMs ? this.lagMs * 0.9 + lag * 0.1 : lag;
+    }
     this.lastDetect = now;
     this.frames++;
     if (res.landmarks.length > 0) {
@@ -153,6 +170,18 @@ export class HandTracker {
     } finally {
       this.reconfiguring = false;
     }
+  }
+
+  /**
+   * Low-lag mode for the bare-hand spells: no spacing between detections, and the camera is
+   * asked for 60 frames a second (it gives what it can; most laptop cameras stay at 30).
+   */
+  setFast(on: boolean) {
+    if (on === this.fast) return;
+    this.fast = on;
+    this.minInterval = on ? 10 : 30;
+    const track = this.stream?.getVideoTracks()[0];
+    void track?.applyConstraints({ frameRate: { ideal: on ? 60 : 30 } }).catch(() => undefined);
   }
 
   stop() {

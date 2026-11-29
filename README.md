@@ -1,9 +1,10 @@
 # Wristcast
 
 An open-world wizard game for the browser that you play with your real hands through a
-laptop webcam (or with mouse and keys). You walk a valley of meadows, forests, a river and
-a lake, ruins and villages, with eight spells and one enormous problem: a moss giant that
-is walking toward you.
+laptop webcam (or with mouse and keys). You walk a drawn, cel-shaded valley of flower
+meadows, woods, a river and a lake, with a village, a castle, a windmill and ruins in it,
+with eight spells and one enormous problem: a moss giant that is walking toward you.
+Nearly everything in the valley can be broken.
 
 Live: https://game.sulnius.com
 
@@ -34,13 +35,17 @@ Working name; rename freely.
 
 - **Staff or hands, never both.** Spells 1 to 4 are cast with the staff: it floats where
   your hand is and your hand itself is not drawn. Spells 5 to 8 are cast with bare hands:
-  the staff sinks out of view and your tracked hands are drawn instead. The Rasengan
-  floats above your palm. Kamehameha and Spirit Bomb need both hands in the picture; with
+  the staff sinks out of view and your own hands are drawn instead, copied from the 21
+  tracked points of each (pointing, pinching, a roll of the wrist all show), where they are
+  in the picture and nearer or further by their size, each on a robed arm that runs down to
+  a shoulder below the view. The Rasengan floats above your palm. Kamehameha and Spirit Bomb need both hands in the picture; with
   only one in view the game says so. Hands held side by side also charge the Kamehameha, as
   an easier fallback. The hand you aim with stays the one that was in view first.
 - The tracker looks for a second hand only while Kamehameha or Spirit Bomb is picked:
   looking for two costs about twice as much per camera frame (about 17 ms against 9 ms on
-  an M5 Pro), so the other spells keep the faster one-hand tracking.
+  an M5 Pro), so the other spells keep the faster one-hand tracking. While a bare-hand
+  spell is picked every camera frame is tracked and the camera is asked for 60 a second
+  (most laptop cameras stay at 30).
 
 ### With mouse and keys
 
@@ -53,16 +58,23 @@ Working name; rename freely.
   spell: an open palm under the orb, wrists together for the Kamehameha, both arms raised
   under the star (the view tips up to show it), and a thrust forward on the cast.
 - `W A S D` / arrows walk, `Shift` sprints, `Space` jumps, `Q` / `E` turn, `1`-`8` pick a
-  spell, `R` puts the valley back as it was, `M` mutes, `H` hides the webcam preview.
+  spell, `R` puts the valley back as it was, `M` mutes, `H` hides the webcam preview,
+  `?` shows the controls.
 
-Area spells show a ring on the ground where they will land. The top left shows your health
-and the kill count; the top centre shows the giant's health and how far away it is. At zero
-health you fall and wake up at the start.
+Area spells show a ring on the ground where they will land. At zero health you fall and
+wake up at the start.
 
-**Quality** (button, top right): High, Medium or Low. On the first visit the game starts on
-High and steps down if the first seconds run below 50 fps; the choice is remembered.
-**Sound** has a mute button and a volume slider next to it. Add `?dof` to the URL for an
-optional depth-of-field effect and `?nolock` to never ask for pointer lock.
+**The screen is kept clear.** Top left: eight small spell icons with their keys (a ring
+sweeps round an icon while its gesture is held, and empties while the spell rests), the
+spell's name, a slim health bar and the count of giants felled. Top centre: the giant's
+health as one thin line. Top right: `?` (the controls) and a gear (quality, sound, volume,
+webcam preview). The webcam picture is small, bottom right, and only there in webcam play.
+The controls are spelled out on the start card the first time you visit.
+
+**Quality** (in the gear): High, Medium or Low. On the first visit the game starts on High
+and steps down if the first seconds run below 50 fps; the choice is remembered. Low drops
+the ink outlines round the world's shapes, the sun shafts and most of the grass. Add `?dof`
+to the URL for an optional depth-of-field effect and `?nolock` to never ask for pointer lock.
 
 The camera picture never leaves the browser. Hand tracking runs locally with MediaPipe.
 
@@ -85,9 +97,19 @@ so and the changes last until the page is closed.
 
 ## What is in the world
 
-- **The valley**: 640 m square. A river runs through it into a lake; hills and forests rise
-  on both sides; dirt paths link the starting village to a lakeside hamlet, a stone circle
-  and three ruins.
+- **The valley**: 640 m square. A river runs through it into a lake; hills and woods rise
+  on both sides, ringed by three ranks of far hills and mountains. Paths link the starting
+  village (half-timbered houses round a tower, a bridge over the river, fences) to a castle
+  with a keep, a windmill, a lakeside hamlet, stone circles, a camp and ruins. Round oaks,
+  pines, pink blossom trees, birches, bushes and mossy boulders; flowers in drifts of blue,
+  pink, white and yellow.
+- **The look**: sunlight falls in flat bands, solid things have an ink line round them, the
+  sky is a strong blue with drawn cumulus, and nothing is allowed to burn out to white.
+- **Breaking things**: about 1,600 building blocks and 1,650 trees and bushes. Buildings
+  come apart block by block; trees come down as logs and leafy lumps. Blasts, the
+  singularity, the tornado, the beam, the orb and the lightning strike all do it, and so
+  does the giant, which smashes through whatever stands between it and you. `R` puts it
+  all back.
 - **The giant**: one monster at a time, a moss golem about eleven metres tall (the Moss
   Colossus), modelled and animated in code. It rises about a hundred metres away and walks
   straight at you at 1.5 m/s, well under a third of your walking pace, so it takes over a
@@ -107,6 +129,9 @@ so and the changes last until the page is closed.
   light from the whole valley into a huge sphere overhead for four seconds and throws it
   for the biggest blast in the game; it then rests for 14 seconds (the spell bar counts
   down).
+- **Big hits** stop the world for a few hundredths of a second and flash the picture to
+  ink and paper; a charge draws speed lines, a flame round the staff or the hands, and dust
+  and stones up off the ground; a release punches the view in.
 - **Grass** remembers what happened to it: it burns, the embers cool, and it grows back by
   itself in about a minute and a half.
 
@@ -130,7 +155,12 @@ Stack: Vite, TypeScript, Three.js, Rapier (physics), MediaPipe Tasks Vision Hand
 | `src/game/spells/` | one module per spell behind a common interface (`types.ts`); `select.ts` maps gestures and keys to spells; `explosion.ts` is the shared blast |
 | `src/game/world/heightmap.ts` | the shape of the world as pure math: heights, river, lake, paths, sites, masks |
 | `src/game/world/grassState.ts` | the burnt / lush / heat map the shaders sample |
-| `src/game/environment.ts` | sky, sun, chunked terrain with three levels of detail, camera-following grass and flowers, forests, water |
+| `src/game/environment.ts` | sky, sun, chunked terrain with three levels of detail, camera-following grass and flowers, water |
+| `src/game/scenery.ts` | trees, bushes, boulders and the rings of far hills |
+| `src/game/toon.ts` | the drawn look: banded light, ink outlines, charge auras |
+| `src/game/shards.ts`, `pool.ts` | what trees break into: pooled, sleeping physics pieces |
+| `src/game/anim.ts`, `juice.ts`, `arm.ts` | cast and charge curves, springs, the two-bone arm (pure); hit-stop, impact frames, zoom punch (pure); the first-person arm |
+| `src/hudState.ts` | the thin HUD's state (pure) |
 | `src/game/player.ts` | Rapier kinematic character controller, health, respawn |
 | `src/game/aim.ts` | aim ray, mouse look, edge turning, hand-to-reticle mapping (pure) |
 | `src/game/volume.ts`, `fires.ts`, `lights.ts` | solid fire and smoke puffs, grass flames, the pooled fire light |
@@ -142,7 +172,8 @@ Stack: Vite, TypeScript, Three.js, Rapier (physics), MediaPipe Tasks Vision Hand
 | `src/game/monsterAI.ts`, `monsters.ts` | the giant: its state machine (pure), body, animation, one-at-a-time spawning |
 | `src/game/debris.ts` | pooled physics rubble |
 | `src/game/audio.ts` | sample-based sound: layering, HRTF panning, reverb, limiter |
-| `src/game/destructibles.ts`, `hull.ts`, `village.ts` | breakable buildings made of convex blocks |
+| `src/game/destructibles.ts`, `hull.ts`, `village.ts` | breakable buildings made of convex blocks (an untouched building is one merged mesh); the village, castle, windmill, bridge and fences |
+| `scripts/review.mjs`, `record.mjs` | review screenshots and short recordings of single assets and spells |
 
 To add a spell: write a module that implements `Spell`, add it in `spells/index.ts`, give
 it a gesture, a key and a place in `SPELL_ORDER` in `select.ts`, an icon in `main.ts` and an orb

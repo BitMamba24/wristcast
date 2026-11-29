@@ -88,6 +88,25 @@ const scenes = {
     await page.keyboard.press('KeyR'); await sleep(600);
     console.log('after R', JSON.stringify(await ev('window.__wristcast.state().world')));
   },
+  juice: async () => {
+    await w('clearMonsters'); await w('god', true); await view(0, 24, 0, 0.5, -4);
+    // Charging the staff: aura, tremble, dust and stones lifting, speed lines.
+    await page.keyboard.press('Digit2'); await sleep(500); await page.mouse.down(); await sleep(1050); await shot('fx-charge-staff');
+    await ev('window.__wristcast.game.impactFrame.hold = true');
+    await page.mouse.up();
+    await page.waitForFunction(() => window.__wristcast.state().juice.impactFrames > 0, null, { timeout: 15000 });
+    await sleep(60); await shot('fx-impact-frame');
+    await ev('window.__wristcast.game.impactFrame.hold = false'); await sleep(120); await shot('fx-meteor-blast'); await sleep(500); await shot('fx-meteor-rings'); await sleep(3500);
+    await page.keyboard.press('KeyR'); await sleep(400); await w('clearMonsters');
+    // Charging bare hands.
+    await page.keyboard.press('Digit8'); await sleep(900); await page.mouse.down(); await sleep(3900); await shot('fx-charge-hands'); await page.mouse.up(); await sleep(350); await shot('fx-star-thrown');
+    await page.waitForFunction(() => window.__wristcast.state().explosions > 0, null, { timeout: 15000 }); await sleep(180); await shot('fx-star-blast'); await sleep(900); await shot('fx-star-after'); await sleep(3000);
+    await page.keyboard.press('KeyR'); await sleep(400); await w('clearMonsters');
+    // Storm Edge dash: speed lines.
+    await page.keyboard.press('Digit6'); await sleep(900); await page.mouse.down(); await page.mouse.up(); await sleep(140); await shot('fx-dash-speed-lines'); await sleep(1500);
+    await page.keyboard.press('Digit1'); await sleep(600); await page.mouse.down(); await page.mouse.up();
+    await page.waitForFunction(() => window.__wristcast.state().explosions > 0, null, { timeout: 15000 }); await sleep(70); await shot('fx-fireball-burst');
+  },
   hand: async () => {
     await w('clearMonsters'); await view(0, 24, 0, 3, -11);
     await page.keyboard.press('Digit5'); await sleep(900); await page.mouse.down(); await sleep(900); await shot('hand-vortex'); await page.mouse.up(); await sleep(1200);

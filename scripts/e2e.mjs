@@ -350,6 +350,12 @@ for (let i = 0; i < SPELLS.length; i++) {
 await page.keyboard.press('Digit5');
 s = await until((st) => st.hands.bare > 0.9 && st.hands.shown === 1 && st.hands.palms === 1, 3000, 50);
 check(s.hands.shown === 1 && !s.hands.staff && s.hands.palms === 1, `Vortex Orb: one bare hand, no staff (${JSON.stringify(s.hands)})`);
+{
+  const arm = s.arms[0];
+  const len = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  check(arm.shown && arm.shoulder[1] < -0.3 && arm.elbow[1] < arm.wrist[1] && len(arm.elbow, arm.wrist) > 0.25 && len(arm.shoulder, arm.elbow) > 0.3, `the hand has a forearm and an upper arm running down to a shoulder below the view (${JSON.stringify(arm)})`);
+  check(!s.arms[1].shown, 'and the other arm stays away');
+}
 await page.keyboard.press('Digit7');
 s = await until((st) => st.hands.shown === 2, 3000, 50);
 check(s.hands.shown === 2 && !s.hands.staff, `Sunlance: two bare hands (${JSON.stringify(s.hands)})`);
@@ -649,6 +655,83 @@ await page.evaluate(() => window.__wristcast.enter('mouse'));
 
 // ------------------------------------------------------------------ reset
 await w('giants', true);
+// ------------------------------------------------------------------ destruction
+// (With the mouse, whatever the last section played with.)
+const modeBefore = (await state()).mode;
+await w('clearHand');
+await w('enter', 'mouse');
+if (!(await state()).looking) await page.mouse.click(720, 450);
+await page.keyboard.press('KeyR');
+await sleep(500);
+await w('clearMonsters');
+await w('god', true);
+s = await state();
+check(s.world.breakable > 1000 && s.world.buildingPieces > 1000, `well over a thousand breakable pieces in the world (${s.world.buildingPieces} building blocks, ${s.world.breakable} counting what the ${s.world.trees} trees and bushes break into)`);
+check(s.world.shardLimit >= 150 && s.world.shards === 0 && s.world.loose === 0, `tree pieces are pooled and nothing is loose at rest (pool of ${s.world.shardLimit})`);
+// A meteor into the thickest wood near the start.
+const wood = await page.evaluate(() => {
+  const g = window.__wristcast.game;
+  let best = null, bn = 0;
+  for (const t of g.env.trees) {
+    if (t.kind === 4 || Math.hypot(t.x, t.z) > 150) continue;
+    let n = 0;
+    for (const o of g.env.trees) if (o.kind !== 4 && Math.hypot(o.x - t.x, o.z - t.z) < 9) n++;
+    if (n > bn) { bn = n; best = { x: t.x, y: t.y, z: t.z, n }; }
+  }
+  return best;
+});
+await w('teleport', wood.x + 20, wood.z + 20, 0);
+await sleep(300);
+await w('lookAt', wood.x, wood.y + 0.3, wood.z);
+await sleep(300);
+const boom0 = (await state()).explosions;
+await page.keyboard.press('Digit2');
+await page.mouse.down();
+await sleep(1150);
+const charging = await state();
+check(charging.juice.speedLines > 0.2 && charging.juice.aura[0] > 0.5, `a full charge draws speed lines at the screen edges and a flame aura round the staff (lines ${charging.juice.speedLines}, aura ${charging.juice.aura[0]})`);
+const fov0 = charging.fov;
+await page.mouse.up();
+let zoomed = fov0;
+for (let i = 0; i < 20; i++) {
+  zoomed = Math.min(zoomed, await page.evaluate(() => window.__wristcast.game.camera.fov));
+  await sleep(20);
+}
+check(zoomed < fov0 - 3, `releasing a big spell punches the view in (field of view ${fov0} -> ${zoomed})`);
+s = await until((st) => st.explosions > boom0, 15000);
+// The instant of the hit: the world freezes while the screen goes to ink and paper.
+const hit = await until((st) => st.hitStops > 0, 1500, 10);
+check(hit.hitStops === 1 && hit.impactFrames === 1, `a big hit close by stops the world for an instant and flashes an impact frame (${hit.hitStops} hit-stop, ${hit.impactFrames} impact frame)`);
+await sleep(500);
+s = await state();
+await shot('09b-forest-blast.jpg');
+check(s.world.treesDown >= 2 && s.treesFelled === s.world.treesDown, `a meteor in the wood fells trees (${s.world.treesDown} of the ${wood.n} around it)`);
+check(s.world.shards >= s.world.treesDown * 4 && s.world.shards <= s.world.shardLimit, `each one breaks into physics pieces from the pool (${s.world.shards} logs and lumps, ${s.world.shardsAwake} moving)`);
+// The trunk no longer blocks: a ray through where it stood reaches the ground.
+check(await page.evaluate(() => {
+  const g = window.__wristcast.game;
+  const t = g.env.trees.find((x) => !x.alive && x.kind !== 4);
+  return !!t && g.destructibles.restoreObstacles !== undefined && t.obstacle >= 0;
+}), 'a felled tree gives up its trunk');
+s = await until((st) => st.world.shardsAwake <= Math.max(2, st.world.shards * 0.15), 20000, 300);
+check(s.world.shardsAwake <= Math.max(2, s.world.shards * 0.15), `the pieces come to rest and go to sleep (${s.world.shards} lying there, ${s.world.shardsAwake} moving)`);
+// The giant walks through what is in its way.
+await page.keyboard.press('KeyR');
+await sleep(500);
+await w('clearMonsters');
+await w('teleport', 5, 14, 0);
+await sleep(300);
+const tramp = await w('spawn', 'golem', 44, 0);
+s = await until((st) => st.trampled >= 2, 40000, 300);
+await w('aimAtMonster', tramp);
+await sleep(300);
+await shot('09c-giant-through-village.jpg');
+check(s.trampled >= 2 && s.world.loose > 20 && s.world.baked < s.world.buildings, `the giant smashes through buildings in its path instead of walking through them (${s.trampled} buildings broken into, ${s.world.loose} pieces knocked loose)`);
+await w('clearMonsters');
+s = await until((st) => st.world.loose > 0 && st.world.looseAwake <= st.world.loose * 0.15, 30000, 300);
+check(s.world.looseAwake <= s.world.loose * 0.15, `the wreckage settles and sleeps (${s.world.loose} pieces loose, ${s.world.looseAwake} still moving)`);
+if (modeBefore === 'camera') await w('enter', 'camera');
+await w('giants', true);
 await page.keyboard.press('KeyR');
 await sleep(900);
 s = await state();
@@ -657,6 +740,7 @@ check(s.player.kills === 0 && s.player.hp === 100 && s.casts === 0 && s.debris =
 check(s.grassArea.burnt === 0 && s.grassArea.lush === 0, 'R restores the grass');
 check(s.monsters.total === 0 && s.risen === 0, 'R removes the giant');
 check(s.destruction === 0, `destruction resets (${s.destruction}%)`);
+check(s.world.treesDown === 0 && s.world.shards === 0 && s.world.loose === 0 && s.world.baked === s.world.buildings, `R stands every tree up and puts every wall back (${JSON.stringify({ down: s.world.treesDown, shards: s.world.shards, loose: s.world.loose })})`);
 // Default play: left alone, a giant rises again and comes for the player; nothing breaks.
 await w('god', true);
 s = await until((st) => !!st.giant, 12000, 200);

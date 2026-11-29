@@ -21,6 +21,8 @@ class ShardSet {
   private prevQ: THREE.Quaternion[] = [];
   private curQ: THREE.Quaternion[] = [];
   private asleep: Uint8Array;
+  private calm: Float32Array;
+  private age: Float32Array;
   private m = new THREE.Matrix4();
   private p = new THREE.Vector3();
   private q = new THREE.Quaternion();
@@ -31,6 +33,8 @@ class ShardSet {
   constructor(world: RAPIER.World, private kind: 'log' | 'lump', capacity: number, geo: THREE.BufferGeometry) {
     this.pool = new SlotPool(capacity);
     this.asleep = new Uint8Array(capacity);
+    this.calm = new Float32Array(capacity);
+    this.age = new Float32Array(capacity);
     this.mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.92 }), capacity);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.castShadow = true;
@@ -79,6 +83,8 @@ class ShardSet {
     this.prevQ[i].copy(quat);
     this.curQ[i].copy(quat);
     this.asleep[i] = 0;
+    this.calm[i] = 0;
+    this.age[i] = 0;
     this.mesh.setColorAt(i, this.color.set(color).offsetHSL(0, 0, (Math.random() - 0.5) * 0.06));
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
@@ -105,6 +111,15 @@ class ShardSet {
       const was = this.asleep[i];
       this.asleep[i] = body.isSleeping() ? 1 : 0;
       if (was && this.asleep[i]) continue;
+      // Logs and lumps on a slope can creep for ever: once all but still for a second, sleep.
+      if (!this.asleep[i]) {
+        const v = body.linvel(), w = body.angvel();
+        const sp = Math.hypot(v.x, v.y, v.z);
+        this.calm[i] = sp < 0.5 && Math.hypot(w.x, w.y, w.z) < 1.5 ? this.calm[i] + dt : 0;
+        this.age[i] += dt;
+        // And anything still trundling downhill after a few seconds is stopped where it is.
+        if (this.calm[i] > 0.8 || (this.age[i] > (this.kind === 'log' ? 6 : 3.5) && sp < 2.5)) body.sleep();
+      }
       const t = body.translation();
       const r = body.rotation();
       this.prev[i].copy(this.cur[i]);

@@ -34,6 +34,16 @@ export class OneEuro {
   }
 }
 
+/**
+ * Tuning for the hand, as [minCutoff (Hz), beta]. The cut-off rises with speed by `beta` Hz
+ * for each unit per second, so the two sets differ by the units they filter:
+ *  image: picture coordinates (0..1). A hand crossing the picture in a second gets about
+ *         10 Hz (some 16 ms behind); a hand held still gets 1.3 Hz and does not shiver.
+ *  world: metres round the palm. Fingers curl at a few tenths of a metre a second, so beta
+ *         is large: 0.3 m/s gets about 18 Hz (9 ms behind) where the old setting gave under 2.
+ */
+export const HAND_FILTER = { image: [1.3, 9], world: [1.6, 55] } as const;
+
 export interface P3 {
   x: number;
   y: number;

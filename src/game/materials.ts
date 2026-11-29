@@ -219,7 +219,7 @@ export function makeSurfaceMaterial(): THREE.MeshStandardMaterial {
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         // A little self-light: walls in shade stay the colour they were painted.
-        totalEmissiveRadiance += diffuseColor.rgb * 0.16;
+        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.3, 0.27, 0.22);
         if (li == ${LAYER.glass}) {
           // Warm window glow with a slow candle flicker; bright enough to bloom.
           float flick = 0.85 + 0.15 * sin(uTime * 5.0 + surfHash(floor(vAUv * 0.5)) * 30.0) * sin(uTime * 2.3 + vAUv.x * 3.0);

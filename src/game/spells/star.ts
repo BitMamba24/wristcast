@@ -38,14 +38,17 @@ const STAR_FRAG = /* glsl */ `
     float a = atan(vP.z, vP.x);
     vec2 q = vec2(cos(a), sin(a)) * 2.2 + vec2(vP.y * 3.0, uTime * 0.6);
     float cell = n(q + n(q * 2.0 - uTime * 0.9) * 1.4);
-    vec3 core = vec3(1.25, 1.22, 1.2), rose = vec3(1.5, 0.6, 1.05), deep = vec3(0.8, 0.25, 0.65);
-    // White-hot and overexposed across the middle; the boil only shows toward the limb.
+    // Drawn in flat bands like a cel: a small white heart, pale gold, rose, a deep rim.
+    // Nothing here is brighter than paper, so the sphere keeps its shape however big it is.
+    vec3 heart = vec3(1.0, 0.99, 0.93), gold = vec3(1.0, 0.86, 0.62), rose = vec3(1.0, 0.52, 0.78), deep = vec3(0.62, 0.2, 0.62);
+    float f = facing + (cell - 0.5) * 0.16;
+    vec3 col = mix(deep, rose, smoothstep(0.2, 0.23, f));
+    col = mix(col, gold, smoothstep(0.46, 0.49, f));
+    col = mix(col, heart, smoothstep(0.76, 0.79, f));
     float limb = 1.0 - facing;
-    vec3 col = mix(core, mix(rose, core, smoothstep(0.3, 0.7, cell)), smoothstep(0.25, 0.8, limb));
     // A crackling edge: a thin bright rim that flickers along its length.
     float crack = n(vec2(a * 9.0 + uTime * 6.0, vP.y * 14.0 - uTime * 3.0));
-    col = mix(col, deep, smoothstep(0.82, 0.97, limb) * 0.6);
-    col += vec3(1.6, 1.0, 1.4) * smoothstep(0.86, 1.0, limb) * smoothstep(0.35, 0.8, crack);
+    col += vec3(0.5, 0.3, 0.45) * smoothstep(0.86, 1.0, limb) * smoothstep(0.35, 0.8, crack);
     gl_FragColor = vec4(col * uFade, 1.0);
   }`;
 
@@ -132,7 +135,7 @@ export class GatheringStar implements Spell {
     });
     this.sphere = new THREE.Mesh(new THREE.SphereGeometry(1, 36, 24), this.mat);
     this.sphere.userData.noAO = true;
-    this.halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: rayTexture(), color: new THREE.Color(0.26, 0.2, 0.26), blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true }));
+    this.halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: rayTexture(), color: new THREE.Color(0.11, 0.08, 0.11), blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true }));
     for (const o of [this.sphere, this.halo]) {
       o.frustumCulled = false;
       o.renderOrder = 10;
@@ -279,7 +282,7 @@ export class GatheringStar implements Spell {
       ctx.scene.add(sw.mesh);
     }
     ctx.fx.sparks.emit({ count: 320, pos: at, spread: 3, color: '#fff4c8', color2: '#ffb0e0', intensity: 3.8, size: 0.22, life: 3.6, speed: 38, gravity: 6, drag: 0.7 });
-    ctx.post.flashColor(0.5, 0.42, 0.46);
+    ctx.post.flashColor(0.16, 0.13, 0.15);
     ctx.impact(at, 1.7, [1, 0.8, 0.9]);
     ctx.addShake(1, at, 260);
     ctx.fovKick(0.55);

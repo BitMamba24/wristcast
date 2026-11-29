@@ -271,25 +271,39 @@ export function makeFireballMesh() {
   return g;
 }
 
-/** Expanding ground ring of light and heat after an explosion. */
+/**
+ * A drawn shockwave: a crisp ring of light racing out along the ground with a thin white
+ * line on its leading edge, and behind it a slower scalloped ring of smoke, both with the
+ * wobble of a hand-drawn line rather than the soft fall-off of a glow.
+ */
 export class Shockwave {
   readonly mesh: THREE.Mesh;
   age = 0;
   private mat: THREE.ShaderMaterial;
+  private smoke: THREE.ShaderMaterial;
   constructor(at: THREE.Vector3, private maxR = 9, color = new THREE.Color(2.4, 1.1, 0.35), private life = 0.6) {
+    const vertexShader = /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+    const seed = Math.random() * 20;
     this.mat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
-      uniforms: { uT: { value: 0 }, uColor: { value: color } },
-      vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      uniforms: { uT: { value: 0 }, uColor: { value: color.clone().multiplyScalar(0.62) }, uSeed: { value: seed } },
+      vertexShader,
       fragmentShader: /* glsl */ `
-        uniform float uT; uniform vec3 uColor; varying vec2 vUv;
+        uniform float uT, uSeed; uniform vec3 uColor; varying vec2 vUv;
         void main() {
-          float r = length(vUv - 0.5) * 2.0;
-          float ring = smoothstep(uT - 0.18, uT, r) * smoothstep(uT + 0.04, uT, r);
-          gl_FragColor = vec4(uColor, ring * (1.0 - uT));
+          vec2 p = (vUv - 0.5) * 2.0;
+          float a = atan(p.y, p.x);
+          // The line wobbles round the ring, as a brush would.
+          float r = length(p) + (sin(a * 7.0 + uSeed) * 0.012 + sin(a * 17.0 + uSeed * 2.3) * 0.007) * (0.4 + uT);
+          float band = smoothstep(uT - 0.13, uT - 0.11, r) * smoothstep(uT + 0.005, uT - 0.005, r);
+          float line = smoothstep(uT - 0.035, uT - 0.025, r) * smoothstep(uT + 0.005, uT - 0.005, r);
+          float second = smoothstep(uT * 0.62 - 0.03, uT * 0.62 - 0.02, r) * smoothstep(uT * 0.62 + 0.004, uT * 0.62 - 0.004, r);
+          float fade = pow(1.0 - uT, 0.8);
+          vec3 col = uColor * (band * 0.75 + second * 0.9) + vec3(1.0) * line * 1.1;
+          gl_FragColor = vec4(col, max(band, max(line, second)) * fade);
         }`,
     });
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.mat);
@@ -298,12 +312,104 @@ export class Shockwave {
     this.mesh.position.y += 0.15;
     this.mesh.scale.setScalar(this.maxR);
     this.mesh.renderOrder = 7;
+    // The smoke ring: flat tones, a scalloped outer edge, hollow in the middle.
+    this.smoke = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: { uT: { value: 0 }, uSeed: { value: seed } },
+      vertexShader,
+      fragmentShader: /* glsl */ `
+        uniform float uT, uSeed; varying vec2 vUv;
+        void main() {
+          vec2 p = (vUv - 0.5) * 2.0;
+          float a = atan(p.y, p.x);
+          float r = length(p);
+          float R = uT * 0.72;
+          float puff = abs(sin(a * 9.0 + uSeed)) * 0.05 + abs(sin(a * 23.0 + uSeed * 1.7)) * 0.02;
+          float w = 0.1 * (1.0 - uT * 0.5);
+          float outer = smoothstep(R + puff + 0.008, R + puff - 0.008, r);
+          float inner = smoothstep(R - w - puff * 0.5 - 0.008, R - w - puff * 0.5 + 0.008, r);
+          float body = outer * inner;
+          // Two tones: lit toward the outside, shaded inside.
+          vec3 col = mix(vec3(0.62, 0.6, 0.66), vec3(0.96, 0.95, 0.93), smoothstep(R - w * 0.5, R - w * 0.5 + 0.02, r));
+          gl_FragColor = vec4(col, body * smoothstep(1.0, 0.55, uT) * 0.85);
+        }`,
+    });
+    const ring = new THREE.Mesh(this.mesh.geometry, this.smoke);
+    ring.position.z = 0.04;
+    ring.renderOrder = 6;
+    this.mesh.add(ring);
   }
   /** Returns false once finished. */
   update(dt: number) {
     this.age += dt;
     const t = Math.min(1, this.age / this.life);
     this.mat.uniforms.uT.value = 1 - Math.pow(1 - t, 2.2);
+    // The smoke trails the light and lingers.
+    const ts = Math.min(1, this.age / (this.life * 1.9));
+    this.smoke.uniforms.uT.value = 1 - Math.pow(1 - ts, 2.0);
+    return ts < 1;
+  }
+  dispose() {
+    this.mesh.geometry.dispose();
+    this.mat.dispose();
+    this.smoke.dispose();
+  }
+}
+
+/**
+ * The drawn flash of a hit: a many-pointed star, white with a coloured rim, that snaps
+ * open facing the camera and is gone in a few frames.
+ */
+export class Starburst {
+  readonly mesh: THREE.Mesh;
+  age = 0;
+  private mat: THREE.ShaderMaterial;
+  constructor(at: THREE.Vector3, private size = 6, color = new THREE.Color(1.6, 0.8, 0.25), private life = 0.16, points = 9) {
+    this.mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      fog: false,
+      uniforms: { uT: { value: 0 }, uColor: { value: color }, uPoints: { value: points }, uSeed: { value: Math.random() * 6.28 } },
+      vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: /* glsl */ `
+        uniform float uT, uPoints, uSeed; uniform vec3 uColor; varying vec2 vUv;
+        float hash(float n) { return fract(sin(n * 91.3) * 43758.5453); }
+        void main() {
+          vec2 p = (vUv - 0.5) * 2.0;
+          float a = atan(p.y, p.x) + uSeed;
+          float r = length(p);
+          // Spikes of uneven length round a small round heart.
+          float k = a / 6.2832 * uPoints;
+          float id = floor(k);
+          float across = abs(fract(k) - 0.5) * 2.0;
+          float len = 0.45 + 0.55 * hash(id + 3.0);
+          float spike = (1.0 - across) * len;
+          float edge = max(0.2, spike) * (0.5 + 0.5 * uT);
+          float fill = smoothstep(edge + 0.012, edge - 0.012, r);
+          float rim = smoothstep(edge * 0.72 - 0.01, edge * 0.72 + 0.01, r);
+          vec3 col = mix(vec3(1.3), uColor, rim);
+          // It opens from the middle as it dies: a ring of spikes, then nothing.
+          float hole = smoothstep(uT * 1.1 - 0.35, uT * 1.1 - 0.3, r / max(edge, 0.01));
+          gl_FragColor = vec4(col, fill * hole);
+        }`,
+    });
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.mat);
+    this.mesh.position.copy(at);
+    this.mesh.scale.setScalar(size * 0.6);
+    this.mesh.renderOrder = 20;
+    this.mesh.frustumCulled = false;
+    this.mesh.onBeforeRender = (_r, _s, camera) => {
+      this.mesh.quaternion.copy(camera.quaternion);
+    };
+  }
+  update(dt: number) {
+    this.age += dt;
+    const t = Math.min(1, this.age / this.life);
+    this.mat.uniforms.uT.value = t;
+    this.mesh.scale.setScalar(this.size * (0.6 + 0.55 * (1 - (1 - t) * (1 - t))));
     return t < 1;
   }
   dispose() {

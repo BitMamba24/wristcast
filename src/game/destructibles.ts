@@ -40,6 +40,13 @@ export interface Piece {
   supportId: number | null;
   /** Speed after the last physics step (to notice hard landings). */
   speed: number;
+  /** The body was asleep at the last step, and the mesh has caught up with it. */
+  asleep?: boolean;
+  settled?: boolean;
+  /** Seconds it has been all but still. */
+  calm?: number;
+  /** Seconds since it last moved fast. */
+  looseFor?: number;
 }
 
 export interface BuildingDef {
@@ -65,6 +72,10 @@ export class Destructibles {
   /** Called once when a building is first disturbed (moving parts hand over to physics). */
   readonly onWake = new Map<number, () => void>();
   readonly pieces = new Map<number, Piece>();
+  /** The pieces that can move: the only ones the per-step work looks at. */
+  private loose = new Set<Piece>();
+  /** Fixed decorations still hanging on a wall. */
+  private hung = new Set<Piece>();
   readonly buildings: BuildingDef[] = [];
   world!: RAPIER.World;
   terrainCollider: RAPIER.Collider | null = null;
@@ -152,6 +163,7 @@ export class Destructibles {
           }
         }
         p.supportId = best ? best.id : null;
+        if (best) this.hung.add(p);
       }
     }
   }
@@ -191,12 +203,15 @@ export class Destructibles {
     this.seed = (this.seed * 48271) % 2147483647;
     paintPiece(geometry, rest, base, inner, layer, cuts, this.seed);
     const mesh = new THREE.Mesh(geometry, this.material);
+    // Fixed pieces never move: their matrix is written once. Loose ones are updated by hand.
+    mesh.matrixAutoUpdate = false;
     mesh.castShadow = volume > 0.02;
     mesh.receiveShadow = true;
     mesh.position.copy(pos);
     mesh.quaternion.copy(quat);
     const id = this.nextId++;
     mesh.userData.pieceId = id;
+    mesh.updateMatrix();
     this.group.add(mesh);
     const piece: Piece = {
       id, mesh, body, local, cuts, volume, radius, building, base, inner,
@@ -207,6 +222,7 @@ export class Destructibles {
       speed: 0,
     };
     this.pieces.set(id, piece);
+    if (dynamic) this.loose.add(piece);
     return piece;
   }
 
@@ -214,16 +230,21 @@ export class Destructibles {
    * Draws every untouched building as one mesh with an ink outline; its pieces stay in the
    * physics world and in `pieces`, only hidden. Call after building the world.
    */
-  bake() {
+  bake(only?: number) {
     const by = new Map<number, Piece[]>();
     for (const p of this.pieces.values()) {
-      if (p.dynamic || this.buildings[p.building]?.active || this.bakedOf.has(p.building)) continue;
+      if (only === undefined ? p.dynamic || this.buildings[p.building]?.active : p.building !== only) continue;
+      if (this.bakedOf.has(p.building)) continue;
       if (!by.has(p.building)) by.set(p.building, []);
       by.get(p.building)!.push(p);
     }
     for (const [b, list] of by) {
       const geos = list.map((p) => {
         const g = p.mesh.geometry.clone();
+        if (p.dynamic) {
+          p.mesh.position.copy(p.curPos);
+          p.mesh.quaternion.copy(p.curQuat);
+        }
         g.applyMatrix4(p.mesh.matrix.compose(p.mesh.position, p.mesh.quaternion, p.mesh.scale));
         return g;
       });
@@ -257,6 +278,35 @@ export class Destructibles {
     }
   }
 
+  /**
+   * Wreckage that has come to rest is merged back into one mesh per building, so a field of
+   * rubble costs one draw call until something stirs it. Checked a few buildings at a time.
+   */
+  private settleCursor = 0;
+  private settle() {
+    const n = this.buildings.length;
+    if (!n) return;
+    const b = this.settleCursor++ % n;
+    if (!this.buildings[b].active || this.bakedOf.has(b)) return;
+    let count = 0;
+    for (const p of this.loose) {
+      if (p.building !== b) continue;
+      if (!p.asleep || !p.settled || p.dieAt < Infinity) return;
+      count++;
+    }
+    if (count > 3) this.bake(b);
+  }
+
+  /** Loose pieces, and how many of them are still moving (for tests and the report). */
+  get looseCount() {
+    return this.loose.size;
+  }
+  get awakeCount() {
+    let n = 0;
+    for (const p of this.loose) if (!p.asleep) n++;
+    return n;
+  }
+
   /** How many buildings are still drawn as one mesh (for tests). */
   get bakedCount() {
     return this.bakedOf.size;
@@ -274,9 +324,11 @@ export class Destructibles {
 
   makeDynamic(p: Piece) {
     p.supportId = null;
+    this.hung.delete(p);
     if (p.dynamic) return;
     this.unbake(p.building);
     p.dynamic = true;
+    this.loose.add(p);
     p.prevPos.copy(p.mesh.position);
     p.curPos.copy(p.mesh.position);
     p.prevQuat.copy(p.mesh.quaternion);
@@ -290,6 +342,8 @@ export class Destructibles {
     this.unbake(p.building);
     this.onRemove?.(p);
     this.pieces.delete(p.id);
+    this.loose.delete(p);
+    this.hung.delete(p);
     this.world.removeRigidBody(p.body);
     this.group.remove(p.mesh);
     p.mesh.geometry.dispose();
@@ -307,6 +361,7 @@ export class Destructibles {
     if (!this.pieces.has(p.id)) return [];
     if (this.pieces.size >= MAX_PIECES) this.cull();
     const m = p.mesh.matrixWorld.clone();
+    p.mesh.updateMatrix();
     p.mesh.updateMatrixWorld();
     m.copy(p.mesh.matrixWorld);
     const inv = m.clone().invert();
@@ -386,28 +441,48 @@ export class Destructibles {
     this.world.timestep = dt;
     this.world.step();
     // Decorations let go once the wall they hang on moves, breaks or is gone.
-    for (const p of this.pieces.values()) {
+    this.settle();
+    for (const p of [...this.hung]) {
       if (p.supportId === null || p.dynamic) continue;
       const s = this.pieces.get(p.supportId);
       if (!s || (s.dynamic && (s.mesh.position.distanceTo(s.spawnPos) > 0.6 || s.mesh.quaternion.angleTo(s.spawnQuat) > 0.2))) this.makeDynamic(p);
     }
-    for (const p of [...this.pieces.values()]) {
-      if (p.dynamic) {
+    for (const p of [...this.loose]) {
+      // A piece that has come to rest costs nothing until something wakes it.
+      const asleep = p.body.isSleeping();
+      if (asleep && p.asleep && p.dieAt === Infinity) continue;
+      // Stirred: its building's merged wreckage comes apart again.
+      if (!asleep && this.bakedOf.has(p.building)) this.unbake(p.building);
+      p.asleep = asleep;
+      {
         const t = p.body.translation();
         const r = p.body.rotation();
         p.prevPos.copy(p.curPos);
         p.prevQuat.copy(p.curQuat);
         p.curPos.set(t.x, t.y, t.z);
         p.curQuat.set(r.x, r.y, r.z, r.w);
+        if (asleep) {
+          p.prevPos.copy(p.curPos);
+          p.prevQuat.copy(p.curQuat);
+        } else p.settled = false;
         p.mesh.position.copy(p.curPos);
         p.mesh.quaternion.copy(p.curQuat);
-        if (this.onImpact) {
+        {
           const v = p.body.linvel();
           const sp = Math.hypot(v.x, v.y, v.z);
-          if (p.speed - sp > 3.5 && p.volume > 0.03) this.onImpact(p, p.speed - sp);
+          if (this.onImpact && p.speed - sp > 3.5 && p.volume > 0.03) this.onImpact(p, p.speed - sp);
           p.speed = sp;
+          // Rubble in a heap can rock for ever without quite falling asleep: once it has
+          // barely moved for a second and a half, put it to sleep.
+          const w = p.body.angvel();
+          p.calm = sp < 0.6 && Math.hypot(w.x, w.y, w.z) < 1.4 ? (p.calm ?? 0) + dt : 0;
+          // A heap can also grind on slowly for a long time: after ten seconds loose, whatever
+          // is not really flying is stopped where it lies.
+          p.looseFor = sp > 3 ? 0 : (p.looseFor ?? 0) + dt;
+          if ((p.calm > 0.8 || p.looseFor > 10) && !asleep) p.body.sleep();
         }
-        if (t.y < -60) this.removePiece(p);
+        // Squeezed through the ground (it happens in a collapsing heap): gone.
+        if (t.y < -8) this.removePiece(p);
       }
       if (p.dieAt < Infinity) {
         const left = p.dieAt - this.time;
@@ -419,8 +494,8 @@ export class Destructibles {
 
   /** Puts every moving piece back on its latest physics pose (game logic reads meshes). */
   snap() {
-    for (const p of this.pieces.values()) {
-      if (!p.dynamic) continue;
+    for (const p of this.loose) {
+      if (p.asleep) continue;
       p.mesh.position.copy(p.curPos);
       p.mesh.quaternion.copy(p.curQuat);
     }
@@ -431,10 +506,13 @@ export class Destructibles {
    * 60 Hz simulation looks smooth on a 120 Hz display. Call snap() before game logic.
    */
   interpolate(alpha: number) {
-    for (const p of this.pieces.values()) {
-      if (!p.dynamic) continue;
+    for (const p of this.loose) {
+      if (p.asleep && p.settled) continue;
       p.mesh.position.lerpVectors(p.prevPos, p.curPos, alpha);
       p.mesh.quaternion.slerpQuaternions(p.prevQuat, p.curQuat, alpha);
+      p.mesh.updateMatrix();
+      // One more frame after it falls asleep, so the mesh ends exactly on its rest pose.
+      p.settled = p.asleep && p.prevPos.equals(p.curPos);
     }
   }
 
@@ -447,8 +525,7 @@ export class Destructibles {
     const n = this.buildings.length;
     if (n === 0) return 0;
     const moved = this.buildingRemoved.slice();
-    for (const p of this.pieces.values()) {
-      if (!p.dynamic) continue;
+    for (const p of this.loose) {
       const d = p.mesh.position.distanceTo(p.spawnPos);
       const ang = p.mesh.quaternion.angleTo(p.spawnQuat);
       if (d > 0.75 || ang > 0.35) moved[p.building] = (moved[p.building] ?? 0) + p.volume;
@@ -472,6 +549,8 @@ export class Destructibles {
     this.spinners = [];
     for (const b of [...this.bakedOf.keys()]) this.unbake(b);
     for (const p of [...this.pieces.values()]) this.removePiece(p, false);
+    this.loose.clear();
+    this.hung.clear();
     this.buildings.length = 0;
     this.totalVolume = 0;
     this.removedVolume = 0;

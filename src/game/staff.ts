@@ -8,7 +8,8 @@
 // just above the palm, so the staff follows wherever the hand goes.
 
 import * as THREE from 'three';
-import { addOutline, outlineMaterial } from './toon';
+import { addAura, addOutline, auraMaterial, outlineMaterial } from './toon';
+import { castCurve, castDuration, castImpactTime, tremble } from './anim';
 import { glowTexture } from './effects';
 import { bandGeometry, runeBandMaterial } from './runes';
 import type { SpellId, SpellParticles } from './spells/types';
@@ -194,8 +195,10 @@ export class Staff {
     const bronze = new THREE.MeshStandardMaterial({ color: '#c08a3e', roughness: 0.34, metalness: 0.9, emissive: new THREE.Color('#5a3a12'), emissiveIntensity: 0.6 });
     const leather = new THREE.MeshStandardMaterial({ color: '#3a2418', roughness: 0.9 });
     const ink = outlineMaterial({ width: 0.0034, min: 0.25, far: 60 });
+    const aura = auraMaterial(this.aura);
     const shaft = new THREE.Mesh(twistedShaft(1.42, -0.9), woodMat);
     addOutline(shaft, ink);
+    addAura(shaft, aura);
     g.add(shaft);
     // Bronze bindings, each a pair of rings with a narrow band between.
     for (const y of [0.3, 0.43, -0.12]) {
@@ -244,6 +247,7 @@ export class Staff {
       for (let k = 0; k < n; k++) cols.set(k % 7 < 3 ? [0.36, 0.23, 0.13] : [0.2, 0.12, 0.07], k * 3);
       claw.geometry.setAttribute('color', new THREE.BufferAttribute(cols, 3));
       addOutline(claw, ink);
+      addAura(claw, aura);
       head.add(claw);
       const tip = new THREE.Mesh(new THREE.ConeGeometry(0.006, 0.03, 5), bronze);
       tip.position.copy(pts[4]).add(new THREE.Vector3(-dir.x * 0.012, 0.012, -dir.z * 0.012));
@@ -318,9 +322,17 @@ export class Staff {
 
   /** Recoil. 1 = a full cast. */
   kick(strength = 1) {
-    this.kickV += 9 * strength;
-    this.flare.material.opacity = Math.min(1, strength);
+    // The cast is a gesture, not a jolt: a short pull back, a snap forward past the mark,
+    // then the recoil (the spring) as follow-through. See castCurve.
+    this.castAge = 0;
+    this.castPower = strength;
+    this.recoiled = false;
   }
+  /** The flame round the staff while a spell is charged (uAura 0..1). */
+  readonly aura = { uAura: { value: 0 }, uColor: { value: new THREE.Color() }, uTime: { value: 0 } };
+  private castAge = 99;
+  private castPower = 1;
+  private recoiled = true;
 
   /** World position of the orb (where spells leave the staff). */
   orbWorld(out = new THREE.Vector3()) {
@@ -335,6 +347,13 @@ export class Staff {
     this.shownC1.lerp(this.c1, Math.min(1, dt * 8));
     this.shownC2.lerp(this.c2, Math.min(1, dt * 8));
     this.flourish = Math.max(0, this.flourish - dt * 2.4);
+    this.castAge += dt;
+    const thrust = this.castAge < castDuration() ? castCurve(this.castAge) * Math.min(1.2, this.castPower) : 0;
+    if (!this.recoiled && this.castAge >= castImpactTime()) {
+      this.recoiled = true;
+      this.kickV += 9 * this.castPower;
+      this.flare.material.opacity = Math.min(1, this.castPower);
+    }
     // Recoil: a damped spring.
     this.kickV += (-this.kickX * 120 - this.kickV * 13) * dt;
     this.kickX += this.kickV * dt;
@@ -363,19 +382,24 @@ export class Staff {
     orb.z += stow * 0.2;
     this.orbPos.lerp(orb, Math.min(1, dt * (f.orbTarget ? 16 : 9)));
     this.axis.lerp(axis, Math.min(1, dt * 9)).normalize();
-    const shake = k > 0.05 ? k * 0.004 : 0;
+    this.aura.uAura.value += (Math.min(1, k * 1.3) - this.aura.uAura.value) * Math.min(1, dt * 9);
+    this.aura.uColor.value.copy(this.shownC1);
+    this.aura.uTime.value = f.time;
+    // The charge trembles more and more toward full.
+    const [shakeX, shakeY] = tremble(k, f.time);
+    const shake = 0.0045;
     // Charging pulls the staff back and up; a cast kicks the head up and back.
     this.group.quaternion.setFromUnitVectors(UP, this.axis);
-    this.group.quaternion.multiply(_q.setFromEuler(_e.set(-k * 0.12 + this.kickX * 0.45 - this.flourish * 0.2, 0, this.lag * 0.04 + Math.sin(f.time * 1.6) * 0.008 + f.sway * 0.02)));
+    this.group.quaternion.multiply(_q.setFromEuler(_e.set(-k * 0.12 + this.kickX * 0.45 - this.flourish * 0.2 - thrust * 0.3, 0, this.lag * 0.04 + Math.sin(f.time * 1.6) * 0.008 + f.sway * 0.02)));
     // In front of the tracked hand the staff is nearer the eye, and scaled down to look the
     // same size; so the fingers never hide the orb.
     const scale = 1 + ((f.followScale ?? 1) - 1) * this.follow;
     this.group.scale.setScalar(scale);
     _v.set(0, ORB_Y * scale, 0).applyQuaternion(this.group.quaternion);
     this.group.position.set(
-      this.orbPos.x - _v.x + ((Math.random() - 0.5) * shake - this.lag * 0.014) * scale,
-      this.orbPos.y - _v.y + ((Math.random() - 0.5) * shake + k * 0.035 - this.kickX * 0.05) * scale,
-      this.orbPos.z - _v.z + (k * 0.06 + this.kickX * 0.12) * scale,
+      this.orbPos.x - _v.x + (shakeX * shake - this.lag * 0.014) * scale,
+      this.orbPos.y - _v.y + (shakeY * shake + k * 0.035 - this.kickX * 0.05 + thrust * 0.03) * scale,
+      this.orbPos.z - _v.z + (k * 0.06 + this.kickX * 0.12 - thrust * 0.15) * scale,
     );
 
     // Orb, rings and glow.

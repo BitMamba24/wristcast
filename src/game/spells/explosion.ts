@@ -2,7 +2,7 @@
 // fracture and impulses, monster damage and knockback, debris, and burnt grass.
 
 import * as THREE from 'three';
-import { Shockwave } from '../effects';
+import { Shockwave, Starburst } from '../effects';
 import { PALETTE } from '../volume';
 import type { SpellContext } from './types';
 
@@ -27,7 +27,7 @@ export interface BlastOptions {
   sound?: boolean;
 }
 
-const shockwaves: Shockwave[] = [];
+const shockwaves: (Shockwave | Starburst)[] = [];
 
 /** What a blast leaves behind: light on the ground, a warm sky, a column of smoke. */
 interface Afterglow {
@@ -118,6 +118,11 @@ export function blast(ctx: SpellContext, at: THREE.Vector3, o: BlastOptions = {}
   const sw = new Shockwave(new THREE.Vector3(at.x, Math.max(at.y - 0.5, gy), at.z), Math.max(radius * 1.5, visual * 2.4), arcane ? new THREE.Color(1.4, 0.8, 2.6) : undefined);
   shockwaves.push(sw);
   ctx.scene.add(sw.mesh);
+  // The drawn flash of the hit, and a scatter of star-shaped sparks.
+  const burst = new Starburst(new THREE.Vector3(at.x, at.y + visual * 0.25, at.z), visual * 1.5, arcane ? new THREE.Color(1.1, 0.6, 1.9) : new THREE.Color(1.7, 0.85, 0.25), 0.13 + visual * 0.006);
+  shockwaves.push(burst);
+  ctx.scene.add(burst.mesh);
+  ctx.fx.ice.emit({ count: 10 * n, pos: at, spread: visual * 0.2, color: '#ffffff', color2: arcane ? '#c9a8ff' : '#ffd27a', intensity: 2.2, size: 0.35 + visual * 0.05, life: 0.45, speed: 9 + visual * 2.2, drag: 3.2 });
 
   // Buildings: fracture what is close, throw everything in range.
   const d = ctx.destructibles;

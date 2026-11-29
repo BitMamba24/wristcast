@@ -110,6 +110,6 @@ for (let run = 1; run <= runs; run++) {
   await sleep(3500);
   const fight = stats(await stop());
   const s = await page.evaluate(() => window.__wristcast.state());
-  console.log(JSON.stringify({ run, mode: s.mode, trackMs: s.tracker ? Math.round(s.tracker.detectMs * 10) / 10 : null, handsSeen: s.tracker ? s.tracker.hands ?? (s.tracker.hand ? 1 : 0) : null, quality: s.quality, dpr, renderer: s.renderer, idleMs: idle, fightMs: fight, pieces: s.pieces, monstersLeft: s.monsters.total, kills: s.kills, explosions: s.explosions, debris: s.debris, cpuMs: s.cpuMs }));
+  console.log(JSON.stringify({ run, mode: s.mode, trackMs: s.tracker ? Math.round(s.tracker.detectMs * 10) / 10 : null, handsSeen: s.tracker ? s.tracker.hands ?? (s.tracker.hand ? 1 : 0) : null, quality: s.quality, dpr, renderer: s.renderer, idleMs: idle, fightMs: fight, pieces: s.pieces, monstersLeft: s.monsters.total, kills: s.kills, explosions: s.explosions, debris: s.debris, cpuMs: s.cpuMs, physMs: s.physMs, renderMs: s.renderMs, world: s.world }));
   await browser.close();
 }

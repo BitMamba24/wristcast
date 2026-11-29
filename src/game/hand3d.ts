@@ -7,12 +7,13 @@
 // hand stands in.
 
 import * as THREE from 'three';
-import { addOutline, outlineMaterial } from './toon';
+import { addAura, addOutline, auraMaterial, outlineMaterial } from './toon';
 
 const HAND_INK = outlineMaterial({ width: 0.0034, min: 0.25, far: 60 });
 import type { Vec3 } from '../tracking/gestures';
 import { FingerTrail, glowTexture } from './effects';
 import { imageToNdc } from './aim';
+import { Arm } from './arm';
 import { BONE_NAMES, boneIndex, isRightHand, makeSolution, solveHand, type BindPose } from './handRig';
 
 const BONES: [number, number, number][] = [
@@ -41,7 +42,6 @@ interface Rig {
   armatureInv: THREE.Matrix4;
   bind: BindPose;
   skin: THREE.MeshPhysicalMaterial;
-  sleeve: THREE.Group;
 }
 
 export class Hand3D {
@@ -59,7 +59,12 @@ export class Hand3D {
   private opacity = 0;
   private material: THREE.MeshStandardMaterial;
   private rig: Rig | null = null;
+  /** The sleeve, forearm and upper arm behind the hand. */
+  readonly arm = new Arm();
   private shells: THREE.Object3D[] = [];
+  /** The flame round the hand while a spell is charged: set `auraLevel` (0..1) every frame. */
+  readonly aura = { uAura: { value: 0 }, uColor: { value: new THREE.Color() }, uTime: { value: 0 } };
+  auraLevel = 0;
   private solution = makeSolution();
   private hasTarget = false;
   private mirror = 1;
@@ -179,6 +184,19 @@ export class Hand3D {
             totalEmissiveRadiance += vec3(0.55, 0.14, 0.08) * 0.22 * (1.0 - ndv * 0.6);
             totalEmissiveRadiance += uRim * fres * 0.9;
           }`,
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `{
+            // Skin in full sun must stay skin: hold its brightest channel near white so red and
+            // green cannot both clip (which turns a hand yellow).
+            float pk = max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b));
+            if (pk > 0.92) outgoingLight *= (0.92 + (pk - 0.92) * 0.08) / pk;
+            // And green light off the meadow must not turn it olive: pull the hue back to skin.
+            float sl = dot(outgoingLight, vec3(0.3, 0.5, 0.2));
+            outgoingLight = mix(outgoingLight, vec3(1.0, 0.72, 0.58) * sl * 1.5, 0.55);
+          }
+          #include <opaque_fragment>`,
         );
     };
     skin.userData.rim = rim;
@@ -194,10 +212,10 @@ export class Hand3D {
     });
     // After the walk: a shell added during it would be walked too, and get a shell of its own.
     for (const m of skinned) this.shells.push(addOutline(m, HAND_INK));
-    const sleeve = makeSleeve();
-    root.add(sleeve);
-    this.rig = { root, bones, armatureInv, bind, skin, sleeve };
-    this.group.add(root);
+    const auraMat = auraMaterial(this.aura, 0.01, 0.03);
+    for (const m of skinned) addAura(m, auraMat);
+    this.rig = { root, bones, armatureInv, bind, skin };
+    this.group.add(root, this.arm.group);
     this.fallback.visible = false;
     this.snapNext = true;
   }
@@ -213,7 +231,7 @@ export class Hand3D {
     const ndc = at ?? imageToNdc(pc.x, pc.y);
     // Apparent palm size drives depth: a closer hand looks bigger and sits closer.
     const size = Math.hypot((image[9].x - image[0].x) * aspectVideo, image[9].y - image[0].y);
-    const depth = THREE.MathUtils.clamp(0.62 * (0.17 / Math.max(size, 0.02)), 0.45, 0.95);
+    const depth = THREE.MathUtils.clamp(0.62 * (0.17 / Math.max(size, 0.02)), this.depthRange[0], this.depthRange[1]);
     const th = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
     const anchor = new THREE.Vector3(ndc.x * depth * th * camera.aspect, ndc.y * depth * th, -depth);
     const wc = palmCenter(world);
@@ -274,6 +292,9 @@ export class Hand3D {
       this.trail.push(null, 0);
       return;
     }
+    this.aura.uAura.value += (this.auraLevel * this.opacity - this.aura.uAura.value) * Math.min(1, dt * 9);
+    this.aura.uColor.value.copy(this.spellColor);
+    this.aura.uTime.value = performance.now() / 1000;
     if (this.rig) this.updateRig(dt);
     else this.updateFallback();
 
@@ -314,7 +335,9 @@ export class Hand3D {
     for (const sh of this.shells) sh.visible = this.opacity > 0.85;
     if (!this.hasTarget) return;
     const sol = this.solution;
-    const k = this.snapNext ? 1 : 1 - Math.exp(-dt * 26);
+    const snap = this.snapNext;
+    // Quick enough to feel attached to the real hand, slow enough to hide the camera's 30 steps a second.
+    const k = snap ? 1 : 1 - Math.exp(-dt * this.follow);
     this.snapNext = false;
     this.dispScale += (sol.scale - this.dispScale) * k;
     rig.root.scale.set(this.mirror * this.dispScale, this.dispScale, this.dispScale);
@@ -327,15 +350,14 @@ export class Hand3D {
       tmpM.compose(this.dispPos[b], this.dispQuat[b], one).premultiply(rig.armatureInv);
       tmpM.decompose(rig.bones[b].position, rig.bones[b].quaternion, rig.bones[b].scale);
     }
-    // Robe sleeve over the wrist, pointing back along the forearm.
-    const wrist = this.dispPos[I_WRIST];
-    // Forearm: back from the knuckles, bent toward the bottom of the view and the player,
-    // so the sleeve runs off screen instead of ending in mid-air.
-    // (Rig space is mirrored for a left hand, so the body is on the other side there.)
-    const body = new THREE.Vector3(0.12 * this.mirror * (this.sleeveToBody > 0.5 ? 1 : 0), -0.5, 0.75);
-    const fore = wrist.clone().sub(this.dispPos[I_MIDDLE]).normalize().multiplyScalar(1 - this.sleeveToBody).add(body.multiplyScalar(this.sleeveToBody)).normalize();
-    rig.sleeve.position.copy(wrist).addScaledVector(fore, -0.012);
-    rig.sleeve.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), fore);
+    // The arm: from the wrist back to an elbow and a shoulder below the view (camera space;
+    // rig space is mirrored for a left hand).
+    const sc = rig.root.scale;
+    const wrist = _w.copy(this.dispPos[I_WRIST]).multiply(sc);
+    const back = _bk.copy(this.dispPos[I_WRIST]).sub(this.dispPos[I_MIDDLE]).multiply(sc).normalize();
+    if (snap) this.arm.reset();
+    this.arm.update(dt, wrist, back, this.mirror > 0, this.dispScale);
+    this.arm.group.visible = this.opacity > 0.5;
   }
 
   private updateFallback() {
@@ -375,40 +397,18 @@ export class Hand3D {
   }
   private forced: boolean | null = null;
 
-  /**
-   * How much the sleeve ignores the way the hand points and simply runs back to the body
-   * (0..1). High for bare-hand spells, where a hand bent at the wrist would otherwise send
-   * its sleeve across the view.
-   */
-  sleeveToBody = 0.45;
+  /** How near and how far the hand may come (metres from the eye); palm size picks the depth. */
+  depthRange: [number, number] = [0.45, 0.95];
+  /** How fast the drawn hand closes on the tracked one (1/s). */
+  follow = 45;
   /** Hidden whatever the tracker says (staff spells show the staff alone). */
   suppressed = false;
   /** Turns the spell-blade fingertip light and trail on or off (off for bare-hand spells). */
   tipLight = true;
 }
 
-/** A wizard's robe sleeve: flared cloth with a gold cuff band, pointing along +y. */
-function makeSleeve() {
-  const g = new THREE.Group();
-  const profile = [
-    [0.034, -0.004], [0.037, 0.0], [0.039, 0.03], [0.043, 0.09], [0.05, 0.2], [0.058, 0.4], [0.066, 0.65], [0.07, 0.9],
-  ].map(([r, y]) => new THREE.Vector2(r, y));
-  const cloth = new THREE.Mesh(
-    new THREE.LatheGeometry(profile, 28),
-    new THREE.MeshPhysicalMaterial({ color: '#2e1c55', roughness: 0.9, sheen: 1, sheenColor: new THREE.Color('#8a6ae0'), sheenRoughness: 0.55, side: THREE.DoubleSide }),
-  );
-  const band = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.0395, 0.0385, 0.014, 28, 1, true),
-    new THREE.MeshStandardMaterial({ color: '#d8b04a', metalness: 0.9, roughness: 0.32, side: THREE.DoubleSide }),
-  );
-  band.position.y = 0.012;
-  for (const m of [cloth, band]) {
-    m.frustumCulled = false;
-    m.renderOrder = 30;
-  }
-  g.add(cloth, band);
-  return g;
-}
+const _w = new THREE.Vector3();
+const _bk = new THREE.Vector3();
 
 export function palmCenter(lm: Vec3[]): Vec3 {
   const ids = [0, 5, 9, 13, 17];

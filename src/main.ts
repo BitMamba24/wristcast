@@ -533,6 +533,8 @@ setInterval(() => {
   });
   // Two hands are looked for only while a two-hand spell is picked (it costs twice as much).
   void tracker?.setHands(bareHands(game.spell) === 2 ? 2 : 1);
+  // Bare-hand spells show the live hand: track every camera frame while one is picked.
+  tracker?.setFast(bareHands(game.spell) > 0);
   const det = tracker ? ` · track ${tracker.detectMs.toFixed(1)} ms` : '';
   syncQuality();
   ($('#fps') as HTMLElement).textContent = `${Math.round(game.fps)} fps${det}`;
@@ -555,6 +557,8 @@ window.__wristcast = {
     looking: game.looking,
     fps: Math.round(game.fps),
     cpuMs: round(game.cpuMs, 10),
+    physMs: round(game.physMs, 10),
+    renderMs: round(game.renderMs, 10),
     pieces: game.destructibles.pieces.size,
     destruction: Math.round(game.destructibles.destruction() * 1000) / 10,
     spell: game.spell,
@@ -578,8 +582,10 @@ window.__wristcast = {
     handsTogether: game.handsTogether,
     handsRaised: game.handsRaised,
     handsStacked: game.handsStacked,
+    arms: [game.hand, game.hand2].map((h) => ({ shown: h.arm.group.visible && h.group.visible, elbow: [round(h.arm.elbow.x, 1000), round(h.arm.elbow.y, 1000), round(h.arm.elbow.z, 1000)], shoulder: [round(h.arm.shoulder.x, 1000), round(h.arm.shoulder.y, 1000), round(h.arm.shoulder.z, 1000)], wrist: [round(h.joints[0].x, 1000), round(h.joints[0].y, 1000), round(h.joints[0].z, 1000)] })),
     hands: { bare: round(game.bare), shown: [game.hand, game.hand2].filter((h) => h.visibleTarget && !h.suppressed).length, staff: game.staff.visible, palms: game.palms.length },
     fov: round(game.camera.fov),
+    juice: { frozen: game.hitStop.frozen, hitStops: game.hitStop.count, impactFrames: game.impactFrame.count, speedLines: round(game.post.speedAmount, 1000), aura: [round(game.staff.aura.uAura.value, 1000), round(game.hand.aura.uAura.value, 1000)] },
     vfx: { puffs: game.vol.alive, bolts: game.bolts.alive, fires: game.fires.count, mood: round(game.moods.total(), 1000), storm: round(game.storm, 1000), lights: game.fireLights.lights.filter((l) => l.intensity > 0.05).length },
     lod: game.env.lodCounts(),
     trees: game.env.treeCount,
@@ -598,7 +604,7 @@ window.__wristcast = {
     hud: { ...hudState, helpSeen: loadHelpSeen() },
     world: game.worldStats(),
     audio: { overridePlays: game.sfx.overridePlays, ready: game.sfx.ready, loaded: game.sfx.loaded, total: game.sfx.total, muted: game.sfx.muted, volume: game.sfx.volume, played: game.sfx.played },
-    tracker: tracker ? { frames: tracker.frames, delegate: tracker.delegate, detectMs: tracker.detectMs, hand: !!tracker.latest, hands: tracker.latest ? (tracker.latest.second ? 2 : 1) : 0, looksFor: tracker.hands } : null,
+    tracker: tracker ? { frames: tracker.frames, delegate: tracker.delegate, detectMs: tracker.detectMs, hand: !!tracker.latest, hands: tracker.latest ? (tracker.latest.second ? 2 : 1) : 0, looksFor: tracker.hands, fast: tracker.fast, lagMs: round(tracker.lagMs, 10), cameraFps: round(tracker.cameraFps, 10) } : null,
   }),
   /** Feed a synthetic hand pose into the real gesture pipeline (cx, cy: image coords 0..1). */
   inject: (pose: PoseName, cx = 0.5, cy = 0.55, size = 0.18, seed = 1, left = false, second: [number, number] | [number, number, PoseName] | null = null) => {
@@ -610,6 +616,17 @@ window.__wristcast = {
     // `second`: where an open second hand is in the picture (for the two-hand spell).
     const otherWorld = second ? synthHand(second[2] ?? 'open', { seed: seed + 7, maxRotation: 0.1, noise: 0.004 }).map((p) => ({ x: -p.x, y: p.y, z: p.z })) : undefined;
     const other = second && otherWorld ? toImageSpace(otherWorld, second[0], second[1], size) : undefined;
+    game.injectHand(toImageSpace(world, cx, cy, size), world, 'Right', other, otherWorld);
+    drawSkeleton(toImageSpace(world, cx, cy, size));
+  },
+  /**
+   * Like `inject`, but with any hand shape and roll (see PoseSpec) and no random turn: for
+   * moving a synthetic hand smoothly through the real pipeline. `second` adds an open hand.
+   */
+  injectSpec: (spec: Parameters<typeof synthHand>[0], cx = 0.5, cy = 0.55, size = 0.18, second: { spec: Parameters<typeof synthHand>[0]; cx: number; cy: number; size?: number } | null = null) => {
+    const world = synthHand(spec, { seed: 3, maxRotation: 0, noise: 0.003, scale: 1 });
+    const otherWorld = second ? synthHand(second.spec, { seed: 9, maxRotation: 0, noise: 0.003, scale: 1 }).map((p) => ({ x: -p.x, y: p.y, z: p.z })) : undefined;
+    const other = second && otherWorld ? toImageSpace(otherWorld, second.cx, second.cy, second.size ?? size) : undefined;
     game.injectHand(toImageSpace(world, cx, cy, size), world, 'Right', other, otherWorld);
     drawSkeleton(toImageSpace(world, cx, cy, size));
   },
