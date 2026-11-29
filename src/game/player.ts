@@ -80,6 +80,8 @@ export class Player {
   teleport(x: number, z: number, yaw = this.view.yaw, pitch = 0) {
     this.pos.set(x, this.ground(x, z) + 0.02, z);
     this.vel.set(0, 0, 0);
+    // A dash in progress ends here: it must not carry on from the new place.
+    this.dashT = 0;
     this.view = { yaw, pitch };
     this.center.set(x, this.pos.y + HALF_HEIGHT + RADIUS, z);
     this.body.setTranslation(this.center, true);

@@ -30,7 +30,7 @@ class ShardSet {
   private color = new THREE.Color();
   private zero = new THREE.Matrix4().makeScale(0, 0, 0);
 
-  constructor(world: RAPIER.World, private kind: 'log' | 'lump', capacity: number, geo: THREE.BufferGeometry) {
+  constructor(world: RAPIER.World, private kind: 'log' | 'lump', capacity: number, geo: THREE.BufferGeometry, handles: Set<number>) {
     this.pool = new SlotPool(capacity);
     this.asleep = new Uint8Array(capacity);
     this.calm = new Float32Array(capacity);
@@ -43,7 +43,7 @@ class ShardSet {
     for (let i = 0; i < capacity; i++) {
       const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, -200 - i, 0).setLinearDamping(kind === 'log' ? 0.15 : 0.9).setAngularDamping(kind === 'log' ? 0.5 : 1.6));
       const shape = kind === 'log' ? RAPIER.ColliderDesc.cylinder(0.5, 0.2) : RAPIER.ColliderDesc.ball(0.5);
-      world.createCollider(shape.setDensity(kind === 'log' ? 0.7 : 0.08).setFriction(0.9).setRestitution(kind === 'log' ? 0.1 : 0.3), body);
+      handles.add(world.createCollider(shape.setDensity(kind === 'log' ? 0.7 : 0.08).setFriction(0.9).setRestitution(kind === 'log' ? 0.1 : 0.3), body).handle);
       body.setEnabled(false);
       this.bodies.push(body);
       this.scale.push(new THREE.Vector3(1, 1, 1));
@@ -169,6 +169,8 @@ class ShardSet {
 
 export class Shards {
   readonly group = new THREE.Group();
+  /** Collider handles of every piece: the aim ray looks through them (see owns). */
+  private handles = new Set<number>();
   private logs: ShardSet;
   private lumps: ShardSet;
 
@@ -181,9 +183,14 @@ export class Shards {
       const k = 0.86 + 0.2 * Math.sin(x * 3.1 + y * 2.3) * Math.cos(z * 2.7 + x);
       lp.setXYZ(i, x * k, y * k * 0.85, z * k);
     }
-    this.logs = new ShardSet(world, 'log', Math.round(SHARDS_MAX * LOG_SHARE), log);
-    this.lumps = new ShardSet(world, 'lump', SHARDS_MAX - Math.round(SHARDS_MAX * LOG_SHARE), lump);
+    this.logs = new ShardSet(world, 'log', Math.round(SHARDS_MAX * LOG_SHARE), log, this.handles);
+    this.lumps = new ShardSet(world, 'lump', SHARDS_MAX - Math.round(SHARDS_MAX * LOG_SHARE), lump, this.handles);
     this.group.add(this.logs.mesh, this.lumps.mesh);
+  }
+
+  /** True for the collider of a log or a leafy lump. Spells are aimed past these, not at them. */
+  owns(handle: number) {
+    return this.handles.has(handle);
   }
 
   log(pos: THREE.Vector3, quat: THREE.Quaternion, vel: THREE.Vector3, radius: number, length: number, color: THREE.ColorRepresentation, life = 45) {

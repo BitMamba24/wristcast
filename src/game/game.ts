@@ -919,7 +919,8 @@ export class Game implements SpellContext {
     a.dir.copy(this.rayDir(this.aimNdc));
     const FAR = 140;
     let dist = FAR;
-    const hit = this.destructibles.world.castRay(new RAPIER.Ray(a.eye, a.dir), 400, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, this.player.collider);
+    // Bits of broken tree lying about do not stop the aim: it goes through to what is behind.
+    const hit = this.destructibles.world.castRay(new RAPIER.Ray(a.eye, a.dir), 400, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, this.player.collider, undefined, (c) => !this.shards.owns(c.handle));
     let solid = false;
     if (hit) {
       dist = hit.timeOfImpact;

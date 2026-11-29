@@ -354,7 +354,9 @@ check(s.hands.shown === 1 && !s.hands.staff && s.hands.palms === 1, `Vortex Orb:
   const arm = s.arms[0];
   const len = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
   check(arm.shown && arm.shoulder[1] < -0.3 && arm.elbow[1] < arm.wrist[1] && len(arm.elbow, arm.wrist) > 0.25 && len(arm.shoulder, arm.elbow) > 0.3, `the hand has a forearm and an upper arm running down to a shoulder below the view (${JSON.stringify(arm)})`);
-  check(!s.arms[1].shown, 'and the other arm stays away');
+  // (The second hand of the spell before may still be sinking out of view.)
+  const one = await until((st) => !st.arms[1].shown, 2000, 50);
+  check(!one.arms[1].shown, 'and the other arm stays away');
 }
 await page.keyboard.press('Digit7');
 s = await until((st) => st.hands.shown === 2, 3000, 50);
