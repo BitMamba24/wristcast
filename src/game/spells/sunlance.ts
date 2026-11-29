@@ -228,6 +228,7 @@ export class Sunlance implements Spell {
     this.tick -= dt;
     if (this.tick <= 0) {
       this.tick = 0.1;
+      ctx.smash(to, R + 1.4, 10);
       const d = ctx.destructibles;
       const touched = new Set<number>();
       for (const p of [...d.pieces.values()]) {

@@ -144,7 +144,18 @@ export function addSmoothNormals(g: THREE.BufferGeometry, eps = 1e-3) {
  * The ink shell of a mesh, added as its child so it follows it. Instanced meshes share
  * their instance matrices with the shell.
  */
-export function addOutline<T extends THREE.Mesh>(src: T, mat: THREE.ShaderMaterial): THREE.Mesh {
+const worldShells = new Set<THREE.Object3D>();
+let worldInk = true;
+/** Ink round the world's shapes (trees, rocks, buildings) costs a second pass over them: a quality tier can drop it. */
+export function setWorldInk(on: boolean) {
+  worldInk = on;
+  for (const s of worldShells) s.visible = on;
+}
+export function dropOutline(shell: THREE.Object3D) {
+  worldShells.delete(shell);
+}
+
+export function addOutline<T extends THREE.Mesh>(src: T, mat: THREE.ShaderMaterial, world = false): THREE.Mesh {
   let shell: THREE.Mesh;
   const inst = src as unknown as THREE.InstancedMesh;
   const skin = src as unknown as THREE.SkinnedMesh;
@@ -164,6 +175,10 @@ export function addOutline<T extends THREE.Mesh>(src: T, mat: THREE.ShaderMateri
   shell.frustumCulled = src.frustumCulled;
   shell.userData.noAO = true;
   shell.userData.outline = true;
+  if (world) {
+    worldShells.add(shell);
+    shell.visible = worldInk;
+  }
   src.add(shell);
   return shell;
 }

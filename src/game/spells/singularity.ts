@@ -206,6 +206,7 @@ export class Singularity implements Spell {
       h.tick -= dt;
       const rip = h.tick <= 0;
       if (rip) h.tick = 0.12;
+      if (rip) ctx.smash(c, 10 + LIFT, -9);
       const touched = new Set<number>();
       for (const p of [...d.pieces.values()]) {
         if (p.dieAt < Infinity) continue;

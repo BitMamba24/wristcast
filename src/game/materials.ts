@@ -196,8 +196,9 @@ export function makeSurfaceMaterial(): THREE.MeshStandardMaterial {
         if (textured && uTexOn > 0.5) {
           float avg = uLum[li];
           // Keep the authored tint: use mostly the texture's luminance, a little of its hue.
-          vec3 detail = mix(vec3(texLum), texel.rgb, 0.3) / avg;
-          diffuseColor.rgb *= clamp(mix(vec3(1.0), detail, 0.85), 0.0, 2.2);
+          // Painted, not photographed: the texture only breaks the flat colour up a little.
+          vec3 detail = mix(vec3(texLum), texel.rgb, 0.2) / avg;
+          diffuseColor.rgb *= clamp(mix(vec3(1.0), detail, 0.34), 0.0, 1.6);
         }`,
       )
       .replace(
@@ -208,7 +209,7 @@ export function makeSurfaceMaterial(): THREE.MeshStandardMaterial {
         '#include <normal_fragment_maps>',
         `if (textured && uTexOn > 0.5) {
           vec3 mapN = texture(uNor, vec3(vAUv, float(li))).xyz * 2.0 - 1.0;
-          mapN.xy *= 1.15;
+          mapN.xy *= 0.3;
           vec3 T = normalize(vTanV - normal * dot(normal, vTanV));
           vec3 B = cross(normal, T);
           normal = normalize(mat3(T, B, normal) * mapN);
@@ -217,6 +218,8 @@ export function makeSurfaceMaterial(): THREE.MeshStandardMaterial {
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
+        // A little self-light: walls in shade stay the colour they were painted.
+        totalEmissiveRadiance += diffuseColor.rgb * 0.16;
         if (li == ${LAYER.glass}) {
           // Warm window glow with a slow candle flicker; bright enough to bloom.
           float flick = 0.85 + 0.15 * sin(uTime * 5.0 + surfHash(floor(vAUv * 0.5)) * 30.0) * sin(uTime * 2.3 + vAUv.x * 3.0);

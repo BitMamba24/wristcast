@@ -157,6 +157,7 @@ export class StormEdge implements Spell {
       }
     } else {
       // Nothing to hit: it earths itself and jolts loose whatever wall is in reach.
+      ctx.smash(at, 2.8, 8);
       const d = ctx.destructibles;
       const touched = new Set<number>();
       for (const piece of [...d.pieces.values()]) {

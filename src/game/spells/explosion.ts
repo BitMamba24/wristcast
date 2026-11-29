@@ -148,6 +148,8 @@ export function blast(ctx: SpellContext, at: THREE.Vector3, o: BlastOptions = {}
     }
   }
   for (const b of touched) d.activateBuilding(b);
+  // Trees in the blast come down.
+  ctx.smash(at, radius * 0.72, force);
 
   // Monsters.
   const dmg = o.damage ?? 45;

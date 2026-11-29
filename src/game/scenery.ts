@@ -316,7 +316,7 @@ export function makeTrees(world: World, obstacles: Obstacle[], wind: Wind) {
           group.add(mesh);
           chunk[lod].push(mesh);
           if (ki === 4) chunk.bushes.push(mesh);
-          if (lod === 'hi') addOutline(mesh, ink).userData.world = true;
+          if (lod === 'hi') addOutline(mesh, ink, true);
         }
       });
       if (chunk.hi.length) chunks.push(chunk);
@@ -438,7 +438,7 @@ export function makeRocks(world: World, obstacles: Obstacle[]) {
     geos.forEach((g) => g.dispose());
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    addOutline(mesh, ink).userData.world = true;
+    addOutline(mesh, ink, true);
     group.add(mesh);
   }
   return group;

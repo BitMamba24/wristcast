@@ -88,17 +88,53 @@ await page.goto(playUrl, { waitUntil: 'load' });
 await page.evaluate(() => window.__wristcast.ready());
 await sleep(1200);
 await shot('01-start.jpg');
+// First visit: the start card spells the controls out; nothing else stands between it and play.
+check(await page.evaluate(() => document.querySelector('#first-run').open && document.querySelectorAll('#first-run .controls tbody tr').length === 8), 'first run: the start card shows the controls, one row per spell');
+check(!(await page.evaluate(() => window.__wristcast.state().hud.helpSeen)), 'first run: nothing is stored about the controls yet');
 await page.click('#btn-mouse');
 await sleep(1500);
 let s = await state();
+check(s.hud.helpSeen && !s.hud.firstRun && !s.hud.help, 'entering the game marks the controls as seen and leaves no overlay up');
+// The screen is clean: no help box, no bottom bar, no corner panels.
+const hudBoxes = await page.evaluate(() => {
+  const vis = (el) => !!el && getComputedStyle(el).display !== 'none' && !el.hidden && el.getBoundingClientRect().width > 0;
+  const r = (sel) => document.querySelector(sel).getBoundingClientRect();
+  const bar = r('#spellbar'), icon = r('#spellbar .spell'), hp = r('#hp');
+  return { keys: vis(document.querySelector('#keys')), card: vis(document.querySelector('#mouse-card')), stats: vis(document.querySelector('#stats')), pip: vis(document.querySelector('#pip')), settings: vis(document.querySelector('#settings')), help: vis(document.querySelector('#help')), barTop: bar.top, barLeft: bar.left, barBottom: bar.bottom, icon: icon.width, hpW: hp.width, hpH: hp.height };
+});
+check(!hudBoxes.keys && !hudBoxes.card && !hudBoxes.stats && !hudBoxes.pip && !hudBoxes.settings && !hudBoxes.help, `no help box, panels or webcam card on screen in mouse play (${JSON.stringify(hudBoxes)})`);
+check(hudBoxes.barTop < 30 && hudBoxes.barLeft < 30 && hudBoxes.barBottom < 70 && hudBoxes.icon <= 42, `spell icons are small and sit in the top left corner (${Math.round(hudBoxes.icon)} px icons)`);
+check(hudBoxes.hpW <= 170 && hudBoxes.hpH <= 10, `the health bar is small (${Math.round(hudBoxes.hpW)} x ${Math.round(hudBoxes.hpH)} px)`);
+// "?" opens the controls, keys do not reach the game while it is up, Esc closes it.
+await page.keyboard.press('?');
+await sleep(250);
+s = await state();
+check(s.hud.help && (await page.locator('#help:not([hidden]) .controls tbody tr').count()) === 8, 'the ? key opens the controls sheet');
+await page.keyboard.press('Digit3');
+await sleep(150);
+check((await state()).spell === 'fireball', 'keys do not reach the game while the sheet is up');
+await page.keyboard.press('Escape');
+await sleep(150);
+check(!(await state()).hud.help && (await page.locator('#help[hidden]').count()) === 1, 'Esc closes it');
+await page.click('#help-btn');
+await sleep(150);
+check((await state()).hud.help, 'the ? button opens it too');
+await page.click('#help-close');
+await page.click('#settings-btn');
+await sleep(150);
+check((await page.locator('#settings:not([hidden]) #quality').count()) === 1 && (await page.locator('#settings:not([hidden]) #volume').count()) === 1, 'quality, sound and volume sit behind the settings button');
+await page.click('#settings-btn');
+check((await page.locator('#settings[hidden]').count()) === 1, 'and it closes again');
+s = await state();
 const initialPieces = s.pieces;
 console.log('renderer:', s.renderer, '| build:', s.build);
 if (expectBuild) check(s.build === expectBuild, `the page is build ${expectBuild} (got ${s.build})`);
 
 // ------------------------------------------------------------------ the world
-check(initialPieces > 400, `villages, camps and ruins are built (${initialPieces} pieces)`);
+check(initialPieces > 1000, `village, castle, windmill, bridge, fences, camps and ruins are built (${initialPieces} pieces in ${s.world.buildings} buildings)`);
+check(s.world.baked === s.world.buildings, `every untouched building is drawn as one mesh (${s.world.baked} of ${s.world.buildings})`);
 check(s.spells.join(',') === 'fireball,meteor,singularity,tornado,vortex,storm,sunlance,star', `eight spells in the book, in order (${s.spells.join(', ')})`);
-check((await page.locator('#spellbar .spell').count()) === 8 && (await page.locator('#spellbar .spell .key').allTextContents()).join('') === '12345678', 'the spell bar shows eight icons on keys 1 to 8');
+check((await page.locator('#spellbar .spell').count()) === 8 && (await page.locator('#spellbar .spell .key').allTextContents()).join('') === '12345678', 'the spell row shows eight icons on keys 1 to 8');
 check(await page.evaluate(() => { const b = document.querySelector('#spellbar').getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth; }), 'the spell bar fits the window');
 const finalSpellNames = (await page.locator('#spellbar .spell .name').allTextContents()).slice(4);
 check(finalSpellNames.join(',') === 'Rasengan,Chidori,Kamehameha,Spirit Bomb', `keys 5 to 8 show the renamed spells (${finalSpellNames.join(', ')})`);
@@ -670,10 +706,12 @@ await w('clearMonsters');
 await page.keyboard.press('KeyM');
 check((await state()).audio.muted === true && (await page.textContent('#sound')) === 'Sound off', 'M mutes');
 await page.keyboard.press('KeyM');
+await page.click('#settings-btn');
 await page.fill('#volume', '35');
 s = await state();
 check(!s.audio.muted && Math.abs(s.audio.volume - 0.35) < 0.01, `the volume slider sets the level (${s.audio.volume})`);
 await page.fill('#volume', '80');
+await page.click('#settings-btn');
 
 // ------------------------------------------------------------------ developer mode
 // Hidden until asked for; a custom sound in a slot replaces the default, a spell can be renamed.
@@ -764,6 +802,7 @@ await page.evaluate(() => window.__wristcast.setQuality('high'));
 await sleep(400);
 const hi = await state();
 check(hi.quality === 'high' && hi.ao && hi.shadowMap === 4096, `High: AO on, 4096 shadow map (ao ${hi.ao}, shadow ${hi.shadowMap}, grass ${hi.grass})`);
+await page.click('#settings-btn');
 await page.click('#quality');
 await sleep(400);
 const med = await state();
@@ -773,6 +812,7 @@ await sleep(400);
 const lo = await state();
 check(lo.quality === 'low' && !lo.ao && lo.shadowMap === 1024 && lo.grass < med.grass, `Low: no AO, 1024 shadow map, fewer blades (grass ${lo.grass})`);
 check((await page.textContent('#quality')).includes('Low'), 'quality button label shows Low');
+await page.click('#settings-btn');
 // Space after clicking a HUD button must jump, not press the button again.
 await page.keyboard.press('Space');
 await sleep(200);
@@ -832,6 +872,27 @@ await sleep(800);
 await page.screenshot({ path: join(outDir, '12-phone-start.jpg'), type: 'jpeg', quality: 80 });
 const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
 check(!overflow, 'no horizontal scroll at 375 px');
+check(!(await page.evaluate(() => document.querySelector('#first-run').open)), 'a later visit folds the controls away on the start card');
+// The HUD at phone width: everything on screen, nothing overlapping.
+await page.click('#btn-mouse');
+await sleep(1200);
+await w('giants', true);
+await sleep(5500);
+await page.addStyleTag({ content: '#center-hint, #look-hint { display: none !important; }' });
+await page.screenshot({ path: join(outDir, '13-phone-hud.jpg'), type: 'jpeg', quality: 80 });
+const phone = await page.evaluate(() => {
+  const r = (sel) => document.querySelector(sel).getBoundingClientRect();
+  const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  const boxes = { bar: r('#spellbar'), vitals: r('#vitals'), boss: r('#boss'), corner: r('#help-btn'), gear: r('#settings-btn') };
+  const inside = Object.values(boxes).every((b) => b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight);
+  return { inside, overlap: hit(boxes.bar, boxes.corner) || hit(boxes.bar, boxes.gear) || hit(boxes.boss, boxes.bar) || hit(boxes.boss, boxes.vitals), boss: document.querySelector('#boss').classList.contains('on'), scroll: document.documentElement.scrollWidth > innerWidth };
+});
+check(phone.inside && !phone.overlap && !phone.scroll, `at 375 px the spell icons, health, giant bar and buttons all fit without overlapping (${JSON.stringify(phone)})`);
+await page.keyboard.press('?');
+await sleep(250);
+check(await page.evaluate(() => { const b = document.querySelector('#help .sheet').getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth; }), 'the controls sheet fits a phone');
+await page.screenshot({ path: join(outDir, '14-phone-help.jpg'), type: 'jpeg', quality: 80 });
+await page.keyboard.press('Escape');
 check(errors.length === 0, `console errors: ${errors.length}${errors.length ? '\n  ' + [...new Set(errors)].join('\n  ') : ''}`);
 const glWarnings = warnings.filter((x) => /GL_INVALID|WebGL: INVALID|CONTEXT_LOST/i.test(x));
 check(glWarnings.length === 0, `WebGL warnings: ${glWarnings.length}${glWarnings.length ? '\n  ' + glWarnings.slice(0, 5).join('\n  ') : ''}`);

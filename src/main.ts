@@ -9,6 +9,7 @@ import { GESTURE_NAMES } from './tracking/gestures';
 import { synthHand, toImageSpace, POSES, type PoseName } from './tracking/synth';
 import { sharedUniforms } from './game/materials';
 import type { MonsterKind } from './game/monsterAI';
+import { CooldownRings, hudBlocksGame, hudReduce, initialHud, loadHelpSeen, saveHelpSeen, type HudAction } from './hudState';
 
 declare const __BUILD__: string;
 
@@ -42,6 +43,12 @@ const spellbar = $<HTMLDivElement>('#spellbar');
 const boss = $<HTMLDivElement>('#boss');
 const bossFill = $<HTMLDivElement>('#boss-fill');
 const bossDist = $<HTMLSpanElement>('#boss-dist');
+const spellName = $<HTMLDivElement>('#spell-name');
+const helpEl = $<HTMLDivElement>('#help');
+const settingsEl = $<HTMLDivElement>('#settings');
+const settingsBtn = $<HTMLButtonElement>('#settings-btn');
+const previewBtn = $<HTMLButtonElement>('#preview-btn');
+const firstRun = $<HTMLDetailsElement>('#first-run');
 const QUALITY_LABEL = { high: 'High', medium: 'Medium', low: 'Low' } as const;
 
 /** Spell bar icons, drawn for this game (48 x 48, currentColor). */
@@ -65,6 +72,7 @@ const game = new Game(canvas, {
     const sp = game.current;
     document.querySelectorAll<HTMLButtonElement>('.spell').forEach((b) => b.classList.toggle('active', b.dataset.spell === s));
     reticle.style.setProperty('--c', sp.color);
+    spellName.textContent = sp.name;
     chargeEl.style.setProperty('--c', sp.color);
     if (game.mode === 'mouse') showHint(`${sp.name}: ${sp.hint.mouse}`, 2000);
     else if (game.mode === 'camera') showHint(sp.name, 1100);
@@ -110,7 +118,7 @@ game.spells.forEach((sp, i) => {
   b.style.setProperty('--c', sp.color);
   const key = SPELL_KEYS[i] ?? '';
   b.title = `${sp.name} (key ${key}, or hold the "${GESTURE_NAMES[sp.gesture]}" gesture)`;
-  b.innerHTML = `<span class="ring"></span><svg viewBox="0 0 48 48" aria-hidden="true">${ICONS[sp.id]}</svg><span class="key">${key}</span><span class="name">${sp.name}</span><span class="cd"></span>`;
+  b.innerHTML = `<span class="ring"></span><span class="cdring"></span><svg viewBox="0 0 48 48" aria-hidden="true">${ICONS[sp.id]}</svg><span class="key">${key}</span><span class="name">${sp.name}</span><span class="cd"></span>`;
   b.addEventListener('click', () => {
     game.sfx.unlock();
     game.setSpell(sp.id);
@@ -126,6 +134,7 @@ function renderSpellNames() {
     const b = spellbar.querySelector<HTMLButtonElement>(`.spell[data-spell="${sp.id}"]`);
     if (!b) return;
     (b.querySelector('.name') as HTMLElement).textContent = sp.name;
+    if (sp.id === game.spell) spellName.textContent = sp.name;
     b.title = `${sp.name} (key ${SPELL_KEYS[i] ?? ''}, or hold the "${GESTURE_NAMES[sp.gesture]}" gesture)`;
   });
 }
@@ -144,6 +153,67 @@ const devSounds = window.setInterval(() => {
   window.clearInterval(devSounds);
   void dev.decodeStored();
 }, 300);
+
+// ---------------------------------------------------------------- thin HUD: help, settings, preview
+
+let hudState = initialHud(loadHelpSeen());
+const rings = new CooldownRings();
+
+/** The controls, written from the spell list so they never go stale. */
+function controlsHtml() {
+  const rows = game.spells
+    .map((sp, i) => `<tr><td>${SPELL_KEYS[i] ?? ''}</td><td>${sp.name}</td><td>${sp.hint.mouse}</td><td class="cam-only">hold "${GESTURE_NAMES[sp.gesture]}" to pick; ${sp.hint.hand}</td></tr>`)
+    .join('');
+  return `<dl>
+    <dt>Mouse</dt><dd>click the scene to look around; spells go to the crosshair; Esc frees the mouse</dd>
+    <dt>W A S D</dt><dd>walk (arrows too) · Shift sprint · Space jump · Q E turn</dd>
+    <dt>1 to 8</dt><dd>pick a spell · R puts the valley back · M sound · H webcam preview · ? this page</dd>
+    <dt>Webcam</dt><dd>hold your hand up, palm to the screen, and move it to aim; hold a gesture half a second to pick a spell</dd>
+  </dl>
+  <table><thead><tr><th></th><th>Spell</th><th>With the mouse</th><th class="cam-only">With your hand</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+function renderControls() {
+  document.querySelectorAll<HTMLDivElement>('.controls').forEach((el) => {
+    el.innerHTML = controlsHtml();
+    el.classList.toggle('cam', game.mode !== 'mouse');
+  });
+}
+function hudAct(a: HudAction) {
+  const before = hudState;
+  hudState = hudReduce(hudState, a);
+  helpEl.hidden = !hudState.help;
+  settingsEl.hidden = !hudState.settings;
+  settingsBtn.setAttribute('aria-expanded', String(hudState.settings));
+  pip.classList.toggle('hidden-preview', !hudState.preview);
+  previewBtn.textContent = hudState.preview ? 'Hide webcam preview' : 'Show webcam preview';
+  if (hudState.help && !before.help) {
+    // The sheet needs the mouse: let go of the scene and of anything half cast.
+    renderControls();
+    releaseKeys();
+    if (game.mode !== 'none') game.pointerUp();
+    if (document.pointerLockElement) document.exitPointerLock();
+    if (freeLook && game.looking) {
+      game.looking = false;
+      syncLook();
+    }
+  }
+}
+$('#help-btn').addEventListener('click', (e) => {
+  hudAct('toggleHelp');
+  (e.currentTarget as HTMLElement).blur();
+});
+$('#help-close').addEventListener('click', () => hudAct('close'));
+helpEl.addEventListener('click', (e) => e.target === helpEl && hudAct('close'));
+settingsBtn.addEventListener('click', () => {
+  hudAct('toggleSettings');
+  settingsBtn.blur();
+});
+previewBtn.addEventListener('click', () => {
+  hudAct('togglePreview');
+  previewBtn.blur();
+});
+firstRun.open = hudState.firstRun;
+renderControls();
 
 function showHint(text: string, ms: number) {
   centerHint.textContent = text;
@@ -239,6 +309,17 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (game.mode === 'none' || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === '?' && !e.repeat) {
+    e.preventDefault();
+    hudAct('toggleHelp');
+    return;
+  }
+  if (e.code === 'Escape' && (hudState.help || hudState.settings)) {
+    hudAct('close');
+    return;
+  }
+  // While the help sheet is up, keys do not reach the game.
+  if (hudBlocksGame(hudState)) return;
   game.sfx.unlock();
   // Physical keys (e.code): Shift+1 must still be "1" while sprinting.
   if (MOVE_KEYS.includes(e.code)) {
@@ -255,7 +336,7 @@ window.addEventListener('keydown', (e) => {
     game.reset();
     showHint('The valley is as it was', 1400);
   } else if (e.code === 'KeyM') game.sfx.setMuted(!game.sfx.muted);
-  else if (e.code === 'KeyH') pip.classList.toggle('hidden-preview');
+  else if (e.code === 'KeyH') hudAct('togglePreview');
   else if (e.code === 'Escape' && freeLook && game.looking) {
     game.looking = false;
     game.pointerUp();
@@ -347,6 +428,10 @@ function enterGame(m: 'camera' | 'mouse') {
   start.hidden = true;
   hud.hidden = false;
   pip.classList.toggle('mouse-mode', m === 'mouse');
+  hud.classList.toggle('mouse-play', m === 'mouse');
+  saveHelpSeen();
+  hudAct('enter');
+  renderControls();
   game.announceSpell();
   game.sfx.unlock();
   syncSound();
@@ -426,14 +511,12 @@ requestAnimationFrame(hudFrame);
 setInterval(() => {
   if (game.mode === 'none' || !game.player) return;
   const pl = game.player;
-  const d = game.destructibles;
   hpFill.style.width = `${Math.max(0, (pl.hp / pl.maxHp) * 100)}%`;
   hpText.textContent = String(Math.ceil(pl.hp));
   hpEl.setAttribute('aria-valuenow', String(Math.ceil(pl.hp)));
   ($('#kills') as HTMLElement).textContent = String(pl.kills);
   const giant = game.monsterMgr.giant;
   const far = giant ? Math.round(Math.hypot(giant.pos.x - pl.pos.x, giant.pos.z - pl.pos.z)) : 0;
-  ($('#counts') as HTMLElement).textContent = `${giant ? `the giant is ${far} m away · ` : ''}${Math.round(d.destruction() * 100)}% of buildings wrecked`;
   // The giant's health, big, at the top of the screen while one walks the valley.
   boss.classList.toggle('on', !!giant);
   if (giant) {
@@ -444,6 +527,7 @@ setInterval(() => {
   document.querySelectorAll<HTMLButtonElement>('.spell').forEach((b) => {
     const left = game.spells.find((sp) => sp.id === b.dataset.spell)?.cooldownLeft?.() ?? 0;
     b.classList.toggle('cooling', left > 0.9);
+    b.style.setProperty('--cd', rings.update(b.dataset.spell ?? '', left).toFixed(3));
     const cd = b.querySelector('.cd');
     if (cd) cd.textContent = left > 0.9 ? String(Math.ceil(left)) : '';
   });
@@ -511,6 +595,8 @@ window.__wristcast = {
     textures: sharedUniforms.uTexOn.value === 1,
     pointerLock: everLocked ? 'locked' : freeLook ? 'free look' : 'not tried',
     dev: dev.state(),
+    hud: { ...hudState, helpSeen: loadHelpSeen() },
+    world: game.worldStats(),
     audio: { overridePlays: game.sfx.overridePlays, ready: game.sfx.ready, loaded: game.sfx.loaded, total: game.sfx.total, muted: game.sfx.muted, volume: game.sfx.volume, played: game.sfx.played },
     tracker: tracker ? { frames: tracker.frames, delegate: tracker.delegate, detectMs: tracker.detectMs, hand: !!tracker.latest, hands: tracker.latest ? (tracker.latest.second ? 2 : 1) : 0, looksFor: tracker.hands } : null,
   }),

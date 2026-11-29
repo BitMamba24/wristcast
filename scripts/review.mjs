@@ -57,6 +57,37 @@ const scenes = {
     for (const [k, name] of [[0, 'oak'], [1, 'pine'], [2, 'blossom'], [3, 'birch']]) { const s = t[k]; if (!s) continue; await view(s.x + 9, s.z + 9, s.x, s.y + 4, s.z); await shot(`tree-${name}`); } },
   forest: async () => { await w('clearMonsters'); await view(-60, 70, -120, 6, 40); await shot('world-forest'); },
   river: async () => { await w('clearMonsters'); await view(40, 22, 110, 0, 8); await shot('world-river'); },
+  castle: async () => { await w('clearMonsters'); await view(46, -44, 46, 9, -80, 1); await shot('castle-front'); await view(86, -40, 46, 6, -80, 6); await shot('castle-side'); },
+  houses: async () => { await w('clearMonsters'); await view(12, 8, 6, 2.5, -8); await shot('houses-close'); await view(-2, -34, 6, 2, -14, 3); await shot('houses-back'); },
+  mill: async () => { await w('clearMonsters'); await view(-36, -12, -54, 6, -30); await shot('windmill'); },
+  bridge: async () => { await w('clearMonsters'); await view(9, 22, 0, 0.5, 10); await shot('bridge'); await view(22, 30, 30, 0.5, 20); await shot('fence'); },
+  ruins: async () => { await w('clearMonsters'); await view(-30, 40, -46, 2, 54); await shot('stone-circle'); await view(30, 8, 20, 2, -2); await shot('ruins'); },
+  hud: async () => {
+    await w('giants', true); await view(0, 24, 0, 3, -11); await sleep(5200); await shot('hud-play');
+    await page.keyboard.press('Digit8'); await page.mouse.down(); await sleep(1500); await shot('hud-charging'); await page.mouse.up(); await sleep(2500); await shot('hud-cooldown');
+    await page.click('#settings-btn'); await sleep(300); await shot('hud-settings'); await page.click('#settings-btn');
+    await page.keyboard.press('?'); await sleep(400); await shot('hud-help'); await page.keyboard.press('Escape');
+  },
+  smash: async () => {
+    await w('clearMonsters'); await w('god', true);
+    console.log('world', JSON.stringify(await ev('window.__wristcast.state().world')));
+    // A meteor into the thickest wood near the start.
+    const t = await ev(`(() => { const g = window.__wristcast.game; let best = null, bn = 0; for (const s of g.env.trees) { if (s.kind === 4 || Math.hypot(s.x, s.z) > 150) continue; let n = 0; for (const o of g.env.trees) if (o.kind !== 4 && Math.hypot(o.x - s.x, o.z - s.z) < 14) n++; if (n > bn) { bn = n; best = { x: s.x, y: s.y, z: s.z, n }; } } return best; })()`);
+    await view(t.x + 24, t.z + 24, t.x, t.y + 2, t.z);
+    await shot('smash-forest-before');
+    await page.keyboard.press('Digit2'); await page.mouse.down(); await sleep(1200); await page.mouse.up();
+    await page.waitForFunction(() => window.__wristcast.state().explosions > 0, null, { timeout: 15000 });
+    await sleep(350); await shot('smash-forest-blast'); await sleep(2600); await shot('smash-forest-after');
+    console.log('after meteor', JSON.stringify(await ev('window.__wristcast.state().world')));
+    await page.keyboard.press('KeyR'); await sleep(500); await w('clearMonsters');
+    // The giant walks through the village to reach the player.
+    await w('teleport', 0, 24, 0); await sleep(300);
+    const id = await w('spawn', 'golem', 62, 4);
+    for (let i = 0; i < 3; i++) { await sleep(9000); await w('aimAtMonster', id); await sleep(200); await shot('smash-giant-' + (i + 1)); }
+    console.log('after giant', JSON.stringify(await ev('window.__wristcast.state().world')), JSON.stringify(await ev('({t: window.__wristcast.state().trampled, f: window.__wristcast.state().treesFelled, fps: window.__wristcast.state().fps})')));
+    await page.keyboard.press('KeyR'); await sleep(600);
+    console.log('after R', JSON.stringify(await ev('window.__wristcast.state().world')));
+  },
   hand: async () => {
     await w('clearMonsters'); await view(0, 24, 0, 3, -11);
     await page.keyboard.press('Digit5'); await sleep(900); await page.mouse.down(); await sleep(900); await shot('hand-vortex'); await page.mouse.up(); await sleep(1200);

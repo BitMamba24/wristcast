@@ -98,6 +98,11 @@ export interface SpellContext {
   fovKick(amount: number): void;
   /** A big hit at `at`: flash, radial blur and colour split, scaled by size and distance. */
   impact(at: THREE.Vector3, size: number, flash?: [number, number, number]): void;
+  /**
+   * Breaks the scenery near `at`: trees within `radius` come down as logs and leafy lumps
+   * thrown with `force` (negative pulls them in). Returns how many trees fell.
+   */
+  smash(at: THREE.Vector3, radius: number, force: number): number;
   /** Counters the HUD and the tests read. */
   stats: Record<string, number>;
   monsters: SpellTarget[];

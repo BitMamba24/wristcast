@@ -5,7 +5,9 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { bevelPoints, buildHull, splitHull } from './hull';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bakeSurface, LAYER, makeSurfaceMaterial } from './materials';
+import { addOutline, addSmoothNormals, dropOutline, outlineMaterial } from './toon';
 
 export interface Piece {
   id: number;
@@ -46,12 +48,22 @@ export interface BuildingDef {
   active: boolean;
 }
 
-/** Each piece is a draw call and a physics body; the open world starts with about 700. */
-const MAX_PIECES = 1250;
+/**
+ * Each loose piece is a draw call and a physics body. An untouched building is drawn as one
+ * merged mesh (see bake) and its bodies are fixed, so the world can start with well over a
+ * thousand pieces and only what has been hit costs anything.
+ */
+const MAX_PIECES = 3200;
 const MIN_VOLUME = 0.004;
 
 export class Destructibles {
   readonly group = new THREE.Group();
+  /** One merged mesh per untouched building. */
+  readonly baked = new THREE.Group();
+  private bakedOf = new Map<number, THREE.Mesh>();
+  private ink = outlineMaterial({ width: 0.0022, min: 3, far: 170, smooth: true });
+  /** Called once when a building is first disturbed (moving parts hand over to physics). */
+  readonly onWake = new Map<number, () => void>();
   readonly pieces = new Map<number, Piece>();
   readonly buildings: BuildingDef[] = [];
   world!: RAPIER.World;
@@ -82,10 +94,30 @@ export class Destructibles {
   addTerrain(heights: Float32Array, cells: number, size: number, obstacles: { x: number; y: number; z: number; r: number; h: number; kind: string }[]) {
     const ground = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
     this.terrainCollider = this.world.createCollider(RAPIER.ColliderDesc.heightfield(cells, cells, heights, { x: size, y: 1, z: size }).setFriction(0.9), ground);
-    for (const o of obstacles) {
-      const desc = o.kind === 'tree' ? RAPIER.ColliderDesc.cylinder(o.h / 2, o.r).setTranslation(o.x, o.y + o.h / 2, o.z) : RAPIER.ColliderDesc.ball(o.r).setTranslation(o.x, o.y, o.z);
-      this.world.createCollider(desc.setFriction(0.8), ground);
-    }
+    this.ground = ground;
+    this.obstacles = obstacles;
+    this.obstacleColliders = obstacles.map((o) => this.obstacleCollider(o));
+  }
+
+  private ground!: RAPIER.RigidBody;
+  private obstacles: { x: number; y: number; z: number; r: number; h: number; kind: string }[] = [];
+  private obstacleColliders: (RAPIER.Collider | null)[] = [];
+  private obstacleCollider(o: { x: number; y: number; z: number; r: number; h: number; kind: string }) {
+    const desc = o.kind === 'tree' ? RAPIER.ColliderDesc.cylinder(o.h / 2, o.r).setTranslation(o.x, o.y + o.h / 2, o.z) : RAPIER.ColliderDesc.ball(o.r).setTranslation(o.x, o.y, o.z);
+    return this.world.createCollider(desc.setFriction(0.8), this.ground);
+  }
+  /** A tree came down: its trunk no longer blocks anything. */
+  removeObstacle(i: number) {
+    const c = this.obstacleColliders[i];
+    if (!c) return;
+    this.world.removeCollider(c, false);
+    this.obstacleColliders[i] = null;
+  }
+  /** Every felled tree's trunk is solid again (R key). */
+  restoreObstacles() {
+    this.obstacleColliders.forEach((c, i) => {
+      if (!c) this.obstacleColliders[i] = this.obstacleCollider(this.obstacles[i]);
+    });
   }
 
   addBuilding(name: string): number {
@@ -178,9 +210,62 @@ export class Destructibles {
     return piece;
   }
 
+  /**
+   * Draws every untouched building as one mesh with an ink outline; its pieces stay in the
+   * physics world and in `pieces`, only hidden. Call after building the world.
+   */
+  bake() {
+    const by = new Map<number, Piece[]>();
+    for (const p of this.pieces.values()) {
+      if (p.dynamic || this.buildings[p.building]?.active || this.bakedOf.has(p.building)) continue;
+      if (!by.has(p.building)) by.set(p.building, []);
+      by.get(p.building)!.push(p);
+    }
+    for (const [b, list] of by) {
+      const geos = list.map((p) => {
+        const g = p.mesh.geometry.clone();
+        g.applyMatrix4(p.mesh.matrix.compose(p.mesh.position, p.mesh.quaternion, p.mesh.scale));
+        return g;
+      });
+      const merged = mergeGeometries(geos);
+      geos.forEach((g) => g.dispose());
+      if (!merged) continue;
+      addSmoothNormals(merged, 2e-2);
+      const mesh = new THREE.Mesh(merged, this.material);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.userData.shell = addOutline(mesh, this.ink, true);
+      this.baked.add(mesh);
+      this.bakedOf.set(b, mesh);
+      for (const p of list) p.mesh.visible = false;
+    }
+  }
+
+  /** The building is about to change: back to one mesh per piece. */
+  private unbake(b: number) {
+    const mesh = this.bakedOf.get(b);
+    if (!mesh) return;
+    this.bakedOf.delete(b);
+    this.baked.remove(mesh);
+    dropOutline(mesh.userData.shell as THREE.Object3D);
+    mesh.geometry.dispose();
+    for (const p of this.pieces.values()) if (p.building === b) p.mesh.visible = true;
+    const wake = this.onWake.get(b);
+    if (wake) {
+      this.onWake.delete(b);
+      wake();
+    }
+  }
+
+  /** How many buildings are still drawn as one mesh (for tests). */
+  get bakedCount() {
+    return this.bakedOf.size;
+  }
+
   activateBuilding(b: number) {
     const def = this.buildings[b];
     if (!def || def.active) return;
+    this.unbake(b);
     def.active = true;
     for (const p of this.pieces.values()) {
       if (p.building === b && !p.dynamic && p.supportId === null) this.makeDynamic(p);
@@ -190,6 +275,7 @@ export class Destructibles {
   makeDynamic(p: Piece) {
     p.supportId = null;
     if (p.dynamic) return;
+    this.unbake(p.building);
     p.dynamic = true;
     p.prevPos.copy(p.mesh.position);
     p.curPos.copy(p.mesh.position);
@@ -201,6 +287,7 @@ export class Destructibles {
 
   removePiece(p: Piece, countAsDestroyed = true) {
     if (!this.pieces.has(p.id)) return;
+    this.unbake(p.building);
     this.onRemove?.(p);
     this.pieces.delete(p.id);
     this.world.removeRigidBody(p.body);
@@ -280,8 +367,22 @@ export class Destructibles {
     for (let i = 0; i < 40 && i < loose.length; i++) this.removePiece(loose[i]);
   }
 
+  /** A turning part (windmill sails) drawn as plain meshes until its building is disturbed. */
+  addSpinner(building: number, holder: THREE.Object3D, group: THREE.Object3D, speed: number, toPieces: () => void) {
+    this.baked.add(holder);
+    const sp = { holder, group, speed };
+    this.spinners.push(sp);
+    this.onWake.set(building, () => {
+      this.spinners.splice(this.spinners.indexOf(sp), 1);
+      toPieces();
+      this.baked.remove(holder);
+    });
+  }
+  private spinners: { holder: THREE.Object3D; group: THREE.Object3D; speed: number }[] = [];
+
   step(dt: number) {
     this.time += dt;
+    for (const sp of this.spinners) sp.group.rotation.z += sp.speed * dt;
     this.world.timestep = dt;
     this.world.step();
     // Decorations let go once the wall they hang on moves, breaks or is gone.
@@ -366,6 +467,10 @@ export class Destructibles {
   }
 
   clear() {
+    this.onWake.clear();
+    for (const sp of this.spinners) this.baked.remove(sp.holder);
+    this.spinners = [];
+    for (const b of [...this.bakedOf.keys()]) this.unbake(b);
     for (const p of [...this.pieces.values()]) this.removePiece(p, false);
     this.buildings.length = 0;
     this.totalVolume = 0;

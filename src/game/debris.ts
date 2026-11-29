@@ -99,7 +99,11 @@ export class Debris implements DebrisApi {
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
 
+  /** Other loose things that spells should push the same way (broken trees). */
+  also: ((cb: (pos: THREE.Vector3, mass: number) => THREE.Vector3 | null) => void) | null = null;
+
   forEach(cb: (pos: THREE.Vector3, mass: number) => THREE.Vector3 | null) {
+    this.also?.(cb);
     for (const c of this.chunks) {
       if (!c.active) continue;
       const imp = cb(c.cur, c.body.mass());

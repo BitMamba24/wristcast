@@ -16,7 +16,7 @@ import { SUN_DIR } from './environment';
 import { createSpells, DwellSelector, type Aim, type Spell, type SpellContext, type SpellId, type SpellTarget } from './spells';
 import { clearBlasts, updateBlasts } from './spells/explosion';
 import { PostFX } from './post';
-import { inkUniforms, patchToon } from './toon';
+import { inkUniforms, patchToon, setWorldInk } from './toon';
 import { LAYER, loadMaterialTextures, patchHeightFog, sharedUniforms } from './materials';
 import { AutoQuality, loadQuality, lower, saveQuality, settingsFor, type Quality, type QualitySettings } from './quality';
 import { Hand3D } from './hand3d';
@@ -24,6 +24,8 @@ import { Staff } from './staff';
 import { Sfx, type LoopHandle } from './audio';
 import { Player, type MoveInput } from './player';
 import { Debris, DEBRIS_MAX } from './debris';
+import { Shards } from './shards';
+import { TREE_KINDS, treeParts, type TreeParts } from './scenery';
 import { Monster, Monsters, type MonsterDeps } from './monsters';
 import type { MonsterKind } from './monsterAI';
 import { AimSmoother, anglesToward, applyLook, clampPitch, edgeTurn, forward, handAimNdc, handScreenNdc, marchHeight, rayFromNdc } from './aim';
@@ -105,7 +107,7 @@ class GroundMarker {
   }
 }
 
-const STAT_KEYS = ['explosions', 'fireballs', 'casts', 'meteors', 'singularities', 'tornadoes', 'vortexes', 'storms', 'sunlances', 'stars', 'consumed', 'kills', 'kills_golem', 'damageDealt', 'damageTaken'];
+const STAT_KEYS = ['explosions', 'fireballs', 'casts', 'meteors', 'singularities', 'tornadoes', 'vortexes', 'storms', 'sunlances', 'stars', 'consumed', 'kills', 'kills_golem', 'damageDealt', 'damageTaken', 'treesFelled', 'trampled'];
 
 export class Game implements SpellContext {
   readonly renderer: THREE.WebGLRenderer;
@@ -138,6 +140,7 @@ export class Game implements SpellContext {
   player!: Player;
   monsterMgr!: Monsters;
   debris!: Debris;
+  shards!: Shards;
   grass = {
     burn: (x: number, z: number, r: number, amount?: number) => {
       this.env.grassState.burn(x, z, r, amount);
@@ -236,6 +239,8 @@ export class Game implements SpellContext {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     // Tone mapping happens in the final post pass (see post.ts).
     this.renderer.toneMapping = THREE.NoToneMapping;
+    // Count draw calls over the whole frame (every pass), for the tests and the report.
+    this.renderer.info.autoReset = false;
     this.camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.03, 1600);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
@@ -260,8 +265,11 @@ export class Game implements SpellContext {
     this.env = buildEnvironment(this.scene, this.renderer);
     this.destructibles.addTerrain(rapierHeights(this.env.world), GRID - 1, WORLD_SIZE, this.env.obstacles);
     this.debris = new Debris(this.destructibles.world);
+    this.shards = new Shards(this.destructibles.world);
+    this.debris.also = (cb) => this.shards.forEach(cb);
+    this.scene.add(this.shards.group);
     this.player = new Player(this.destructibles.world, (x, z) => this.env.world.height(x, z));
-    this.scene.add(this.destructibles.group, this.debris.mesh, ...this.particleSystems().map((p) => p.points), this.flash, ...this.fireLights.lights, this.vol.mesh, this.bolts.mesh, this.marker.mesh);
+    this.scene.add(this.destructibles.group, this.destructibles.baked, this.debris.mesh, ...this.particleSystems().map((p) => p.points), this.flash, ...this.fireLights.lights, this.vol.mesh, this.bolts.mesh, this.marker.mesh);
     this.post = new PostFX(this.renderer, this.scene, this.camera, this.qualitySettings);
     if (new URLSearchParams(location.search).has('dof')) void this.post.enableDof(30);
     this.destructibles.onRemove = (p) => {
@@ -269,6 +277,7 @@ export class Game implements SpellContext {
     };
     this.destructibles.onImpact = (p, drop) => this.sfx.rubble(p.mesh.position, p.layer === LAYER.wood, Math.min(1.5, (drop / 8) * Math.min(1, p.volume * 2 + 0.3)));
     buildVillage(this.destructibles);
+    this.destructibles.bake();
     this.monsterMgr = new Monsters(this.monsterDeps());
     this.monsterMgr.onSpawn = (n) => {
       this.events.onMessage(n === 1 ? 'Something huge is walking toward you' : 'Another one rises in the distance', 3200);
@@ -304,6 +313,7 @@ export class Game implements SpellContext {
       scene: this.scene, physics: this.destructibles.world, terrainCollider: this.destructibles.terrainCollider,
       groundHeight: (x, z) => this.groundHeight(x, z), fx: this.fx, debris: this.debris, grass: this.grass, player: this.player, sfx: this.sfx,
       addShake: (a) => this.addShake(a), stats: this.stats, camera: this.camera,
+      trample: (at, radius, dir) => this.trample(at, radius, dir),
     };
   }
 
@@ -375,10 +385,9 @@ export class Game implements SpellContext {
     this.vol.budget = s.volume;
     this.vol.setFine(s.fancyGrade);
     // Ink round the world's shapes costs a second pass over them: off on Low.
-    this.scene.traverse((o) => {
-      if (o.userData.world && o.userData.outline) o.visible = s.ink >= 2;
-    });
+    setWorldInk(s.ink >= 2);
     inkUniforms.uInkScale.value = s.ink > 0 ? 1 : 0;
+    this.shards.setLimit(s.shards);
     this.debris.limit = Math.round(DEBRIS_MAX * (s.particles >= 1 ? 1 : s.particles >= 0.8 ? 0.7 : 0.45));
     this.resize();
   }
@@ -451,6 +460,7 @@ export class Game implements SpellContext {
     this.stopCharge();
     this.destructibles.clear();
     buildVillage(this.destructibles);
+    this.destructibles.bake();
     for (const sp of this.spells) sp.reset(this);
     clearBlasts(this);
     for (const ps of this.particleSystems()) ps.clear();
@@ -462,6 +472,9 @@ export class Game implements SpellContext {
     this.post.calm();
     this.shake = 0;
     this.debris.clear();
+    this.shards.clear();
+    this.env.restoreTrees();
+    this.destructibles.restoreObstacles();
     this.env.grassState.clear();
     this.monsterMgr.reset();
     this.player.kills = 0;
@@ -525,6 +538,7 @@ export class Game implements SpellContext {
 
   private frame() {
     this.frameNo++;
+    this.renderer.info.reset();
     this.timer.update();
     const dt = Math.min(this.timer.getDelta(), 0.1);
     this.time += dt;
@@ -559,6 +573,7 @@ export class Game implements SpellContext {
     while (this.accumulator >= 1 / 60 && steps < 3) {
       this.destructibles.step(1 / 60);
       this.debris.step(1 / 60);
+      this.shards.step(1 / 60);
       this.accumulator -= 1 / 60;
       steps++;
     }
@@ -618,6 +633,7 @@ export class Game implements SpellContext {
     const alpha = Math.min(1, this.accumulator * 60);
     this.destructibles.interpolate(alpha);
     this.debris.render(alpha);
+    this.shards.render(alpha);
     // Sun shafts show while the sun is on (or just off) screen.
     const sunUv = this.uvOf(this.sunTmp.copy(this.camera.position).addScaledVector(SUN_DIR, 500));
     this.post.setSun(sunUv.u, sunUv.v, sunUv.strength * (1 - this.storm));
@@ -952,6 +968,94 @@ export class Game implements SpellContext {
     this.shake = Math.min(1, this.shake + a);
   }
 
+  // ---------------------------------------------------------------- breaking the scenery
+
+  private partsOf = new Map<number, TreeParts>();
+  private smashV = new THREE.Vector3();
+  private smashP = new THREE.Vector3();
+  private smashQ = new THREE.Quaternion();
+
+  /** Fells one tree: the instance is hidden, its trunk stops blocking, and its pieces fly. */
+  private fellTree(i: number, from: THREE.Vector3, force: number) {
+    const sp = this.env.trees[i];
+    if (!this.env.fellTree(i)) return false;
+    if (sp.obstacle >= 0) this.destructibles.removeObstacle(sp.obstacle);
+    let parts = this.partsOf.get(sp.kind);
+    if (!parts) this.partsOf.set(sp.kind, (parts = treeParts(TREE_KINDS[sp.kind])));
+    // Away from the blast (toward it when the force pulls), and up.
+    const away = this.smashV.set(sp.x - from.x, 0, sp.z - from.z);
+    if (away.lengthSq() < 0.01) away.set(Math.random() - 0.5, 0, Math.random() - 0.5);
+    away.normalize();
+    const pull = force < 0;
+    const k = Math.min(16, Math.abs(force)) * (pull ? -1 : 1);
+    const cs = Math.cos(sp.rot), sn = Math.sin(sp.rot);
+    if (parts.trunkH > 0) {
+      const len = ((parts.trunkH + 0.9) * sp.sc) / 2;
+      for (let n = 0; n < 2; n++) {
+        this.smashP.set(sp.x, sp.y + len * (n + 0.5), sp.z);
+        // The trunk snaps and tips over away from the blow.
+        this.smashQ.setFromAxisAngle(this.smashV.set(away.z, 0, -away.x), 0.25 * (pull ? -1 : 1));
+        const vel = new THREE.Vector3(away.x * k * 0.35, (pull ? 1.5 : 2.5) + n * 1.5, away.z * k * 0.35);
+        this.shards.log(this.smashP, this.smashQ, vel, parts.trunkR * sp.sc * (1.15 - n * 0.25), len * 0.98, parts.bark);
+        away.set(sp.x - from.x, 0, sp.z - from.z).normalize();
+      }
+    }
+    for (const l of parts.lumps) {
+      this.smashP.set(sp.x + (l.x * cs + l.z * sn) * sp.sc, sp.y + l.y * sp.sc, sp.z + (-l.x * sn + l.z * cs) * sp.sc);
+      const vel = new THREE.Vector3(away.x * k * 0.55 + (Math.random() - 0.5) * 4, 3 + Math.random() * 4 + Math.abs(k) * 0.12, away.z * k * 0.55 + (Math.random() - 0.5) * 4);
+      this.shards.lump(this.smashP, vel, l.r * sp.sc * 0.82, l.color);
+    }
+    // A burst of loose leaves and a puff of dust where it stood.
+    this.smashP.set(sp.x, sp.y + (parts.trunkH + 1.5) * sp.sc, sp.z);
+    const leaf = parts.lumps[0]?.color ?? '#4aa838';
+    this.fx.leaves.emit({ count: 14, pos: this.smashP, spread: 2.2 * sp.sc, color: leaf, color2: '#ffffff', intensity: 1, size: 0.16, life: 2.2, speed: 5, gravity: 3, drag: 1.2 });
+    this.fx.dust.emit({ count: 5, pos: this.smashP.set(sp.x, sp.y + 0.6, sp.z), spread: 1.2, color: '#b9ab8f', color2: '#8f9a66', size: 1.8, life: 1.4, speed: 1.5, grow: 1.6 });
+    this.stats.treesFelled++;
+    this.sfx.rubble(this.smashP, true, 0.9);
+    return true;
+  }
+
+  smash(at: THREE.Vector3, radius: number, force: number) {
+    let n = 0;
+    const trees = this.env.trees;
+    for (let i = 0; i < trees.length; i++) {
+      const sp = trees[i];
+      if (!sp.alive) continue;
+      const dx = sp.x - at.x, dz = sp.z - at.z;
+      const reach = radius + 0.8 * sp.sc;
+      if (dx * dx + dz * dz > reach * reach || at.y - sp.y > 9 * sp.sc + radius || sp.y - at.y > radius + 2) continue;
+      if (this.fellTree(i, at, force)) n++;
+    }
+    return n;
+  }
+
+  /** The giant's feet: trees go down, walls and roofs are shoved out of the way. */
+  private trample(at: THREE.Vector3, radius: number, dir: THREE.Vector3) {
+    const pushFrom = this.smashP.copy(at).addScaledVector(dir, -radius).clone();
+    this.smash(pushFrom.setY(at.y), radius * 2, 8);
+    const d = this.destructibles;
+    const touched = new Set<number>();
+    for (const p of d.pieces.values()) {
+      if (p.dieAt < Infinity) continue;
+      const dx = p.mesh.position.x - at.x, dz = p.mesh.position.z - at.z;
+      const r = radius + p.radius;
+      if (dx * dx + dz * dz > r * r || p.mesh.position.y - at.y > 13) continue;
+      const fresh = !p.dynamic;
+      if (fresh) {
+        touched.add(p.building);
+        d.makeDynamic(p);
+      }
+      // A kick the way it walks, and outward from its legs; fresh pieces get the full blow.
+      const dist = Math.hypot(dx, dz) || 1;
+      const m = p.body.mass() * (fresh ? 7 : 1.2);
+      p.body.applyImpulse({ x: (dir.x * 0.8 + (dx / dist) * 0.5) * m, y: (fresh ? 0.55 : 0.1) * m, z: (dir.z * 0.8 + (dz / dist) * 0.5) * m }, true);
+    }
+    for (const b of touched) {
+      d.activateBuilding(b);
+      this.stats.trampled++;
+    }
+  }
+
   private liftWant = 0;
   private lift = 0;
   viewLift(radians: number) {
@@ -1048,6 +1152,33 @@ export class Game implements SpellContext {
     const box = new THREE.Box3();
     for (const p of this.destructibles.pieces.values()) if (p.building === def.id) box.expandByObject(p.mesh);
     return box.isEmpty() ? null : box;
+  }
+
+  /** Counts for the tests and the report: what can break, what has, and what a frame costs. */
+  worldStats() {
+    const d = this.destructibles;
+    const trees = this.env.trees;
+    const info = this.renderer.info.render;
+    return {
+      buildings: d.buildings.length,
+      buildingPieces: d.pieces.size,
+      baked: d.bakedCount,
+      trees: trees.length,
+      treesDown: trees.filter((t) => !t.alive).length,
+      shards: this.shards.active,
+      shardsAwake: this.shards.awake,
+      shardLimit: this.shards.limit,
+      // Everything that can come apart: building blocks, plus what each tree breaks into.
+      breakable: d.pieces.size + trees.reduce((n, t) => n + this.treePieceCount(t.kind), 0),
+      calls: info.calls,
+      triangles: info.triangles,
+    };
+  }
+
+  private treePieceCount(kind: number) {
+    let parts = this.partsOf.get(kind);
+    if (!parts) this.partsOf.set(kind, (parts = treeParts(TREE_KINDS[kind])));
+    return parts.lumps.length + (parts.trunkH > 0 ? 2 : 0);
   }
 
   rendererInfo() {

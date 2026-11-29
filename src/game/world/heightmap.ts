@@ -20,7 +20,7 @@ export const RIVER: [number, number][] = [
 ];
 export const LAKE = { x: 212, z: 30, r: 44 };
 
-export type SiteKind = 'village' | 'hamlet' | 'camp' | 'ruin';
+export type SiteKind = 'village' | 'hamlet' | 'camp' | 'ruin' | 'castle' | 'mill';
 export interface Site {
   name: string;
   kind: SiteKind;
@@ -42,11 +42,16 @@ export const SITES: Site[] = [
   { name: 'Hill ruins', kind: 'ruin', x: 64, z: 86, r: 11, y: 0 },
   { name: 'West ruins', kind: 'ruin', x: -196, z: -18, r: 11, y: 0 },
   { name: 'Watch ruins', kind: 'ruin', x: 236, z: -92, r: 11, y: 0 },
+  { name: 'Castle', kind: 'castle', x: 46, z: -80, r: 25, y: 0 },
+  { name: 'Windmill', kind: 'mill', x: -54, z: -30, r: 9, y: 0 },
+  { name: 'Meadow stones', kind: 'ruin', x: -46, z: 54, r: 10, y: 0 },
 ];
 
 /** Building footprints (x, z, radius): bare earth, no grass, no trees. */
 export const FOOTPRINTS: [number, number, number][] = [
-  [-7, -12, 4], [5, -6, 4.5], [15, -15, 4.2], [-18, -3, 4.3], [4, -22, 4.8], [-20, -20, 7.5], [20, -2, 7.5],
+  [-7, -12, 4], [5, -6, 4.5], [15, -15, 4.2], [-18, -3, 4.3], [4, -22, 4.8], [-20, -20, 7.5], [20, -2, 7.5], [29, -19, 4.2], [-33, -12, 4.2],
+  // Castle yard, windmill, meadow stones
+  [46, -80, 17], [-54, -30, 4.5], [-46, 54, 7.5],
   // Lakeside hamlet
   [142, -57, 4.6], [159, -69, 4.4], [153, -46, 4.4], [140, -74, 3],
   // Camps and ruins
@@ -61,6 +66,9 @@ export const PATHS: [number, number][][] = [
   [[-4, 30], [-30, 66], [-52, 100]],
   [[20, 30], [44, 60], [58, 78]],
   [[-130, -84], [-170, -50], [-190, -28]],
+  [[44, -44], [46, -56], [46, -66]],
+  [[-24, -34], [-40, -34], [-50, -32]],
+  [[-14, 34], [-30, 44], [-40, 50]],
 ];
 const PATH_HALF = 1.5;
 
@@ -189,7 +197,7 @@ export function buildWorld(): World {
       const pd = pathDistance(x, z);
       const p = 1 - smooth(PATH_HALF * 0.5, PATH_HALF + 1.2, pd + (noise(x * 0.4, z * 0.4) - 0.5) * 1.2);
       let pad = 0;
-      for (const s of SITES) pad = Math.max(pad, (1 - smooth(s.r * 0.55, s.r * 0.95, Math.hypot(x - s.x, z - s.z))) * (s.kind === 'village' ? 0 : 0.75));
+      for (const s of SITES) pad = Math.max(pad, (1 - smooth(s.r * 0.55, s.r * 0.95, Math.hypot(x - s.x, z - s.z))) * (s.kind === 'village' ? 0 : s.kind === 'castle' || s.kind === 'mill' ? 0.3 : 0.75));
       const f = smooth(0.5, 0.64, fbm(x * 0.011 + 40, z * 0.011 + 7, 3)) * smooth(26, 60, Math.min(rd, ld)) * (1 - smooth(0, 1, pad * 2)) * (1 - p) * smooth(20, 60, Math.hypot(x - SPAWN.x, z - SPAWN.z + 20));
       let foot = 0;
       for (const [fx, fz, fr] of FOOTPRINTS) foot = Math.max(foot, 1 - smooth(fr - 1.5, fr + 1.2, Math.hypot(x - fx, z - fz)));

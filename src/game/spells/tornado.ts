@@ -271,6 +271,7 @@ export class Tornado implements Spell {
       sparks.emit({ count: 4, pos: new THREE.Vector3(t.pos.x, t.pos.y + 1 + Math.random() * top * 0.6, t.pos.z), spread: 5, color: '#ffcf6b', color2: '#ff3d00', intensity: 3.5, size: 0.14, life: 1.6, speed: 9, gravity: 2, drag: 0.8 });
 
       // Loose things are swept round and up; standing walls near the foot are torn free.
+      if (ctx.frameNo % 6 === 0) ctx.smash(t.pos, 4.2, 9);
       const touched = new Set<number>();
       for (const p of d.pieces.values()) {
         if (p.dieAt < Infinity) continue;

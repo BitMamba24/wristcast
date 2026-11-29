@@ -182,15 +182,18 @@ export class Hand3D {
         );
     };
     skin.userData.rim = rim;
+    const skinned: THREE.SkinnedMesh[] = [];
     scene.traverse((o) => {
       const m = o as THREE.SkinnedMesh;
       if (m.isMesh) {
         m.material = skin;
         m.frustumCulled = false;
         m.renderOrder = 30;
-        if (m.isSkinnedMesh) this.shells.push(addOutline(m, HAND_INK));
+        if (m.isSkinnedMesh) skinned.push(m);
       }
     });
+    // After the walk: a shell added during it would be walked too, and get a shell of its own.
+    for (const m of skinned) this.shells.push(addOutline(m, HAND_INK));
     const sleeve = makeSleeve();
     root.add(sleeve);
     this.rig = { root, bones, armatureInv, bind, skin, sleeve };

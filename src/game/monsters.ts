@@ -30,6 +30,8 @@ export interface MonsterDeps {
   addShake(amount: number): void;
   stats: Record<string, number>;
   camera: THREE.Camera;
+  /** Knocks down the trees and buildings in a circle on the ground (the giant walks through them). */
+  trample(at: THREE.Vector3, radius: number, dir: THREE.Vector3): void;
 }
 
 /** The golem model is built about 3.5 m tall; the giant is this many times that. */
@@ -168,9 +170,12 @@ interface Rig {
   glows: THREE.Object3D[];
 }
 
-const EYE_GLOW = glowMaterial(1.4, 4.6, 2.4);
-const CORE_GLOW = glowMaterial(0.9, 3.6, 2.6);
-const CORE_WHITE = glowMaterial(3.2, 4.2, 3.6);
+// Bright enough to glow a little, not so bright that the shapes wash out up close.
+const EYE_GLOW = glowMaterial(0.35, 1.5, 0.85);
+const EYE_HOT = glowMaterial(1.3, 1.9, 1.5);
+const SOCKET = new THREE.MeshBasicMaterial({ color: '#16222a', fog: false });
+const CORE_GLOW = glowMaterial(0.3, 1.35, 0.95);
+const CORE_WHITE = glowMaterial(1.3, 1.9, 1.6);
 const PETALS = [glowMaterial(1.0, 0.5, 0.78), glowMaterial(1.0, 0.95, 0.62), glowMaterial(0.98, 0.98, 1.0)];
 const INK_MAT = outlineMaterial({ width: 0.0026, min: 3, far: 400 });
 
@@ -292,6 +297,14 @@ function buildGolem(): Rig {
   const eyeR = mesh(eyeGeo, EYE_GLOW, 0.22, 0.0, 0.5, false);
   for (const e of [eyeL, eyeR]) e.scale.set(1, 1.2, 0.6);
   head.add(eyeL, eyeR);
+  for (const e of [eyeL, eyeR]) {
+    // A dark socket behind each eye and a bright pupil in it: the eyes read as eyes.
+    const socket = mesh(eyeGeo, SOCKET, e.position.x, e.position.y, e.position.z - 0.035, false);
+    socket.scale.set(1.4, 1.55, 0.6);
+    const pupil = mesh(eyeGeo, EYE_HOT, e.position.x, e.position.y + 0.01, e.position.z + 0.045, false);
+    pupil.scale.set(0.42, 0.55, 0.3);
+    head.add(socket, pupil);
+  }
   garden(head, [[0.05, 0.5, -0.1, 1.1], [-0.3, 0.42, -0.2, 0.8]]);
   body.add(torso, chest, belly, hump, core, coreHeart, head);
   const parts: Record<string, THREE.Object3D> = { body, head, torso };
@@ -356,6 +369,7 @@ export class Monster implements SpellTarget {
   private air = 0;
   private airV = 0;
   private hitFlag = false;
+  private trampleIn = 0;
   /** Stands still (review shots). */
   freeze = false;
   private barBg: THREE.Sprite;
@@ -533,7 +547,15 @@ export class Monster implements SpellTarget {
       vx = this.impulse.x;
       vz = this.impulse.z;
     }
-    // Nothing turns it aside: it walks straight through trees and over walls.
+    // Nothing turns it aside: trees and walls in its way are smashed, a few times a second.
+    this.trampleIn -= dt;
+    if (this.trampleIn <= 0 && (Math.abs(vx) > 0.2 || Math.abs(vz) > 0.2)) {
+      this.trampleIn = 0.16;
+      const sp = Math.hypot(vx, vz) || 1;
+      _v2.set(vx / sp, 0, vz / sp);
+      _v.set(this.feet.x + _v2.x * this.radius * 0.5, this.feet.y, this.feet.z + _v2.z * this.radius * 0.5);
+      d.trample(_v, this.radius * 1.05, _v2);
+    }
     this.feet.x = THREE.MathUtils.clamp(this.feet.x + vx * dt, -WALK_LIMIT, WALK_LIMIT);
     this.feet.z = THREE.MathUtils.clamp(this.feet.z + vz * dt, -WALK_LIMIT, WALK_LIMIT);
     this.feet.y = d.groundHeight(this.feet.x, this.feet.z);

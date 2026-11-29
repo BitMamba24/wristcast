@@ -323,6 +323,7 @@ export class VortexOrb implements Spell {
     ctx.impact(at, 0.3, [0.5, 1, 0.9]);
     ctx.addShake(0.4, at, 50);
     // Walls near the burst are shoved loose; rubble and monsters are blown outward.
+    ctx.smash(at, R * 0.8, 14);
     const d = ctx.destructibles;
     const touched = new Set<number>();
     for (const p of [...d.pieces.values()]) {
