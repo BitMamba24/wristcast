@@ -95,8 +95,8 @@ export function starHoldPoint(h: StarHold) {
   const right = new THREE.Vector3(-ahead.z, 0, ahead.x).normalize();
   dir.applyAxisAngle(right, h.tip);
   const at = h.eye.clone().addScaledVector(dir, HOLD_AHEAD / Math.max(0.5, Math.hypot(dir.x, dir.z)));
-  // Never into the ground, never higher than a little over where it hangs with the mouse.
-  at.y = THREE.MathUtils.clamp(at.y, h.player.y + 3 + h.radius, h.player.y + high + 6);
+  // Never into the ground, and never far overhead (measured from the eye: the caster may be aloft).
+  at.y = THREE.MathUtils.clamp(at.y, h.player.y + 3 + h.radius, h.eye.y + high + 6);
   return at;
 }
 
