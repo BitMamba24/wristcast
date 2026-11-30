@@ -672,14 +672,18 @@ await until((st) => st.cooldowns.sunlance === 0, 5000, 50);
 await hold('open', 900, 0.5, 0.6);
 s = await state();
 check(s.action.includes('both hands') && s.sunlances === two0 + 1 && s.hands.shown === 1, `one hand alone gets a hint, not a charge (${s.action})`);
-// Gathering Star: both hands raised gather it, lowering them throws it.
+// Spirit Bomb: both hands raised gather it between them, pushing both toward the screen throws it.
 await hold('pinkySide', 1100);
 two0 = (await state()).stars;
-const holdBoth = async (ms, cy) => {
+// Both hands off to one side of the picture (centred on x 0.36), so "between the hands" and
+// "on the aiming hand" and "in the middle of the screen" are three different places.
+// One seed throughout: each seed is a hand of another size (up to 15% either way), and hands
+// that change size from frame to frame are what a push looks like.
+const holdBoth = async (ms, cy, size = 0.16, sizeTo = size) => {
   const t0 = Date.now();
-  let seed = 1;
   while (Date.now() - t0 < ms) {
-    await page.evaluate(([sd, y]) => window.__wristcast.inject('open', 0.62, y, 0.16, sd, false, [0.36, y]), [seed++, cy]);
+    const sz = size + (sizeTo - size) * Math.min(1, (Date.now() - t0) / ms);
+    await page.evaluate(([y, z]) => window.__wristcast.inject('open', 0.5, y, z, 4, false, [0.22, y]), [cy, sz]);
     await sleep(33);
   }
 };
@@ -691,9 +695,47 @@ await holdBoth(1500, 0.26);
 s = await state();
 check(s.handsRaised && s.action.startsWith('Charging') && s.hands.shown === 2, `both hands raised gather the star (${s.action})`);
 check(Math.abs(s.player.pitch - beforeRaise.pitch) < 0.02 && Math.abs(s.player.yaw - beforeRaise.yaw) < 0.02, `hands at the top of the picture do not tip the view while the star is gathered (pitch ${beforeRaise.pitch} -> ${s.player.pitch})`);
-await holdBoth(500, 0.62);
+{
+  const [p, q] = s.star.palms, between = (p.x + q.x) / 2;
+  check(!!s.star.sphere && s.star.palms.length === 2 && Math.abs(p.x - q.x) > 0.4 && Math.abs(between) > 0.2, `the two hands are drawn apart and off-centre (${JSON.stringify(s.star.palms)})`);
+  check(Math.abs(s.star.sphere.x - between) < 0.06 && Math.abs(s.star.sphere.x - p.x) > 0.25 && Math.abs(s.star.sphere.x - q.x) > 0.25, `the sphere hangs centred between the two hands, not on one of them (sphere x ${s.star.sphere.x}, hands ${p.x} and ${q.x})`);
+  check(s.action.includes('push your hands forward to throw') && !s.action.includes('lower'), `the hint says how to throw it (${s.action})`);
+  check(Math.abs(s.aim.x - 0.42) < 0.1, `and the reticle sits between the hands as well (aim x ${s.aim.x}; one hand alone would give 0 or 0.84)`);
+  await shot('11c-spirit-bomb-hands.jpg');
+  // One hand lost for a moment: the sphere stays where it was.
+  const x0 = s.star.sphere.x;
+  for (let i = 0; i < 9; i++) {
+    await page.evaluate(([sd]) => window.__wristcast.inject('open', 0.5, 0.26, 0.16, 4), []);
+    await sleep(33);
+  }
+  s = await state();
+  check(s.action.startsWith('Charging') && !!s.star.sphere && Math.abs(s.star.sphere.x - x0) < 0.06, `with one hand lost for a moment the sphere stays put (x ${x0} -> ${s.star.sphere?.x})`);
+  // Hands held lower (still up enough to keep the charge): the sphere is over them.
+  await holdBoth(900, 0.5);
+  s = await state();
+  const [p2h, q2h] = s.star.palms;
+  check(s.action.startsWith('Charging') && s.star.sphere.y > Math.max(p2h.y, q2h.y) + 0.1 && Math.abs(s.star.sphere.x - (p2h.x + q2h.x) / 2) < 0.06, `the sphere sits above the hands, centred over them (sphere ${JSON.stringify(s.star.sphere)}, hands ${JSON.stringify(s.star.palms)})`);
+  await holdBoth(400, 0.26);
+}
+// Lowering the hands does not throw it: kept low, the light scatters.
+await holdBoth(400, 0.74);
 s = await state();
-check(s.stars === two0 + 1, `lowering the hands throws it (${s.stars})`);
+check(s.stars === two0 && s.action.startsWith('Charging'), `lowering the hands does not throw it (${s.stars}; ${s.action})`);
+await holdBoth(900, 0.74);
+s = await state();
+check(s.stars === two0 && !s.action.startsWith('Charging') && !s.star.sphere, `hands kept low let the light scatter, with no throw (${s.stars}; ${s.action})`);
+// Raised again, then both pushed toward the camera (they grow in the picture): thrown.
+await holdBoth(1500, 0.26);
+s = await state();
+check(s.action.startsWith('Charging') && s.stars === two0, `raised again, it gathers again (${s.action})`);
+// A full push: the hands come from arm's length to half way to the camera (nearly twice the size).
+await holdBoth(350, 0.32, 0.16, 0.3);
+await holdBoth(500, 0.36, 0.3);
+s = await state();
+check(s.stars === two0 + 1, `pushing both hands toward the screen throws it (${s.stars}; pushes seen ${s.star.pushes}, ${s.fps} fps)`);
+await holdBoth(300, 0.26, 0.3);
+s = await state();
+check(s.action.includes('resting') && s.stars === two0 + 1, `hands still up after the throw: it rests, and says so (${s.action})`);
 // Let the biggest blast in the game clear before the timing-sensitive palm push below.
 await until((st) => st.vfx.puffs < 30, 30000, 250);
 // One hand far from the other is not "together".

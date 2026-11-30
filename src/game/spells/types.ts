@@ -119,6 +119,11 @@ export interface SpellContext {
   aim: Aim;
   /** True while a second hand is held next to the casting hand (webcam). */
   handsTogether: boolean;
+  /**
+   * Screen point (NDC, smoothed) half way between the two tracked palms while the Spirit
+   * Bomb is gathered with the webcam; null with the mouse.
+   */
+  handsMid: THREE.Vector2 | null;
   /** Camera-local palm points of the bare hands on show (none while the staff is out). */
   palms: THREE.Vector3[];
   /** Direction from the eye through a screen point (NDC). */
