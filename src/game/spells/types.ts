@@ -92,8 +92,10 @@ export interface SpellContext {
   mood(id: MoodId, weight: number, at?: THREE.Vector3): void;
   /** Asks for one of the pooled fire lights this frame. */
   light(pos: THREE.Vector3, color: THREE.ColorRepresentation, intensity: number, distance: number): void;
-  /** Tips the view up by `radians` while asked every frame (looks only: the aim stays put). Eases back by itself. */
+  /** Tips the view up (or, negative, down) by `radians` while asked every frame (looks only: the aim stays put). Eases back by itself. */
   viewLift(radians: number): void;
+  /** How far the view is tipped right now (radians, up positive): it eases toward what viewLift asked for. */
+  readonly viewTip: number;
   /** Widens the view for a moment (speed): 1 = a hard kick. Eases back by itself. */
   fovKick(amount: number): void;
   /** A big hit at `at`: flash, radial blur and colour split, scaled by size and distance. */
@@ -110,6 +112,9 @@ export interface SpellContext {
   grass: GrassApi;
   player: {
     pos: THREE.Vector3;
+    readonly dead: boolean;
+    /** Holds the player this many metres above where they stood (call every frame); null sets them down. */
+    hover(height: number | null): void;
     heal(amount: number): void;
     hurt(amount: number, from?: THREE.Vector3): void;
     /** Carries the player along a ground direction at `speed` m/s for `seconds` (walls still stop it). */

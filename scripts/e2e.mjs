@@ -403,6 +403,23 @@ for (let i = 0; i < SPELLS.length; i++) {
   if (id === 'star') {
     check(s.spell === id && s[stat] === before + 1 && s.cooldowns.star > 10, `${id}: key ${KEYS[i]} selects it; it casts once, then rests (${stat} +${s[stat] - before}, ${s.cooldowns.star} s left)`);
     check((await page.textContent('.spell[data-spell="star"] .cd')).trim() !== '', 'the spell bar shows the seconds left');
+    // The caster was lifted while it gathered, hangs there while it falls and bursts, then floats down.
+    const y0 = left.player.y;
+    check(s.player.hovering && s.player.y > y0 + 1, `the Spirit Bomb lifts its caster off the ground (${(s.player.y - y0).toFixed(1)} m up)`);
+    await page.keyboard.down('KeyW');
+    await sleep(400);
+    await page.keyboard.up('KeyW');
+    const up = await state();
+    check(up.player.hovering && Math.hypot(up.player.x - s.player.x, up.player.z - s.player.z) < 0.01, 'aloft, the keys do not walk the caster');
+    const down = await until((st) => !st.player.hovering, 12000, 100);
+    check(!down.player.hovering && Math.abs(down.player.y - y0) < 0.3 && down.player.hp === 100 && !down.player.dead, `the caster floats back down unhurt (y ${y0} -> ${down.player.y}, ${down.player.hp} hp)`);
+    await sleep(300);
+    const w0 = (await state()).player;
+    await page.keyboard.down('KeyW');
+    await sleep(700);
+    await page.keyboard.up('KeyW');
+    const w1 = (await state()).player;
+    check(w1.grounded && Math.hypot(w1.x - w0.x, w1.z - w0.z) > 1, `and can walk again (${Math.hypot(w1.x - w0.x, w1.z - w0.z).toFixed(1)} m)`);
   } else check(s.spell === id && s[stat] === before + 2, `${id}: key ${KEYS[i]} selects it, casts left and right (${stat} +${s[stat] - before})`);
   check(aimSide(left) < -2 && aimSide(right) > 2 && left.player.yaw > right.player.yaw, `${id}: aims where the mouse points (left ${aimSide(left).toFixed(1)} m, right ${aimSide(right).toFixed(1)} m)`);
   // The effects: every spell must run its solid fire / ice / screen mood without an error.
@@ -445,8 +462,24 @@ check(s.explosions >= 6, `fireballs, meteors and singularities all end in a blas
 check(s.grassArea.burnt > 60, `fire burns the grass (${s.grassArea.burnt} m2 burnt)`);
 check(s.casts === 15, `every cast was counted (${s.casts})`);
 check(s.pointerLock !== 'not tried', `mouse look ran through: ${s.pointerLock}`);
-// Start clean: a tornado still wandering from the round above would burn more grass.
 const castsSoFar = s.casts;
+// Spirit Bomb, a full charge: the caster rises to the top, and what the reticle is on is where it will land.
+await until((st) => st.cooldowns.star === 0 && !st.player.hovering, 16000, 200);
+await w('teleport', ...SPOT);
+await page.evaluate(() => (window.__wristcast.game.player.view.pitch = -0.12));
+await recenter();
+await page.keyboard.press('Digit8');
+const ground0 = (await state()).player.y;
+await page.mouse.down();
+await sleep(4400);
+s = await state();
+check(s.player.hovering && s.player.y - ground0 > 12 && s.player.y - ground0 < 20, `a full charge lifts the caster 12 to 20 m (${(s.player.y - ground0).toFixed(1)} m)`);
+check(Math.hypot(s.aim.pointNdc[0] - s.aim.x, s.aim.pointNdc[1] - s.aim.y) < 0.06, `aloft, with the view tipped down, the target is under the reticle (target on screen ${s.aim.pointNdc}, reticle ${s.aim.x}, ${s.aim.y})`);
+await shot('06b-spirit-bomb-aloft.jpg');
+await page.mouse.up();
+s = await until((st) => !st.player.hovering, 12000, 100);
+check(!s.player.hovering && Math.abs(s.player.y - ground0) < 0.3 && s.player.hp === 100, `after the blast the caster is back on the ground unhurt (y ${ground0} -> ${s.player.y})`);
+// Start clean: a tornado still wandering from the round above would burn more grass.
 await page.keyboard.press('KeyR');
 await w('clearMonsters');
 await w('god', true);
@@ -736,6 +769,10 @@ check(s.stars === two0 + 1, `pushing both hands toward the screen throws it (${s
 await holdBoth(300, 0.26, 0.3);
 s = await state();
 check(s.action.includes('resting') && s.stars === two0 + 1, `hands still up after the throw: it rests, and says so (${s.action})`);
+check(s.player.hovering, 'the caster is in the air while the sphere falls');
+s = await until((st) => !st.player.hovering, 12000, 100);
+s = await until((st) => st.player.grounded, 2000, 50);
+check(!s.player.hovering && s.player.grounded && s.player.hp === 100, `and is set down again unhurt (${s.player.hp} hp)`);
 // Let the biggest blast in the game clear before the timing-sensitive palm push below.
 await until((st) => st.vfx.puffs < 30, 30000, 250);
 // One hand far from the other is not "together".

@@ -57,6 +57,38 @@ export class Player {
     return this.turnRate;
   }
   private landKick = 0;
+  /** Metres a spell is holding the player above `hoverBase`; null on foot. */
+  private hoverH: number | null = null;
+  private hoverBase = 0;
+  /** True while a spell carries the player through the air: no walking, no gravity. */
+  get hovering() {
+    return this.hoverH !== null;
+  }
+  /**
+   * Holds the player `height` metres above where they stood when it began (call it every
+   * frame with the new height). Null, or a height of 0 or less, puts them back on their
+   * feet there, standing: there is no fall, so no landing thump and nothing to hurt.
+   */
+  hover(height: number | null) {
+    if (this.dead) height = null;
+    if (height !== null && height > 0) {
+      if (this.hoverH === null) {
+        this.hoverBase = this.pos.y;
+        this.dashT = 0;
+      }
+      this.hoverH = height;
+    } else if (this.hoverH !== null) {
+      this.hoverH = null;
+      this.place(this.hoverBase);
+      this.vel.set(0, -1, 0);
+      this.grounded = true;
+    }
+  }
+  private place(feetY: number) {
+    this.pos.y = feetY;
+    this.center.set(this.pos.x, feetY + HALF_HEIGHT + RADIUS, this.pos.z);
+    this.body.setNextKinematicTranslation(this.center);
+  }
   /**
    * Where the capsule's centre is now. The physics body only moves on a physics step (60 Hz),
    * so on a 120 Hz display its translation is stale every other frame; reading it back would
@@ -85,6 +117,7 @@ export class Player {
   teleport(x: number, z: number, yaw = this.view.yaw, pitch = 0) {
     this.pos.set(x, this.ground(x, z) + 0.02, z);
     this.vel.set(0, 0, 0);
+    this.hoverH = null;
     // A dash in progress ends here: it must not carry on from the new place.
     this.dashT = 0;
     this.turnRate = 0;
@@ -123,6 +156,13 @@ export class Player {
     // Keyboard turning eases in and out (A/D and the arrows), and is a little faster at a sprint.
     this.turnRate = easeTurn(this.turnRate, input.turn, input.sprint, dt);
     this.view.yaw += this.turnRate * dt;
+    if (this.hoverH !== null) {
+      // Carried by a spell: the keys still turn the view, nothing else moves the player.
+      this.vel.set(0, 0, 0);
+      this.grounded = false;
+      this.place(this.hoverBase + this.hoverH);
+      return;
+    }
 
     const f = forward({ yaw: this.view.yaw, pitch: 0 });
     let mx = f.x * input.forward - f.z * input.right;
@@ -232,6 +272,7 @@ export class Player {
       this.deaths++;
       this.respawnIn = 2.8;
       this.vel.set(0, 0, 0);
+      this.hoverH = null;
       this.onDeath?.();
     }
   }

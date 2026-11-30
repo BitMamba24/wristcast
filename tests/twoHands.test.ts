@@ -331,7 +331,7 @@ describe('where the Spirit Bomb hangs (starHoldPoint)', () => {
     return { x: rel.dot(right) / rel.dot(fwd) / (t * ASPECT_SCREEN), y: rel.dot(up) / rel.dot(fwd) / t };
   }
   const hold = (mid: { x: number; y: number } | null, aimNdc: [number, number], level: number) =>
-    starHoldPoint({ player, eye, aimDir: ray(...aimNdc), mid, rayDir: (n) => ray(n.x, n.y), radius: starRadius(level), level });
+    starHoldPoint({ player, eye, aimDir: ray(...aimNdc), mid, rayDir: (n) => ray(n.x, n.y), radius: starRadius(level), tip: 0.36 * Math.min(1, level * 3) });
 
   it('the helper agrees with the aim ray', () => {
     const s = onScreen(eye.clone().addScaledVector(ray(0.3, -0.2), 25), 0);

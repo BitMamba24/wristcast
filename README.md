@@ -45,6 +45,15 @@ Working name; rename freely.
   a shoulder below the view. The Rasengan floats above your palm. Kamehameha and Spirit Bomb need both hands in the picture; with
   only one in view the game says so. Hands held side by side also charge the Kamehameha, as
   an easier fallback. The hand you aim with stays the one that was in view first.
+- **Spirit Bomb lifts you.** While the light gathers you rise off the ground, to about 16 m
+  over three and a half seconds, and hang there with a slight bob; the keys turn you but do
+  not walk you. The view tips down so you see the ground, where a gold circle of runes
+  draws itself over the place the sphere will land (16 to 24 m in radius, wider with more
+  charge). Throw it and it falls into the circle: a dome of light races out, a ball of fire
+  and a column of smoke go up, rock is thrown out, and a ring of ground burns for about ten
+  seconds on charred earth whose rim glows as it cools. Everything inside the circle is hit, at least 30% of the full damage at its edge.
+  You stay up to watch, then float down in a second and a half and can walk again. There
+  is no fall and no damage from it. The same happens with the mouse.
 - **Spirit Bomb with the webcam.** The sphere hangs centred over the point between your two
   palms and follows both hands; the reticle sits between them too. If the tracker loses one
   hand for a moment the sphere stays where it was. With your hands at the very top of the
@@ -243,7 +252,8 @@ are pooled; no light is ever added at run time. The Low and Medium tiers spawn f
   the grass state map (burning and natural regrowth), the heightmap and the physics heightfield,
   shake falloff, mood blending and easing, the new spells' keys, sideways gestures, dash
   planning, beam distance, star size, lightning paths, two-hand detection, the Spirit Bomb's point between the hands, its two-hand push and its
-  release rules, the bare-hand
+  release rules, the caster's rise and descent (and that it ends without a fall), the blast's
+  reach, the bare-hand
   poses, and developer
   mode's storage and override logic (with a store that fails, too).
 - `npm run e2e` (`scripts/e2e.mjs [url] [--headed] [--expect-build <sha>]`): plays with real

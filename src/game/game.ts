@@ -562,7 +562,7 @@ export class Game implements SpellContext {
     // A spell may tip the view up to show what hangs overhead; it eases there and back.
     this.lift += (this.liftWant - this.lift) * Math.min(1, dt * 3);
     this.liftWant = 0;
-    this.camera.rotation.set(Math.min(1.45, pl.view.pitch + this.lift), pl.view.yaw, this.deadTilt * 0.6);
+    this.camera.rotation.set(THREE.MathUtils.clamp(pl.view.pitch + this.lift, -1.45, 1.45), pl.view.yaw, this.deadTilt * 0.6);
     if (this.shake > 0) {
       this.shake = Math.max(0, this.shake - dt * (0.9 + this.shake * 1.1));
       // Trauma squared, driven by a few fast sines: a shudder with weight, not white noise.
@@ -1025,7 +1025,12 @@ export class Game implements SpellContext {
     const a = this.aim;
     // From the steady eye, not the shaken camera: a blast must not move where the next cast lands.
     this.player.eye(a.eye);
-    a.dir.copy(this.rayDir(this.aimNdc));
+    // Carried aloft by a spell, the view is tipped down at the ground: the aim follows the
+    // picture then, so the target is what the reticle is on.
+    if (this.player.hovering) {
+      const d = rayFromNdc(this.aimNdc.x, this.aimNdc.y, this.camera.fov, this.camera.aspect, { yaw: this.player.view.yaw, pitch: THREE.MathUtils.clamp(this.player.view.pitch + this.lift, -1.45, 1.45) });
+      a.dir.set(d.x, d.y, d.z);
+    } else a.dir.copy(this.rayDir(this.aimNdc));
     const FAR = 140;
     let dist = FAR;
     // Bits of broken tree lying about do not stop the aim: it goes through to what is behind.
@@ -1219,8 +1224,11 @@ export class Game implements SpellContext {
 
   private liftWant = 0;
   private lift = 0;
+  get viewTip() {
+    return this.lift;
+  }
   viewLift(radians: number) {
-    this.liftWant = Math.max(this.liftWant, radians);
+    if (Math.abs(radians) > Math.abs(this.liftWant)) this.liftWant = radians;
   }
 
   fovKick(amount: number) {

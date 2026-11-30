@@ -27,6 +27,15 @@ export interface BlastOptions {
   sound?: boolean;
 }
 
+/**
+ * Share of a blast's damage (and knockback) dealt at `dist` metres from its centre: all of
+ * it at the centre, 30% at the edge, none beyond `radius`.
+ */
+export function blastFalloff(dist: number, radius: number) {
+  if (dist > radius) return 0;
+  return 1 - 0.7 * Math.max(0, dist / radius);
+}
+
 const shockwaves: (Shockwave | Starburst)[] = [];
 
 /** What a blast leaves behind: light on the ground, a warm sky, a column of smoke. */
@@ -161,8 +170,8 @@ export function blast(ctx: SpellContext, at: THREE.Vector3, o: BlastOptions = {}
   for (const m of ctx.monsters) {
     if (!m.alive) continue;
     const dist = m.pos.distanceTo(at) - m.radius;
-    if (dist > radius) continue;
-    const fall = 1 - 0.7 * Math.max(0, dist / radius);
+    const fall = blastFalloff(dist, radius);
+    if (fall <= 0) continue;
     m.damage(dmg * fall, arcane ? 'arcane' : 'fire', at, force * 0.55 * fall);
   }
   // Loose rubble gets thrown too.
