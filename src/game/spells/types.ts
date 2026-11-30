@@ -94,6 +94,8 @@ export interface SpellContext {
   light(pos: THREE.Vector3, color: THREE.ColorRepresentation, intensity: number, distance: number): void;
   /** Tips the view up (or, negative, down) by `radians` while asked every frame (looks only: the aim stays put). Eases back by itself. */
   viewLift(radians: number): void;
+  /** How far the view is tipped right now (radians, up positive): it eases toward what viewLift asked for. */
+  readonly viewTip: number;
   /** Widens the view for a moment (speed): 1 = a hard kick. Eases back by itself. */
   fovKick(amount: number): void;
   /** A big hit at `at`: flash, radial blur and colour split, scaled by size and distance. */

@@ -321,12 +321,12 @@ export class GatheringStar implements Spell {
     return this.sphere?.visible ? this.pos : null;
   }
 
-  private holdPoint(ctx: SpellContext, aim: Aim, r: number, level: number) {
+  private holdPoint(ctx: SpellContext, aim: Aim, r: number) {
     // Measured from where the caster stood: the sphere does not climb as they are lifted, so
     // from up there it is level with the eye and the ground shows below it.
     const stood = ctx.player.pos.clone();
     stood.y -= this.liftedBy;
-    return starHoldPoint({ player: stood, eye: aim.eye, aimDir: aim.dir, mid: ctx.handsMid, rayDir: (ndc) => ctx.rayDir(ndc), radius: r, tip: starViewTip(level, this.lev.share) });
+    return starHoldPoint({ player: stood, eye: aim.eye, aimDir: aim.dir, mid: ctx.handsMid, rayDir: (ndc) => ctx.rayDir(ndc), radius: r, tip: ctx.viewTip });
   }
 
   /** Lays the circle of runes over the ground at `at`, `radius` metres wide. */
@@ -359,7 +359,7 @@ export class GatheringStar implements Spell {
     this.level = level;
     const r = starRadius(level);
     // High enough to clear the caster's head, far enough ahead to be seen without looking up.
-    const want = this.holdPoint(ctx, aim, r, level);
+    const want = this.holdPoint(ctx, aim, r);
     if (level < 0.02) this.pos.copy(want);
     else this.pos.lerp(want, Math.min(1, dt * 5));
     this.place(r);
@@ -410,7 +410,7 @@ export class GatheringStar implements Spell {
     this.stopGather = null; // the gather sound runs out by itself under the throw
     const r = starRadius(power);
     // A click with no hold still has a (small) star to throw: it forms where it would hang.
-    if (this.level < 0.02) this.pos.copy(this.holdPoint(ctx, aim, r, 0));
+    if (this.level < 0.02) this.pos.copy(this.holdPoint(ctx, aim, r));
     this.flight = { from: this.pos.clone(), to: aim.ground.clone(), t: 0, power, radius: r, trail: 0 };
     // The circle stays where the sphere is going, complete and at full strength.
     this.layCircle(ctx, aim.ground, starArea(power));

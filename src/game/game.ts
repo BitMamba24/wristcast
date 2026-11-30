@@ -1224,6 +1224,9 @@ export class Game implements SpellContext {
 
   private liftWant = 0;
   private lift = 0;
+  get viewTip() {
+    return this.lift;
+  }
   viewLift(radians: number) {
     if (Math.abs(radians) > Math.abs(this.liftWant)) this.liftWant = radians;
   }
