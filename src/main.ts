@@ -585,7 +585,7 @@ window.__wristcast = {
     action: game.action,
     ...game.stats,
     player: {
-      x: round(game.player.pos.x), y: round(game.player.pos.y), z: round(game.player.pos.z),
+      x: round(game.player.pos.x), y: round(game.player.pos.y), z: round(game.player.pos.z), hovering: game.player.hovering,
       yaw: round(game.player.view.yaw, 1000), pitch: round(game.player.view.pitch, 1000),
       hp: round(game.player.hp, 10), dead: game.player.dead, kills: game.player.kills, deaths: game.player.deaths,
       walked: round(game.player.walked), grounded: game.player.grounded, turning: round(game.player.turning, 1000),
