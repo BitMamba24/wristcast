@@ -51,7 +51,7 @@ Working name; rename freely.
   draws itself over the place the sphere will land (16 to 24 m in radius, wider with more
   charge). Throw it and it falls into the circle: a dome of light races out, a ball of fire
   and a column of smoke go up, rock is thrown out, and a ring of ground burns for about ten
-  seconds. Everything inside the circle is hit, at least 30% of the full damage at its edge.
+  seconds on charred earth whose rim glows as it cools. Everything inside the circle is hit, at least 30% of the full damage at its edge.
   You stay up to watch, then float down in a second and a half and can walk again. There
   is no fall and no damage from it. The same happens with the mouse.
 - **Spirit Bomb with the webcam.** The sphere hangs centred over the point between your two

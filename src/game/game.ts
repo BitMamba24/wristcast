@@ -1025,7 +1025,12 @@ export class Game implements SpellContext {
     const a = this.aim;
     // From the steady eye, not the shaken camera: a blast must not move where the next cast lands.
     this.player.eye(a.eye);
-    a.dir.copy(this.rayDir(this.aimNdc));
+    // Carried aloft by a spell, the view is tipped down at the ground: the aim follows the
+    // picture then, so the target is what the reticle is on.
+    if (this.player.hovering) {
+      const d = rayFromNdc(this.aimNdc.x, this.aimNdc.y, this.camera.fov, this.camera.aspect, { yaw: this.player.view.yaw, pitch: THREE.MathUtils.clamp(this.player.view.pitch + this.lift, -1.45, 1.45) });
+      a.dir.set(d.x, d.y, d.z);
+    } else a.dir.copy(this.rayDir(this.aimNdc));
     const FAR = 140;
     let dist = FAR;
     // Bits of broken tree lying about do not stop the aim: it goes through to what is behind.

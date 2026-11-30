@@ -30,6 +30,9 @@ const WATCH = 0.9;
 /** The dome of the blast: seconds to full size, and its size in blast radii. */
 const DOME_LIFE = 1.1;
 const DOME_REACH = 1.5;
+/** The scorched ground it leaves: seconds its rim and cracks glow, and seconds until it has faded away. */
+const SCORCH_HOT = 10;
+const SCORCH_LIFE = 34;
 /** Squares along each side of the rune circle's mesh (it is laid over the terrain). */
 const CIRCLE_GRID = 20;
 
@@ -196,6 +199,9 @@ export class GatheringStar implements Spell {
   private circleAt = new THREE.Vector3(1e9, 0, 0);
   private circleR = 0;
   private circleFade = 0;
+  private scorch!: THREE.Mesh;
+  private scorchMat!: THREE.ShaderMaterial;
+  private scorchT = -1;
   private dome!: THREE.Mesh;
   private domeMat!: THREE.ShaderMaterial;
   private domeT = -1;
@@ -232,6 +238,44 @@ export class GatheringStar implements Spell {
     this.circleMat.polygonOffsetFactor = -4;
     this.circle = new THREE.Mesh(cg, this.circleMat);
     this.circle.renderOrder = 4;
+    // The scorched ground left behind: charred earth with a burning rim and glowing cracks that cool.
+    this.scorchMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      uniforms: { uHeat: { value: 0 }, uFade: { value: 0 }, uTime: { value: 0 } },
+      vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: /* glsl */ `
+        uniform float uHeat, uFade, uTime; varying vec2 vUv;
+        float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+        void main() {
+          vec2 p = (vUv - 0.5) * 2.0;
+          float a = atan(p.y, p.x);
+          // A ragged edge, as fire leaves.
+          float r = length(p) + (n(vec2(a * 3.0, 1.7)) - 0.5) * 0.16 + (n(p * 9.0) - 0.5) * 0.06;
+          float char = smoothstep(0.95, 0.8, r);
+          if (char <= 0.0) discard;
+          float tone = n(p * 5.0) * 0.5 + n(p * 17.0) * 0.5;
+          vec3 col = mix(vec3(0.05, 0.04, 0.035), vec3(0.16, 0.13, 0.11), tone * smoothstep(0.2, 0.9, r));
+          // The rim burns; cracks glow in the middle; both flicker and cool.
+          float rim = smoothstep(0.62, 0.84, r) * smoothstep(0.95, 0.84, r);
+          float cracks = smoothstep(0.05, 0.0, abs(n(p * 6.0 + 3.0) - 0.5)) * smoothstep(0.75, 0.2, r);
+          float flick = 0.75 + 0.25 * n(vec2(a * 14.0 + uTime * 3.0, uTime * 2.0));
+          vec3 ember = mix(vec3(1.0, 0.28, 0.04), vec3(1.0, 0.72, 0.25), uHeat) * (rim * flick + cracks * 0.8) * uHeat;
+          gl_FragColor = vec4(col + ember, char * 0.9 * uFade);
+        }`,
+    });
+    const sg = new THREE.PlaneGeometry(2, 2, CIRCLE_GRID, CIRCLE_GRID);
+    sg.rotateX(-Math.PI / 2);
+    this.scorch = new THREE.Mesh(sg, this.scorchMat);
+    this.scorch.renderOrder = 3;
+    this.scorch.frustumCulled = false;
+    this.scorch.visible = false;
+    ctx.scene.add(this.scorch);
     // The dome of the blast: a thin shell, brightest at its edge and near the ground.
     this.domeMat = new THREE.ShaderMaterial({
       transparent: true,
@@ -290,11 +334,16 @@ export class GatheringStar implements Spell {
     if (Math.hypot(at.x - this.circleAt.x, at.z - this.circleAt.z) < 0.25 && Math.abs(radius - this.circleR) < 0.1) return;
     this.circleAt.copy(at);
     this.circleR = radius;
-    const pos = this.circle.geometry.getAttribute('position') as THREE.BufferAttribute;
+    this.drape(ctx, this.circle, at, radius, 0.35);
+  }
+
+  /** Fits a grid mesh to the terrain round `at`: `radius` metres to each side, `up` metres above the ground. */
+  private drape(ctx: SpellContext, mesh: THREE.Mesh, at: THREE.Vector3, radius: number, up: number) {
+    const pos = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
     const n = CIRCLE_GRID + 1;
     for (let i = 0; i < n * n; i++) {
       const x = at.x + ((i % n) / CIRCLE_GRID - 0.5) * 2 * radius, z = at.z + (Math.floor(i / n) / CIRCLE_GRID - 0.5) * 2 * radius;
-      pos.setXYZ(i, x, ctx.groundHeight(x, z) + 0.35, z);
+      pos.setXYZ(i, x, ctx.groundHeight(x, z) + up, z);
     }
     pos.needsUpdate = true;
   }
@@ -408,6 +457,16 @@ export class GatheringStar implements Spell {
       this.circleMat.uniforms.uSpin.value = this.time * 0.25;
       if (this.circleFade <= 0) this.circle.visible = false;
     }
+    if (this.scorchT >= 0) {
+      this.scorchT += dt;
+      this.scorchMat.uniforms.uTime.value = this.time;
+      this.scorchMat.uniforms.uHeat.value = Math.max(0, 1 - this.scorchT / SCORCH_HOT);
+      this.scorchMat.uniforms.uFade.value = Math.min(1, this.scorchT * 2.5) * (1 - THREE.MathUtils.smoothstep(this.scorchT, SCORCH_LIFE - 8, SCORCH_LIFE));
+      if (this.scorchT >= SCORCH_LIFE) {
+        this.scorchT = -1;
+        this.scorch.visible = false;
+      }
+    }
     if (this.domeT >= 0) {
       this.domeT += dt / DOME_LIFE;
       const k = Math.min(1, this.domeT);
@@ -455,8 +514,12 @@ export class GatheringStar implements Spell {
     this.dome.visible = true;
     this.domeT = 0;
     this.domeR = R;
+    // The ground is left charred, its rim burning.
+    this.drape(ctx, this.scorch, at, R * 0.95, 0.12);
+    this.scorch.visible = true;
+    this.scorchT = 0;
     // A ring of burning ground round the crater, and rock thrown out of it.
-    const ring = 10;
+    const ring = 12;
     for (let i = 0; i < ring; i++) {
       const a = (i / ring) * Math.PI * 2 + 0.3;
       ctx.grass.burn(at.x + Math.cos(a) * R * 0.85, at.z + Math.sin(a) * R * 0.85, 4.5);
@@ -496,7 +559,8 @@ export class GatheringStar implements Spell {
     ctx.player.hover(null);
     this.domeT = -1;
     this.circleFade = 0;
-    if (this.sphere) this.circle.visible = this.dome.visible = false;
+    this.scorchT = -1;
+    if (this.sphere) this.circle.visible = this.dome.visible = this.scorch.visible = false;
     for (const w of this.waves) {
       ctx.scene.remove(w.mesh);
       w.dispose();
