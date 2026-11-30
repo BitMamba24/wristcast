@@ -730,11 +730,12 @@ check(s.stars === two0 && !s.action.startsWith('Charging') && !s.star.sphere, `h
 await holdBoth(1500, 0.26);
 s = await state();
 check(s.action.startsWith('Charging') && s.stars === two0, `raised again, it gathers again (${s.action})`);
-await holdBoth(260, 0.3, 0.16, 0.25);
-await holdBoth(300, 0.34, 0.25);
+// A full push: the hands come from arm's length to half way to the camera (nearly twice the size).
+await holdBoth(350, 0.32, 0.16, 0.3);
+await holdBoth(500, 0.36, 0.3);
 s = await state();
 check(s.stars === two0 + 1, `pushing both hands toward the screen throws it (${s.stars}; pushes seen ${s.star.pushes}, ${s.fps} fps)`);
-await holdBoth(300, 0.26, 0.25);
+await holdBoth(300, 0.26, 0.3);
 s = await state();
 check(s.action.includes('resting') && s.stars === two0 + 1, `hands still up after the throw: it rests, and says so (${s.action})`);
 // Let the biggest blast in the game clear before the timing-sensitive palm push below.
