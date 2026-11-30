@@ -32,6 +32,47 @@ export function starBlast(power: number) {
   return 13 + 9 * Math.min(1, Math.max(0, power));
 }
 
+export interface StarHold {
+  /** The caster's feet. */
+  player: THREE.Vector3;
+  eye: THREE.Vector3;
+  /** Unit direction of the aim (the reticle). */
+  aimDir: THREE.Vector3;
+  /** Screen point (NDC) half way between the two tracked palms; null with the mouse. */
+  mid: { x: number; y: number } | null;
+  /** Direction from the eye through a screen point (NDC), for the view as it is without the tip-up. */
+  rayDir(ndc: THREE.Vector2): THREE.Vector3;
+  radius: number;
+  /** The charge, 0..1. */
+  level: number;
+}
+
+/**
+ * Where the sphere hangs for a charge. With the mouse (`mid` null): ahead along the aim.
+ * With the webcam: ahead through the point between the two palms, so it sits centred over
+ * both hands whichever of them the aim follows, a little above them.
+ */
+export function starHoldPoint(h: StarHold) {
+  const high = HOLD_UP + h.radius * 0.75;
+  if (!h.mid) {
+    const flat = new THREE.Vector3(h.aimDir.x, 0, h.aimDir.z).normalize();
+    return h.player.clone().addScaledVector(flat, HOLD_AHEAD).add(new THREE.Vector3(0, high, 0));
+  }
+  // The screen point a little above the middle of the two palms, kept inside the picture
+  // (hands at the very top of it would put the sphere out of sight).
+  const y = THREE.MathUtils.clamp(h.mid.y + OVER_HANDS, -0.2, HANDS_TOP);
+  const dir = h.rayDir(new THREE.Vector2(h.mid.x, y));
+  // The view is tipped up while the star gathers (viewLift) and the hands are drawn in that
+  // tipped view: tip the ray the same way, so the sphere is over the hands as seen.
+  const ahead = h.rayDir(new THREE.Vector2(0, 0));
+  const right = new THREE.Vector3(-ahead.z, 0, ahead.x).normalize();
+  dir.applyAxisAngle(right, VIEW_LIFT * Math.min(1, h.level * 3));
+  const at = h.eye.clone().addScaledVector(dir, HOLD_AHEAD / Math.max(0.5, Math.hypot(dir.x, dir.z)));
+  // Never into the ground, never higher than a little over where it hangs with the mouse.
+  at.y = THREE.MathUtils.clamp(at.y, h.player.y + 3 + h.radius, h.player.y + high + 6);
+  return at;
+}
+
 const STAR_FRAG = /* glsl */ `
   uniform float uTime, uFade; varying vec3 vN; varying vec3 vV; varying vec3 vP;
   float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -166,31 +207,8 @@ export class GatheringStar implements Spell {
     return this.sphere?.visible ? this.pos : null;
   }
 
-  /**
-   * Where the sphere hangs for a charge. With the mouse: ahead along the aim. With the
-   * webcam: ahead through the point between the two palms, so it sits centred over both
-   * hands whichever of them the aim follows, and rises and sinks a little with them.
-   */
   private holdPoint(ctx: SpellContext, aim: Aim, r: number, level: number) {
-    const mid = ctx.handsMid;
-    const high = HOLD_UP + r * 0.75;
-    if (!mid) {
-      const flat = new THREE.Vector3(aim.dir.x, 0, aim.dir.z).normalize();
-      return ctx.player.pos.clone().addScaledVector(flat, HOLD_AHEAD).add(new THREE.Vector3(0, high, 0));
-    }
-    // The screen point a little above the middle of the two palms, kept inside the picture
-    // (hands at the very top of it would put the sphere out of sight).
-    const y = THREE.MathUtils.clamp(mid.y + OVER_HANDS, -0.2, HANDS_TOP);
-    const dir = ctx.rayDir(new THREE.Vector2(mid.x, y));
-    // The view is tipped up while the star gathers (viewLift, below) and the hands are drawn
-    // in that tipped view: tip the ray the same way, so the sphere is over the hands as seen.
-    const ahead = ctx.rayDir(new THREE.Vector2(0, 0));
-    const right = new THREE.Vector3(-ahead.z, 0, ahead.x).normalize();
-    dir.applyAxisAngle(right, VIEW_LIFT * Math.min(1, level * 3));
-    const at = aim.eye.clone().addScaledVector(dir, HOLD_AHEAD / Math.max(0.5, Math.hypot(dir.x, dir.z)));
-    // Never into the ground, never higher than a little over where it hangs with the mouse.
-    at.y = THREE.MathUtils.clamp(at.y, ctx.player.pos.y + 3 + r, ctx.player.pos.y + high + 6);
-    return at;
+    return starHoldPoint({ player: ctx.player.pos, eye: aim.eye, aimDir: aim.dir, mid: ctx.handsMid, rayDir: (ndc) => ctx.rayDir(ndc), radius: r, level });
   }
 
   /** The sphere growing above and ahead of the caster, and the valley's light streaming in. */

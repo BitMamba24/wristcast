@@ -90,7 +90,8 @@ interface Sample {
  *
  * The hands are told apart by where they are in the picture (left and right), not by the
  * order they arrive in: the tracker may swap which one it calls the first after a dropout.
- * With one hand missing, or after a gap in the frames, it starts again from nothing.
+ * Frames with a hand missing are skipped (a fast push often costs the tracker a hand for a
+ * frame or two); after `gapMs` without both hands it starts again from nothing.
  */
 export class TwoHandPush {
   private tracks: [Sample[], Sample[]] = [[], []];
@@ -112,9 +113,9 @@ export class TwoHandPush {
 
   /** `hands`: palm x in the picture and apparent palm size, for each hand in view. */
   update(hands: readonly { x: number; size: number }[], now: number): boolean {
-    if (hands.length !== 2 || !(hands[0].size > 0) || !(hands[1].size > 0) || now - this.lastAt > this.gapMs) this.reset();
-    this.lastAt = now;
+    if (now - this.lastAt > this.gapMs) this.reset();
     if (hands.length !== 2 || !(hands[0].size > 0) || !(hands[1].size > 0)) return false;
+    this.lastAt = now;
     const [l, r] = hands[0].x <= hands[1].x ? [hands[0], hands[1]] : [hands[1], hands[0]];
     let product = 1;
     let ok = now - this.lastFire >= this.cooldownMs;

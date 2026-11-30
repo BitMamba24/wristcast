@@ -710,14 +710,12 @@ check(Math.abs(s.player.pitch - beforeRaise.pitch) < 0.02 && Math.abs(s.player.y
   }
   s = await state();
   check(s.action.startsWith('Charging') && !!s.star.sphere && Math.abs(s.star.sphere.x - x0) < 0.06, `with one hand lost for a moment the sphere stays put (x ${x0} -> ${s.star.sphere?.x})`);
-  // Hands held lower (still up enough to keep the charge): the sphere is over them, and has come down with them.
-  const yTop = s.star.sphere.y;
+  // Hands held lower (still up enough to keep the charge): the sphere is over them.
   await holdBoth(900, 0.5);
   s = await state();
   const [p2h, q2h] = s.star.palms;
   check(s.action.startsWith('Charging') && s.star.sphere.y > Math.max(p2h.y, q2h.y) + 0.1 && Math.abs(s.star.sphere.x - (p2h.x + q2h.x) / 2) < 0.06, `the sphere sits above the hands, centred over them (sphere ${JSON.stringify(s.star.sphere)}, hands ${JSON.stringify(s.star.palms)})`);
   await holdBoth(400, 0.26);
-  void yTop;
 }
 // Lowering the hands does not throw it: kept low, the light scatters.
 await holdBoth(400, 0.74);

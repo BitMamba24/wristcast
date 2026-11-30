@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { handsRaised, type Vec3 } from '../src/tracking/gestures';
 import { mulberry32, synthHand, toImageSpace } from '../src/tracking/synth';
+import * as THREE from 'three';
+import { rayFromNdc } from '../src/game/aim';
+import { starHoldPoint, starRadius } from '../src/game/spells/star';
 import { HandsMidpoint, palmScale, STAR_HOLD_LINE, STAR_RAISE_LINE, StarRelease, TwoHandPush, type StarStep } from '../src/tracking/twoHands';
 
 const ASPECT = 4 / 3;
@@ -188,9 +191,16 @@ describe('TwoHandPush', () => {
     expect(runPush(frames)).toEqual([]);
   });
 
-  it('does not fire when both hands are lost and come back nearer the camera', () => {
+  it('fires on a push during which the tracker drops a hand for two frames', () => {
+    const push = sequence(9, (k) => ({ ax: 0.66, ay: 0.26 + 0.2 * k, as: 0.13 * (1 + 0.6 * k), bx: 0.34, by: 0.26 + 0.2 * k, bs: 0.13 * (1 + 0.6 * k) }), 100);
+    push[3].b = null;
+    push[4].b = null;
+    expect(runPush([...still(30), ...push, ...still(6, 0.208, 0.46, 300)]).length).toBe(1);
+  });
+
+  it('does not fire when both hands are lost for a while and come back nearer the camera', () => {
     const frames: Frame[] = [...still(30)];
-    for (let i = 0; i < 6; i++) frames.push({ a: null, b: null });
+    for (let i = 0; i < 12; i++) frames.push({ a: null, b: null }); // 400 ms
     frames.push(...still(30, 0.19, 0.26, 300));
     expect(runPush(frames)).toEqual([]);
   });
@@ -298,5 +308,75 @@ describe('TwoHandPush at a slow tracker', () => {
       if (push.update([{ x: 0.66, size: s }, { x: 0.34, size: s }], i * (1000 / 12))) fired++;
     }
     expect(fired).toBe(1);
+  });
+});
+
+describe('where the Spirit Bomb hangs (starHoldPoint)', () => {
+  const FOV = 60, ASPECT_SCREEN = 16 / 9;
+  const view = { yaw: 0.4, pitch: 0.05 };
+  const ray = (x: number, y: number) => {
+    const d = rayFromNdc(x, y, FOV, ASPECT_SCREEN, view);
+    return new THREE.Vector3(d.x, d.y, d.z);
+  };
+  const player = new THREE.Vector3(10, 2, -5);
+  const eye = new THREE.Vector3(10, 3.7, -5);
+  /** Where a world point shows on screen (NDC) in a view tipped up by `lift`. */
+  function onScreen(p: THREE.Vector3, lift: number) {
+    const f = ray(0, 0);
+    const right = new THREE.Vector3(-f.z, 0, f.x).normalize();
+    const fwd = f.clone().applyAxisAngle(right, lift);
+    const up = new THREE.Vector3().crossVectors(right, fwd);
+    const rel = p.clone().sub(eye);
+    const t = Math.tan((FOV * Math.PI) / 360);
+    return { x: rel.dot(right) / rel.dot(fwd) / (t * ASPECT_SCREEN), y: rel.dot(up) / rel.dot(fwd) / t };
+  }
+  const hold = (mid: { x: number; y: number } | null, aimNdc: [number, number], level: number) =>
+    starHoldPoint({ player, eye, aimDir: ray(...aimNdc), mid, rayDir: (n) => ray(n.x, n.y), radius: starRadius(level), level });
+
+  it('the helper agrees with the aim ray', () => {
+    const s = onScreen(eye.clone().addScaledVector(ray(0.3, -0.2), 25), 0);
+    expect(s.x).toBeCloseTo(0.3, 5);
+    expect(s.y).toBeCloseTo(-0.2, 5);
+  });
+
+  it('webcam: it is centred between the hands, wherever the aiming hand points', () => {
+    for (const level of [0.1, 0.5, 1]) {
+      const lift = 0.36 * Math.min(1, level * 3);
+      // The hands are at x 0 and 0.76 on screen; the aim follows the hand at 0.76.
+      const onHand = onScreen(hold(null, [0.76, 0.5], level), lift);
+      const between = onScreen(hold({ x: 0.38, y: 0.2 }, [0.76, 0.5], level), lift);
+      expect(between.x).toBeCloseTo(0.38, 2);
+      expect(Math.abs(onHand.x - 0.38)).toBeGreaterThan(0.2); // what the owner saw: over one hand
+    }
+  });
+
+  it('webcam: it does not move when only the aim moves', () => {
+    const a = hold({ x: -0.3, y: 0.1 }, [0.9, 0.9], 0.5), b = hold({ x: -0.3, y: 0.1 }, [-0.9, -0.5], 0.5);
+    expect(a.distanceTo(b)).toBeLessThan(1e-9);
+  });
+
+  it('webcam: it is drawn a little above the hands, and follows them up and down', () => {
+    const level = 0.3, lift = 0.36 * Math.min(1, level * 3);
+    const low = onScreen(hold({ x: 0.2, y: 0.0 }, [0, 0], level), lift);
+    const mid = onScreen(hold({ x: 0.2, y: 0.3 }, [0, 0], level), lift);
+    expect(low.y).toBeGreaterThan(0.0 + 0.2);
+    expect(mid.y).toBeGreaterThan(0.3 + 0.2);
+    expect(mid.y).toBeGreaterThan(low.y + 0.2);
+  });
+
+  it('webcam: hands at the very top of the picture do not put it out of sight', () => {
+    const level = 0.3, lift = 0.36 * Math.min(1, level * 3);
+    const top = onScreen(hold({ x: 0.2, y: 1.15 }, [0, 0], level), lift);
+    expect(top.y).toBeLessThan(0.8);
+    expect(top.y).toBeGreaterThan(0.4);
+  });
+
+  it('mouse (no hands): it hangs ahead along the aim, as before', () => {
+    for (const level of [0, 0.5, 1]) {
+      const aim = ray(0, 0);
+      const flat = new THREE.Vector3(aim.x, 0, aim.z).normalize();
+      const want = player.clone().addScaledVector(flat, 30).add(new THREE.Vector3(0, 17 + starRadius(level) * 0.75, 0));
+      expect(hold(null, [0, 0], level).distanceTo(want)).toBeLessThan(1e-9);
+    }
   });
 });

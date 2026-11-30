@@ -776,10 +776,9 @@ export class Game implements SpellContext {
         // The push is read from the raw landmarks of both hands, each keyed by its side of the picture.
         const sizes = frame.second ? [frame.image, frame.second].map((lm) => ({ x: palmCenter(lm).x, size: palmScale(lm, this.videoAspect) })) : [];
         // Only a new detection counts: the same landmarks seen twice are not two readings.
-        if (frame.time !== this.pushFrameTime && this.push2.update(sizes, frame.time)) {
-          this.starPushed = true;
-          this.pushesSeen++;
-        }
+        // Set afresh each time, so a push seen while it cannot be used (the player is down) is not kept for later.
+        this.starPushed = frame.time !== this.pushFrameTime && this.push2.update(sizes, frame.time);
+        if (this.starPushed) this.pushesSeen++;
         this.pushFrameTime = frame.time;
         this.starRaised = handsRaised(frame.image, frame.second, this.charging === 'hand' ? STAR_HOLD_LINE : STAR_RAISE_LINE);
       } else this.clearStarHands();
@@ -947,7 +946,6 @@ export class Game implements SpellContext {
         // Spirit Bomb: both hands raised gather it, both pushed toward the screen throw it.
         // Lowering the hands never throws it; kept low (or out of view) too long, the light scatters.
         const step = this.starRelease.update({ charging: this.charging === 'hand', charge: this.charge, both: this.secondHand, raised: this.starRaised, pushed: this.starPushed, now });
-        this.starPushed = false;
         const left = spell.cooldownLeft?.() ?? 0;
         if (step === 'start' && left > 0) this.action = `${spell.name} is resting: ${Math.ceil(left)} s`;
         else if (step === 'start' || step === 'hold') {

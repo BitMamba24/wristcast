@@ -47,7 +47,8 @@ Working name; rename freely.
   an easier fallback. The hand you aim with stays the one that was in view first.
 - **Spirit Bomb with the webcam.** The sphere hangs centred over the point between your two
   palms and follows both hands; the reticle sits between them too. If the tracker loses one
-  hand for a moment the sphere stays where it was. Push both hands toward the screen to
+  hand for a moment the sphere stays where it was. With your hands at the very top of the
+  picture the sphere is kept in view, so it sits between your arms instead of above your palms. Push both hands toward the screen to
   throw it (they have to grow about a fifth bigger in the picture within a third of a
   second, both of them, after at least 0.8 s of gathering). Lowering your hands does not
   throw it: kept low for about a second, or with a hand out of view for more than half a
