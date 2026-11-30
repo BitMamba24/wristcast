@@ -15,6 +15,7 @@ import { MoodMixer, shakeAt, type MoodId } from './reaction';
 import { SUN_DIR } from './environment';
 import { createSpells, DwellSelector, type Aim, type Spell, type SpellContext, type SpellId, type SpellTarget } from './spells';
 import { clearBlasts, updateBlasts } from './spells/explosion';
+import type { GatheringStar } from './spells/star';
 import { PostFX } from './post';
 import { inkUniforms, patchToon, setWorldInk } from './toon';
 import { LAYER, loadMaterialTextures, patchHeightFog, sharedUniforms } from './materials';
@@ -37,6 +38,7 @@ import { toImageSpace } from '../tracking/synth';
 import { bareHands, spellHandPoses } from './handPoses';
 import { imageToNdc } from './aim';
 import { palmCenter } from './hand3d';
+import { HandsMidpoint, palmScale, STAR_HOLD_LINE, STAR_RAISE_LINE, StarRelease, TwoHandPush } from '../tracking/twoHands';
 import { HAND_FILTER, OneEuroPoints } from '../tracking/oneEuro';
 import { castCurve, castDuration, castImpactTime, CAST } from './anim';
 import type { HandFrame } from '../tracking/tracker';
@@ -207,6 +209,23 @@ export class Game implements SpellContext {
   /** A second hand is in the webcam picture. */
   secondHand = false;
   private secondSeenAt = -9;
+  // Spirit Bomb with the webcam: the point between the two palms, the two-hand push, and
+  // the rules for starting, throwing and letting go.
+  private mid = new HandsMidpoint();
+  private push2 = new TwoHandPush();
+  private starRelease = new StarRelease();
+  private starPushed = false;
+  private pushFrameTime = -1;
+  private pushesSeen = 0;
+  private starRaised = false;
+  private midNdc: THREE.Vector2 | null = null;
+  /**
+   * Where the middle between the two tracked palms is on screen (NDC, smoothed), while the
+   * Spirit Bomb is being gathered with both hands. Null with the mouse and for other spells.
+   */
+  get handsMid(): THREE.Vector2 | null {
+    return this.charging === 'hand' && this.spell === 'star' ? this.midNdc : null;
+  }
   private twoOkAt = -9;
   private lastTwoNote = -9;
   /** 0..1: the bare hands are out and the staff is put away. */
@@ -719,7 +738,17 @@ export class Game implements SpellContext {
       state = this.recognizer.update(this.worldSteady.filter(frame.world, fdt), now);
       // The reticle follows the hand; the hand is drawn just below it.
       const target = handAimNdc(imgSteady);
-      this.aimSmooth.update(target.x, target.y, fdt);
+      const star = this.spell === 'star';
+      // The second hand gets the same smoothing as the first.
+      const img2 = frame.second && bareHands(this.spell) === 2 ? this.img2Filter.filter(frame.second, fdt) : null;
+      let holdAim = false;
+      if (star && img2) {
+        // Spirit Bomb is aimed with both hands: the reticle sits between them.
+        const t2 = handAimNdc(img2);
+        target.x = (target.x + t2.x) / 2;
+        target.y = (target.y + t2.y) / 2;
+      } else if (star && this.charging === 'hand') holdAim = true; // one hand dropped out: the aim waits for it
+      if (!holdAim) this.aimSmooth.update(target.x, target.y, fdt);
       this.aimNdc.set(this.aimSmooth.x, this.aimSmooth.y);
       // Bare-hand spells show the player's own hand where it really is in the picture, at the
       // depth its size says, free to cross the whole screen. With the staff out the (hidden)
@@ -735,14 +764,30 @@ export class Game implements SpellContext {
       // side by side still count, as the easier fallback.
       this.handsStacked = handsStacked(frame.image, frame.second, this.videoAspect);
       this.handsTogether = this.handsStacked || handsTogether(frame.image, frame.second, this.videoAspect);
-      this.handsRaised = handsRaised(frame.image, frame.second);
+      this.handsRaised = handsRaised(frame.image, frame.second, STAR_RAISE_LINE);
       this.secondHand = !!frame.second;
+      if (star) {
+        // The sphere hangs between the two palms as they are drawn; a hand the tracker
+        // drops for a moment leaves the point where it was.
+        const pb = img2 ? palmCenter(img2) : null;
+        const m = this.mid.update(imageToNdc(pa.x, pa.y), pb ? imageToNdc(pb.x, pb.y) : null, now, fdt);
+        if (m) (this.midNdc ??= new THREE.Vector2()).set(m.x, m.y);
+        else if (this.charging !== 'hand') this.midNdc = null;
+        // The push is read from the raw landmarks of both hands, each keyed by its side of the picture.
+        const sizes = frame.second ? [frame.image, frame.second].map((lm) => ({ x: palmCenter(lm).x, size: palmScale(lm, this.videoAspect) })) : [];
+        // Only a new detection counts: the same landmarks seen twice are not two readings.
+        if (frame.time !== this.pushFrameTime && this.push2.update(sizes, frame.time)) {
+          this.starPushed = true;
+          this.pushesSeen++;
+        }
+        this.pushFrameTime = frame.time;
+        this.starRaised = handsRaised(frame.image, frame.second, this.charging === 'hand' ? STAR_HOLD_LINE : STAR_RAISE_LINE);
+      } else this.clearStarHands();
       if (frame.second) this.secondSeenAt = this.time;
       // The second hand is drawn for the two-hand spells, where it is in the picture
       // relative to the first.
-      if (frame.second && bareHands(this.spell) === 2) {
-        // The second hand gets the same smoothing and its own true place and depth.
-        const img2 = this.img2Filter.filter(frame.second, fdt);
+      if (frame.second && img2) {
+        // Its own true place and depth.
         const world2 = this.world2Filter.filter(frame.secondWorld ?? frame.second, fdt);
         const b = palmCenter(img2);
         this.hand2.forceChirality(null);
@@ -771,12 +816,30 @@ export class Game implements SpellContext {
         this.handsRaised = false;
         this.secondHand = false;
         this.hand2.hide();
+        this.clearStarHands();
       }
       this.applyGesture(state, null, now);
     }
     this.gesture = state;
     this.events.onGesture(state, this.action);
     void dt;
+  }
+
+  /** For the tests: where the Spirit Bomb's sphere and the point between the hands are on screen (NDC). */
+  starDebug() {
+    const sp = this.spells.find((s) => s.id === 'star') as GatheringStar | undefined;
+    const at = sp?.place3;
+    const p = at ? at.clone().project(this.camera) : null;
+    const r = (v: number) => Math.round(v * 1000) / 1000;
+    return { pushes: this.pushesSeen, sphere: p ? { x: r(p.x), y: r(p.y) } : null, mid: this.handsMid ? { x: r(this.handsMid.x), y: r(this.handsMid.y) } : null, palms: this.palms.map((q) => { const w = q.clone().applyMatrix4(this.camera.matrixWorld).project(this.camera); return { x: r(w.x), y: r(w.y) }; }) };
+  }
+
+  private clearStarHands() {
+    this.mid.reset();
+    this.push2.reset();
+    this.starPushed = false;
+    this.starRaised = false;
+    this.midNdc = null;
   }
 
   /** False (with a message) while the selected spell is recharging. */
@@ -880,14 +943,38 @@ export class Game implements SpellContext {
       } else this.action = isOpen ? spell.hint.hand : spell.hint.ready;
     } else {
       // A fist charges, opening the hand releases.
-      if (bareHands(spell.id) === 2) {
-        // Two-hand spells: Sunlance charges while both hands are held together, Gathering
-        // Star while both are raised; parting or lowering them lets it go. A hand that
-        // drops out of the picture for a moment does not count as letting go.
-        const want = spell.id === 'star' ? this.handsRaised : this.handsTogether;
+      if (spell.id === 'star') {
+        // Spirit Bomb: both hands raised gather it, both pushed toward the screen throw it.
+        // Lowering the hands never throws it; kept low (or out of view) too long, the light scatters.
+        const step = this.starRelease.update({ charging: this.charging === 'hand', charge: this.charge, both: this.secondHand, raised: this.starRaised, pushed: this.starPushed, now });
+        this.starPushed = false;
+        const left = spell.cooldownLeft?.() ?? 0;
+        if (step === 'start' && left > 0) this.action = `${spell.name} is resting: ${Math.ceil(left)} s`;
+        else if (step === 'start' || step === 'hold') {
+          this.chargeByTwo = true;
+          this.startCharge('hand');
+          this.action = `Charging ${spell.name.toLowerCase()}: ${this.starRaised ? '' : 'keep your hands up, '}push your hands forward to throw`;
+        } else if (step === 'throw') {
+          this.castNow(this.charge);
+          this.action = `${spell.name}!`;
+          this.stopCharge();
+        } else {
+          if (step === 'cancel') this.stopCharge();
+          if (this.time - this.secondSeenAt > 0.4) {
+            this.action = `${spell.name} needs both hands: show your other hand`;
+            if (this.time - this.lastTwoNote > 4) {
+              this.lastTwoNote = this.time;
+              this.events.onMessage(`${spell.name} needs both hands in view`, 1800);
+            }
+          } else this.action = `${spell.name}: raise both hands above your head`;
+        }
+      } else if (bareHands(spell.id) === 2) {
+        // Sunlance charges while both hands are held together; parting them lets it go. A
+        // hand that drops out of the picture for a moment does not count as letting go.
+        const want = this.handsTogether;
         if (want) this.twoOkAt = this.time;
         const held = want || (this.charging === 'hand' && this.time - this.twoOkAt < 0.25);
-        const how = spell.id === 'star' ? ['raise both hands above your head', 'lower your hands to throw'] : ['press your wrists together, one hand above the other', 'part your hands to fire'];
+        const how = ['press your wrists together, one hand above the other', 'part your hands to fire'];
         if (held) {
           this.chargeByTwo = true;
           this.startCharge('hand');

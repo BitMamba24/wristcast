@@ -599,6 +599,7 @@ window.__wristcast = {
     cooldowns: Object.fromEntries(game.spells.map((sp) => [sp.id, round(sp.cooldownLeft?.() ?? 0)])),
     handsTogether: game.handsTogether,
     handsRaised: game.handsRaised,
+    star: game.starDebug(),
     handsStacked: game.handsStacked,
     arms: [game.hand, game.hand2].map((h) => ({ shown: h.arm.group.visible && h.group.visible, elbow: [round(h.arm.elbow.x, 1000), round(h.arm.elbow.y, 1000), round(h.arm.elbow.z, 1000)], shoulder: [round(h.arm.shoulder.x, 1000), round(h.arm.shoulder.y, 1000), round(h.arm.shoulder.z, 1000)], wrist: [round(h.joints[0].x, 1000), round(h.joints[0].y, 1000), round(h.joints[0].z, 1000)] })),
     hands: { bare: round(game.bare), shown: [game.hand, game.hand2].filter((h) => h.visibleTarget && !h.suppressed).length, staff: game.staff.visible, palms: game.palms.length },

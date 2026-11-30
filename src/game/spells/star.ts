@@ -14,6 +14,11 @@ const FLIGHT = 2.4;
 /** Where the sphere hangs while it gathers: this far ahead of the caster and this high (plus most of its radius). */
 const HOLD_AHEAD = 30;
 const HOLD_UP = 17;
+/** Webcam: the sphere's centre is drawn this far (screen NDC) above the point between the palms, and no higher than HANDS_TOP. */
+const OVER_HANDS = 0.3;
+const HANDS_TOP = 0.7;
+/** How far the view tips up at full gathering (radians). */
+const VIEW_LIFT = 0.36;
 const MOTES = ['#fff4c8', '#ffb0e0', '#9fe8ff', '#b8ff9a', '#ffd27a', '#d0b0ff'];
 
 /** Radius of the gathered sphere (m) for a charge of 0..1: at full charge it fills much of the sky. */
@@ -102,7 +107,7 @@ export class GatheringStar implements Spell {
   readonly gesture = 'pinkySide';
   readonly style = 'charge';
   readonly chargeTime = 4;
-  readonly hint = { hand: 'Raise both hands and hold them up while the light gathers; lower them to throw', mouse: 'Hold for four seconds while the light gathers, let go to throw', ready: 'Raise both hands above your head' };
+  readonly hint = { hand: 'Raise both hands and hold them up while the light gathers; push both hands toward the screen to throw', mouse: 'Hold for four seconds while the light gathers, let go to throw', ready: 'Raise both hands above your head' };
   private sphere: THREE.Mesh | null = null;
   private halo!: THREE.Sprite;
   private mat!: THREE.ShaderMaterial;
@@ -156,6 +161,38 @@ export class GatheringStar implements Spell {
     this.mat.uniforms.uTime.value = this.time;
   }
 
+  /** Where the sphere is, and whether it is on show (for the tests). */
+  get place3() {
+    return this.sphere?.visible ? this.pos : null;
+  }
+
+  /**
+   * Where the sphere hangs for a charge. With the mouse: ahead along the aim. With the
+   * webcam: ahead through the point between the two palms, so it sits centred over both
+   * hands whichever of them the aim follows, and rises and sinks a little with them.
+   */
+  private holdPoint(ctx: SpellContext, aim: Aim, r: number, level: number) {
+    const mid = ctx.handsMid;
+    const high = HOLD_UP + r * 0.75;
+    if (!mid) {
+      const flat = new THREE.Vector3(aim.dir.x, 0, aim.dir.z).normalize();
+      return ctx.player.pos.clone().addScaledVector(flat, HOLD_AHEAD).add(new THREE.Vector3(0, high, 0));
+    }
+    // The screen point a little above the middle of the two palms, kept inside the picture
+    // (hands at the very top of it would put the sphere out of sight).
+    const y = THREE.MathUtils.clamp(mid.y + OVER_HANDS, -0.2, HANDS_TOP);
+    const dir = ctx.rayDir(new THREE.Vector2(mid.x, y));
+    // The view is tipped up while the star gathers (viewLift, below) and the hands are drawn
+    // in that tipped view: tip the ray the same way, so the sphere is over the hands as seen.
+    const ahead = ctx.rayDir(new THREE.Vector2(0, 0));
+    const right = new THREE.Vector3(-ahead.z, 0, ahead.x).normalize();
+    dir.applyAxisAngle(right, VIEW_LIFT * Math.min(1, level * 3));
+    const at = aim.eye.clone().addScaledVector(dir, HOLD_AHEAD / Math.max(0.5, Math.hypot(dir.x, dir.z)));
+    // Never into the ground, never higher than a little over where it hangs with the mouse.
+    at.y = THREE.MathUtils.clamp(at.y, ctx.player.pos.y + 3 + r, ctx.player.pos.y + high + 6);
+    return at;
+  }
+
   /** The sphere growing above and ahead of the caster, and the valley's light streaming in. */
   charging(ctx: SpellContext, aim: Aim, level: number, dt: number) {
     if (!this.sphere) this.warmUp(ctx);
@@ -167,8 +204,7 @@ export class GatheringStar implements Spell {
     this.level = level;
     const r = starRadius(level);
     // High enough to clear the caster's head, far enough ahead to be seen without looking up.
-    const flat = new THREE.Vector3(aim.dir.x, 0, aim.dir.z).normalize();
-    const want = ctx.player.pos.clone().addScaledVector(flat, HOLD_AHEAD).add(new THREE.Vector3(0, HOLD_UP + r * 0.75, 0));
+    const want = this.holdPoint(ctx, aim, r, level);
     if (level < 0.02) this.pos.copy(want);
     else this.pos.lerp(want, Math.min(1, dt * 5));
     this.place(r);
@@ -187,7 +223,7 @@ export class GatheringStar implements Spell {
     ctx.mood('star', 0.25 + 0.75 * level, this.pos);
     // It lights the whole scene under it.
     ctx.light(this.pos, '#fff0f8', 20 + 70 * level, 120 + 120 * level);
-    ctx.viewLift(0.36 * Math.min(1, level * 3));
+    ctx.viewLift(VIEW_LIFT * Math.min(1, level * 3));
     ctx.addShake(dt * 0.55 * level);
   }
 
@@ -215,10 +251,7 @@ export class GatheringStar implements Spell {
     this.stopGather = null; // the gather sound runs out by itself under the throw
     const r = starRadius(power);
     // A click with no hold still has a (small) star to throw: it forms where it would hang.
-    if (this.level < 0.02) {
-      const flat = new THREE.Vector3(aim.dir.x, 0, aim.dir.z).normalize();
-      this.pos.copy(ctx.player.pos).addScaledVector(flat, HOLD_AHEAD).add(new THREE.Vector3(0, HOLD_UP + r * 0.75, 0));
-    }
+    if (this.level < 0.02) this.pos.copy(this.holdPoint(ctx, aim, r, 0));
     this.flight = { from: this.pos.clone(), to: aim.ground.clone(), t: 0, power, radius: r, trail: 0 };
     this.level = 0;
     this.cool = STAR_COOLDOWN;

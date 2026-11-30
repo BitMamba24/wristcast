@@ -33,7 +33,7 @@ Working name; rename freely.
   | 5 | Rasengan | 2 fingers turned sideways | fist to wind it up, open to throw |
   | 6 | Chidori | 3 fingers turned sideways | push an open palm toward the screen |
   | 7 | Kamehameha | horns turned sideways | press your wrists together, one hand above the other, to gather light; part them to fire |
-  | 8 | Spirit Bomb | pinky turned sideways | raise both hands above your head and hold for 4 s; lower them to throw |
+  | 8 | Spirit Bomb | pinky turned sideways | raise both hands above your head and hold while the light gathers (4 s for the full size); push both hands toward the screen to throw |
 
   Holding a fist never switches spells, so a long charge is safe.
 
@@ -45,6 +45,13 @@ Working name; rename freely.
   a shoulder below the view. The Rasengan floats above your palm. Kamehameha and Spirit Bomb need both hands in the picture; with
   only one in view the game says so. Hands held side by side also charge the Kamehameha, as
   an easier fallback. The hand you aim with stays the one that was in view first.
+- **Spirit Bomb with the webcam.** The sphere hangs centred over the point between your two
+  palms and follows both hands; the reticle sits between them too. If the tracker loses one
+  hand for a moment the sphere stays where it was. Push both hands toward the screen to
+  throw it (they have to grow about a fifth bigger in the picture within a third of a
+  second, both of them, after at least 0.8 s of gathering). Lowering your hands does not
+  throw it: kept low for about a second, or with a hand out of view for more than half a
+  second, the light scatters.
 - The tracker looks for a second hand only while Kamehameha or Spirit Bomb is picked:
   looking for two costs about twice as much per camera frame (about 17 ms against 9 ms on
   an M5 Pro), so the other spells keep the faster one-hand tracking. While a bare-hand
@@ -234,7 +241,8 @@ are pooled; no light is ever added at run time. The Low and Medium tiers spawn f
   key to spell selection, the giant's slow chase (speed, stagger, slam, where it rises),
   the grass state map (burning and natural regrowth), the heightmap and the physics heightfield,
   shake falloff, mood blending and easing, the new spells' keys, sideways gestures, dash
-  planning, beam distance, star size, lightning paths, two-hand detection, the bare-hand
+  planning, beam distance, star size, lightning paths, two-hand detection, the Spirit Bomb's point between the hands, its two-hand push and its
+  release rules, the bare-hand
   poses, and developer
   mode's storage and override logic (with a store that fails, too).
 - `npm run e2e` (`scripts/e2e.mjs [url] [--headed] [--expect-build <sha>]`): plays with real
