@@ -152,6 +152,8 @@ let gs = await until((st) => !!st.giant, 12000, 200);
 check(!!gs.giant && gs.monsters.total === 1, `one giant rises by itself (${JSON.stringify(gs.giant)})`);
 check(gs.giant.dist > 70, `it rises far from the player (${gs.giant.dist} m)`);
 check(gs.giant.height > 8 && gs.giant.maxHp >= 1000, `it is several times the player's height and very tough (${gs.giant.height} m, ${gs.giant.maxHp} hp)`);
+// (The HUD numbers are written on a timer, not each frame: give the bar a moment.)
+await page.locator('#boss.on').waitFor({ timeout: 2000 }).catch(() => {});
 check((await page.locator('#boss.on').count()) === 1 && (await page.textContent('#boss .name')).includes('m'), 'a big health bar with its distance shows at the top');
 {
   // Speed over the ground, measured in game time (a headless run can be slow in wall time).
@@ -432,7 +434,7 @@ for (let i = 0; i < SPELLS.length; i++) {
     const mood = await until((st) => st.vfx.mood > 0.2, 3000, 50);
     check(mood.vfx.mood > 0.2, `${id}: the screen answers (mood ${mood.vfx.mood}, storm ${mood.vfx.storm})`);
   }
-  check(errors.length === 0 && fx.errors.length === 0, `${id}: no console or game errors after casting (${errors.length + fx.errors.length})`);
+  check(errors.length === 0 && fx.errors.length === 0, `${id}: no console or game errors after casting (${errors.length + fx.errors.length}${errors.length + fx.errors.length ? ': ' + [...errors, ...fx.errors].slice(0, 3).join(' | ').slice(0, 400) : ''})`);
   if (id === 'tornado') {
     await sleep(1200);
     await shot('06-tornado.jpg');
@@ -491,9 +493,30 @@ check(s.cooldowns.star === 0 && s.cooldowns.sunlance === 0, `R ends every spell'
 check(s.vfx.puffs === 0 && s.vfx.bolts === 0 && s.vfx.fires === 0 && s.vfx.mood === 0 && s.vfx.storm === 0, `R clears smoke, lightning, grass fires and the screen mood (${JSON.stringify(s.vfx)})`);
 await w('teleport', ...SPOT);
 await recenter();
-await page.keyboard.press('Digit1');
 await page.evaluate(() => (window.__wristcast.game.player.view.pitch = -0.2));
-await page.mouse.click(mouse.x, mouse.y);
+await sleep(100);
+await page.keyboard.press('Digit1');
+{
+  // Thrown at once after the Spirit Bomb's bare hands: the hands are gone and the staff is
+  // still below the view. The fireball must leave from where the orb will be; from down
+  // there it hit the ground a few metres out. (Cast in the page, on the first such frame:
+  // a click from here cannot be timed to it.)
+  const c = await page.evaluate(
+    () =>
+      new Promise((res) => {
+        const g = window.__wristcast.game;
+        const t0 = performance.now();
+        const tick = () => {
+          const stowed = g.spell === 'fireball' && !g.palms.length && g.bare > 0.5;
+          if (!stowed && performance.now() - t0 < 1000) return requestAnimationFrame(tick);
+          g.castNow(0);
+          res({ stowed, bare: g.bare, below: g.aim.eye.y - g.aim.origin.y, sunk: g.aim.eye.y - g.staff.orbWorld().y });
+        };
+        tick();
+      }),
+  );
+  check(c.stowed && c.sunk - c.below > 0.3 && c.below < 0.6, `a fireball thrown while the staff is still coming up leaves from where the orb will be (staff ${c.bare.toFixed(2)} put away, orb ${c.sunk.toFixed(2)} m below the eye, cast from ${c.below.toFixed(2)} m below)`);
+}
 s = await until((st) => st.explosions > s.explosions, 4000);
 const burn = s.aim.ground;
 const g0 = await w('grassAt', burn[0], burn[2]);

@@ -184,6 +184,8 @@ export class Staff {
   private lag = 0;
   private emitAcc = 0;
   private orbPos = REST_ORB.clone();
+  /** The part of orbPos that is the staff being put away (eased the same way). */
+  private sunk = new THREE.Vector3();
   private axis = REST_AXIS.clone();
   private follow = 0;
   visible = true;
@@ -339,6 +341,18 @@ export class Staff {
     return this.orbCore.getWorldPosition(out);
   }
 
+  /**
+   * Where the orb is once the staff is up. A spell cast while the staff is still coming back
+   * from being put away leaves from here, not from below the view (a fireball from down
+   * there hits the ground a few metres out).
+   */
+  orbRaised(out = new THREE.Vector3()) {
+    this.orbWorld(out);
+    const parent = this.group.parent;
+    if (!parent || this.sunk.lengthSq() === 0) return out;
+    return out.sub(_v.copy(this.sunk).applyQuaternion(parent.getWorldQuaternion(_q)));
+  }
+
   update(dt: number, f: StaffFrame, fx: SpellParticles) {
     this.group.visible = this.visible;
     if (!this.visible) return;
@@ -380,7 +394,9 @@ export class Staff {
     const stow = f.stow ?? 0;
     orb.y -= stow * 0.75;
     orb.z += stow * 0.2;
-    this.orbPos.lerp(orb, Math.min(1, dt * (f.orbTarget ? 16 : 9)));
+    const ease = Math.min(1, dt * (f.orbTarget ? 16 : 9));
+    this.orbPos.lerp(orb, ease);
+    this.sunk.lerp(_v.set(0, -stow * 0.75, stow * 0.2), ease);
     this.axis.lerp(axis, Math.min(1, dt * 9)).normalize();
     this.aura.uAura.value += (Math.min(1, k * 1.3) - this.aura.uAura.value) * Math.min(1, dt * 9);
     this.aura.uColor.value.copy(this.shownC1);
