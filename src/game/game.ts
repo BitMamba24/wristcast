@@ -388,6 +388,7 @@ export class Game implements SpellContext {
     for (const o of tmp) this.scene.remove(o);
     for (const b of beasts) b.dispose();
     for (const sp of this.spells) sp.reset(this);
+    this.sfx.calm();
     this.debris.clear();
     this.vol.clear();
     this.bolts.clear();
@@ -511,6 +512,7 @@ export class Game implements SpellContext {
     buildVillage(this.destructibles);
     this.destructibles.bake();
     for (const sp of this.spells) sp.reset(this);
+    this.sfx.calm();
     clearBlasts(this);
     for (const ps of this.particleSystems()) ps.clear();
     this.vol.clear();

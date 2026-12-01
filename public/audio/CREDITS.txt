@@ -66,6 +66,9 @@ amb_wind_loop.m4a | Silencyo_CC_Wind Mistral_Rustling_Gusts_High Grass.aif | sil
 amb_birds_loop.m4a | Birds, Very Busy, Constant, Rural | CHallSmith | https://freesound.org/people/CHallSmith/sounds/870485/ | CC0 1.0 (licence link on the sound's own page: http://creativecommons.org/publicdomain/zero/1.0/) | stereo kept; steady 14 s window from 41.00 s; 3 ms edge fades only (crossfade in code); peak-normalised to -6.4 dBFS (measured on decoded file); AAC-LC 96 kbps stereo 44.1 kHz .m4a
 amb_water_loop.m4a | Creek 06 (loop) | VKProduktion | https://freesound.org/people/VKProduktion/sounds/231536/ | CC0 1.0 (licence link on the sound's own page: http://creativecommons.org/publicdomain/zero/1.0/) | stereo kept; steady 14 s window from 9.00 s; 3 ms edge fades only (crossfade in code); peak-normalised to -5.9 dBFS (measured on decoded file); AAC-LC 96 kbps stereo 44.1 kHz .m4a
 
+# Sonniss recordings (not in this repository)
+The published game also plays 20 recordings from the Sonniss #GameAudioGDC bundles (sn_*.m4a) for Fireball, Meteor, Singularity and Fire Tornado. They are not CC0. Licence: https://sonniss.com/gdc-bundle-license/ (free to use in a game; the recordings may not be passed on as files). The list of them, with bundle, library and file, is in scripts/assets/sonniss.mjs.
+
 # Owner-made sounds
 Sound effects generated with ElevenLabs by the game owner. These are not CC0: they belong to the game owner.
 vortex_orb.m4a | vortex-orb.mp3 | the game owner | (no public page) | Sound effects generated with ElevenLabs by the game owner | mono downmix; segment 0.45-5.25 s of source; 20 ms fade-in, 250 ms fade-out; peak-normalised to -1.2 dBFS (measured on decoded file); AAC-LC 96 kbps mono 44.1 kHz .m4a

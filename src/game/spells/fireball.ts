@@ -99,7 +99,10 @@ export class Fireball implements Spell {
         f.sound?.stop(0.15);
         this.pool.push(f.mesh);
         this.balls.splice(i, 1);
-        if (at) blast(ctx, at, { radius: 6.5, damage: 48, burn: 5.5, ejecta: 3, visual: 5.6 });
+        if (at) {
+          blast(ctx, at, { radius: 6.5, damage: 48, burn: 5.5, ejecta: 3, visual: 6, sound: false, star: false, ball: 4.2 });
+          ctx.sfx.fireBurst(at);
+        }
       }
     }
   }

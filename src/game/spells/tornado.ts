@@ -1,5 +1,6 @@
-// Fire Tornado: a whirling column of flame that wanders across the field for a few seconds,
-// hunting the nearest monster. It burns the grass under it, lifts rubble and loose building
+// Fire Tornado: circles are written in the air, lightning comes down through them, and a
+// grey funnel drops from a turning deck of cloud. It draws fire up into itself and wanders
+// across the field for a few seconds, hunting the nearest monster. It burns the grass under it, lifts rubble and loose building
 // pieces into its spin, and throws light monsters into the air.
 
 import * as THREE from 'three';
@@ -15,6 +16,14 @@ const VIS_H = 48;
 const VIS_BASE = 2.1;
 const VIS_TOP = 10.5;
 const LIFE = 10;
+/** Seconds from the cast to the stroke of lightning that brings it down. */
+const GATHER = 0.6;
+/** Radius of the deck of cloud over it (m). */
+const CLOUD = 85;
+/** The circles in the air: height as a share of the column. */
+const RING_H = [0.15, 0.33, 0.54];
+const TEAL = new THREE.Color(0.4, 0.95, 1.1);
+const WHITE = new THREE.Color(1.25, 1.35, 1.5);
 
 /** Radius of the visible funnel at height y (m). */
 export function funnelRadius(y: number) {
@@ -43,7 +52,7 @@ const NOISE = /* glsl */ `
 // The wall of the funnel: solid spiral bands of fire with ragged edges and gaps between
 // them, yellow down the middle of each band, dark red at its rim, sooty toward the top.
 const BANDS_FRAG = /* glsl */ `
-  uniform float uTime, uFade; varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+  uniform float uTime, uFade, uFire; varying vec2 vUv; varying vec3 vN; varying vec3 vV;
   ${NOISE}
   void main() {
     float a = vUv.x * 6.2831853;
@@ -68,11 +77,17 @@ const BANDS_FRAG = /* glsl */ `
     float facing = dot(normalize(vN), normalize(vV));
     col *= facing > 0.0 ? 1.0 : 0.42;
     col = mix(col, vec3(0.2, 0.17, 0.16) * (0.6 + 0.6 * t), smoothstep(0.62, 0.98, y));
-    gl_FragColor = vec4(col, 1.0);
+    // Above the fire it has drawn up it is still storm: slate in three flat tones.
+    float tone = t * 0.8 + (n1 - 0.5) * 0.7 + (facing > 0.0 ? 0.12 : -0.2);
+    vec3 storm = mix(vec3(0.08, 0.1, 0.17), vec3(0.27, 0.32, 0.43), smoothstep(0.3, 0.36, tone));
+    storm = mix(storm, vec3(0.66, 0.7, 0.75), smoothstep(0.68, 0.74, tone));
+    float line = uFire * 1.25;
+    float burn = 1.0 - smoothstep(line - 0.22, line + 0.02, y + (n1 - 0.5) * 0.3);
+    gl_FragColor = vec4(mix(storm, col, burn), 1.0);
   }`;
 // The bright heart inside the wall.
 const CORE_FRAG = /* glsl */ `
-  uniform float uTime, uFade; varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+  uniform float uTime, uFade, uFire; varying vec2 vUv; varying vec3 vN; varying vec3 vV;
   ${NOISE}
   void main() {
     float a = vUv.x * 6.2831853;
@@ -83,8 +98,31 @@ const CORE_FRAG = /* glsl */ `
     float streak = smoothstep(0.35, 0.8, f);
     float edge = smoothstep(0.0, 0.04, y) * smoothstep(0.9, 0.45, y);
     vec3 col = mix(vec3(1.3, 0.3, 0.04), vec3(1.9, 0.9, 0.2), streak);
-    float alpha = (streak * 0.8 + 0.1) * edge * uFade * 0.16;
+    float alpha = (streak * 0.8 + 0.1) * edge * uFade * 0.16 * uFire * (1.0 - smoothstep(uFire * 1.1 - 0.2, uFire * 1.1, y));
     gl_FragColor = vec4(col * alpha, alpha);
+  }`;
+
+// The deck of cloud over it: arms of slate winding in toward the middle, lit from below by
+// the fire and from within by lightning.
+const CLOUD_FRAG = /* glsl */ `
+  uniform float uTime, uOn, uFire, uFlash, uGrown; varying vec2 vUv;
+  ${NOISE}
+  void main() {
+    vec2 p = (vUv - 0.5) * 2.0;
+    float r = length(p);
+    if (r > 1.0) discard;
+    float a = atan(p.y, p.x) - uTime * 0.32 + r * 5.2;
+    vec2 cs = vec2(cos(a), sin(a));
+    float m = n(cs * 1.6 + r * 5.0) * 0.5 + n(cs * 3.5 + 3.0 + r * 11.0 - uTime * 0.1) * 0.3 + n(p * 13.0 + uTime * 0.05) * 0.2;
+    // Thick in the middle, torn at the rim; it spreads as it gathers.
+    float cover = smoothstep(0.0, 0.1, m + (uGrown * 1.05 - r) * 1.6 - 0.45);
+    vec3 col = mix(vec3(0.1, 0.12, 0.2), vec3(0.24, 0.28, 0.4), smoothstep(0.38, 0.43, m));
+    col = mix(col, vec3(0.48, 0.52, 0.62), smoothstep(0.6, 0.65, m));
+    col += vec3(1.2, 0.42, 0.08) * uFire * (1.0 - smoothstep(0.0, 0.5, r)) * (0.3 + 0.7 * m);
+    col += vec3(0.8, 0.9, 1.4) * uFlash * smoothstep(0.4, 0.75, m) * (1.0 - r) * 1.4;
+    float alpha = cover * (1.0 - smoothstep(0.82, 1.0, r)) * uOn;
+    if (alpha < 0.01) discard;
+    gl_FragColor = vec4(col, alpha * 0.96);
   }`;
 
 interface Twister {
@@ -95,6 +133,12 @@ interface Twister {
   group: THREE.Group;
   mats: THREE.ShaderMaterial[];
   rune: THREE.Mesh;
+  circles: THREE.Mesh[];
+  cloud: THREE.Mesh;
+  struck: boolean;
+  /** Lightning in the cloud, 0..1, and seconds to the next one. */
+  flash: number;
+  nextFlash: number;
   wind: LoopHandle | null;
   fire: LoopHandle | null;
   /** Emission carry-overs: fire, cap smoke, dust, rubble. */
@@ -130,7 +174,7 @@ export class Tornado implements Spell {
   private make(): Twister {
     const group = new THREE.Group();
     const mats: THREE.ShaderMaterial[] = [];
-    const uniforms = () => ({ uTime: { value: 0 }, uFade: { value: 1 } });
+    const uniforms = () => ({ uTime: { value: 0 }, uFade: { value: 1 }, uFire: { value: 0 } });
     const bands = new THREE.ShaderMaterial({ side: THREE.DoubleSide, fog: false, uniforms: uniforms(), vertexShader: FUNNEL_VERT, fragmentShader: BANDS_FRAG });
     const core = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false, uniforms: uniforms(), vertexShader: FUNNEL_VERT, fragmentShader: CORE_FRAG });
     for (const [mat, scale] of [[bands, 1], [core, 0.55]] as const) {
@@ -149,17 +193,38 @@ export class Tornado implements Spell {
     rune.visible = false;
     (rune.material as THREE.ShaderMaterial).polygonOffset = true;
     (rune.material as THREE.ShaderMaterial).polygonOffsetFactor = -4;
-    return { active: false, t: 0, pos: new THREE.Vector3(), heading: new THREE.Vector2(), group, mats, rune, wind: null, fire: null, carry: [0, 0, 0, 0] };
+    const quad = new THREE.PlaneGeometry(2, 2);
+    const circles = RING_H.map((_, i) => {
+      const m = new THREE.Mesh(quad, runeCircleMaterial(TEAL.clone(), 31 + i * 13, 9));
+      (m.material as THREE.ShaderMaterial).uniforms.uGlow.value = 0.25;
+      m.rotation.x = -Math.PI / 2;
+      m.renderOrder = 9;
+      m.frustumCulled = false;
+      m.visible = false;
+      return m;
+    });
+    const cloud = new THREE.Mesh(quad, new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
+      uniforms: { uTime: { value: 0 }, uOn: { value: 0 }, uFire: { value: 0 }, uFlash: { value: 0 }, uGrown: { value: 0 } },
+      vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: CLOUD_FRAG,
+    }));
+    cloud.rotation.x = -Math.PI / 2;
+    cloud.scale.setScalar(CLOUD);
+    cloud.renderOrder = 2;
+    cloud.frustumCulled = false;
+    cloud.visible = false;
+    cloud.userData.noAO = true;
+    return { active: false, t: 0, pos: new THREE.Vector3(), heading: new THREE.Vector2(), group, mats, rune, circles, cloud, struck: false, flash: 0, nextFlash: 0, wind: null, fire: null, carry: [0, 0, 0, 0] };
   }
 
   warmUp(ctx: SpellContext) {
     while (this.twisters.length < 2) {
       const t = this.make();
-      ctx.scene.add(t.group, t.rune);
+      ctx.scene.add(t.group, t.rune, t.cloud, ...t.circles);
       this.twisters.push(t);
     }
-    this.twisters[0].group.visible = true;
-    this.twisters[0].rune.visible = true;
+    for (const o of [this.twisters[0].group, this.twisters[0].rune, this.twisters[0].cloud, ...this.twisters[0].circles]) o.visible = true;
     return [];
   }
 
@@ -178,11 +243,14 @@ export class Tornado implements Spell {
     t.pos.set(to.x, ctx.groundHeight(to.x, to.z), to.z);
     t.heading.set(aim.dir.x, aim.dir.z).normalize();
     t.group.position.copy(t.pos);
-    t.group.visible = true;
+    t.group.visible = false;
     t.rune.visible = true;
+    t.cloud.visible = true;
+    t.struck = false;
+    t.flash = 0;
+    t.nextFlash = 1.5;
     t.carry = [0, 0, 0, 0];
-    t.wind = ctx.sfx.tornadoLoop(t.pos);
-    t.fire = ctx.sfx.fireLoop(t.pos, 0.9);
+    ctx.sfx.tornadoCall(t.pos);
     ctx.stats.tornadoes++;
   }
 
@@ -194,9 +262,14 @@ export class Tornado implements Spell {
     for (const t of this.twisters) {
       if (!t.active) continue;
       t.t += dt;
-      const grow = Math.min(1, t.t / 1.1);
-      const fade = Math.min(1, (LIFE - t.t) / 1.6);
+      // Since the lightning: before it there is only the gathering.
+      const tl = t.t - GATHER;
+      const grow = THREE.MathUtils.clamp(tl / 1.1, 0, 1);
+      const fade = Math.min(1, (LIFE + GATHER - t.t) / 1.6);
       const k = grow * Math.max(0, fade);
+      // The fire it draws up: none at first, then climbing the column.
+      const fireK = THREE.MathUtils.clamp((tl - 1.7) / 2.8, 0, 1) * Math.max(0, fade);
+      if (!t.struck && tl >= 0) this.strike(ctx, t);
       // Wander: steer toward the nearest monster, with a weave.
       let best: THREE.Vector3 | null = null;
       let bd = 34;
@@ -230,14 +303,47 @@ export class Tornado implements Spell {
       for (const m of t.mats) {
         m.uniforms.uTime.value = t.t;
         m.uniforms.uFade.value = Math.max(0, fade) * grow;
+        m.uniforms.uFire.value = fireK;
       }
       t.wind?.setPos(t.pos);
       t.fire?.setPos(t.pos);
+      t.wind?.setGain(k, 0.15);
+      t.wind?.set?.('fire', fireK, 0.2);
+      t.fire?.setGain(0.9 * fireK, 0.2);
+      // The circles: written one after another in teal, then white and flung wide by the stroke.
+      const since = Math.max(0, tl);
+      t.circles.forEach((c, i) => {
+        const u = (c.material as THREE.ShaderMaterial).uniforms;
+        const h = RING_H[i] * VIS_H;
+        const gone = Math.min(1, since / 0.8);
+        c.position.set(t.pos.x, t.pos.y + h, t.pos.z);
+        c.scale.setScalar((funnelRadius(h) * 1.5 + 2.5) * (1 + 0.7 * gone));
+        u.uReveal.value = t.struck ? 1 : THREE.MathUtils.clamp((t.t - i * 0.12) / 0.34, 0, 1);
+        u.uSpin.value = t.t * (i % 2 ? -1.2 : 0.9 + 0.3 * i);
+        u.uFade.value = t.struck ? 1.5 * (1 - gone) * (1 - gone) : 0.8;
+        (u.uColor.value as THREE.Color).copy(t.struck ? WHITE : TEAL);
+        c.visible = u.uFade.value > 0.003;
+      });
+      // The deck of cloud, and lightning in it now and then.
+      t.flash = Math.max(0, t.flash - dt * 5);
+      t.nextFlash -= dt;
+      if (t.struck && t.nextFlash <= 0 && fade >= 1) {
+        t.nextFlash = 1.2 + Math.random() * 2.8;
+        t.flash = 0.6 + 0.4 * Math.random();
+        ctx.sfx.tornadoThunder(tmp.set(t.pos.x, t.pos.y + VIS_H, t.pos.z), t.flash);
+      }
+      const cu = (t.cloud.material as THREE.ShaderMaterial).uniforms;
+      t.cloud.position.set(t.pos.x, t.pos.y + VIS_H * 0.97, t.pos.z);
+      cu.uTime.value = t.t;
+      cu.uOn.value = Math.min(1, t.t * 3) * Math.max(0, fade);
+      cu.uGrown.value = Math.min(1, 0.35 + t.t * 0.55);
+      cu.uFire.value = fireK;
+      cu.uFlash.value = t.flash;
       // The world answers: a storm sky, wind across the screen, firelight on the ground.
-      ctx.mood('tornado', k, t.pos);
+      ctx.mood('tornado', Math.max(k, Math.min(1, t.t / GATHER) * 0.5 * Math.max(0, fade)), t.pos);
       tmp.set(t.pos.x, t.pos.y + 5, t.pos.z);
-      ctx.light(tmp, '#ff8a3a', 34 * k, 60);
-      ctx.grass.burn(t.pos.x, t.pos.z, 2.8 * k + 0.4);
+      if (fireK > 0.02) ctx.light(tmp, '#ff8a3a', 34 * k * fireK, 60);
+      if (fireK > 0.1) ctx.grass.burn(t.pos.x, t.pos.z, 2.8 * k * fireK + 0.4);
       const top = VIS_H * k * (2 - k);
 
       // Solid fire carried round and up the wall, a dark cap of smoke where it meets the
@@ -248,13 +354,16 @@ export class Tornado implements Spell {
         const r = funnelRadius(y) * (0.92 + Math.random() * 0.25) * (0.35 + 0.65 * k);
         const a = Math.random() * Math.PI * 2;
         tmp.set(t.pos.x + Math.cos(a) * r, t.pos.y + y, t.pos.z + Math.sin(a) * r);
-        vol.emit({ pos: tmp, vel: new THREE.Vector3(0, 9 + Math.random() * 5, 0), size: 1.0 + y * 0.075, grow: 0.7, life: 1.7, heat: 1.05 - y / VIS_H * 0.35, cool: 0.55, drag: 0.1, fadeAt: 0.4, color: '#3b3431', anchor: t.pos, swirl: 4.4 - (y / VIS_H) * 2.6 });
+        // Fire below the line it has climbed to; above it, rags of grey cloud torn round with the wall.
+        const burning = y / VIS_H < fireK * 1.2 - 0.1;
+        if (burning) vol.emit({ pos: tmp, vel: new THREE.Vector3(0, 9 + Math.random() * 5, 0), size: 1.0 + y * 0.075, grow: 0.7, life: 1.7, heat: 1.05 - y / VIS_H * 0.35, cool: 0.55, drag: 0.1, fadeAt: 0.4, color: '#3b3431', anchor: t.pos, swirl: 4.4 - (y / VIS_H) * 2.6 });
+        else if (Math.random() < 0.6) vol.emit({ pos: tmp, vel: new THREE.Vector3(0, 6 + Math.random() * 4, 0), size: 1.3 + y * 0.09, grow: 0.8, life: 1.6, heat: 0, drag: 0.1, fadeAt: 0.35, color: Math.random() < 0.5 ? '#7c8496' : '#a9afbb', anchor: t.pos, swirl: 4.4 - (y / VIS_H) * 2.6 });
       }
       t.carry[1] += dt * 7 * k;
       for (; t.carry[1] >= 1; t.carry[1]--) {
         const a = Math.random() * Math.PI * 2, r = VIS_TOP * (0.5 + Math.random() * 1.1);
         tmp.set(t.pos.x + Math.cos(a) * r, t.pos.y + top * (0.86 + Math.random() * 0.16), t.pos.z + Math.sin(a) * r);
-        vol.emit({ pos: tmp, vel: new THREE.Vector3(Math.cos(a) * 2.5, 1.2, Math.sin(a) * 2.5), size: 5.5 + Math.random() * 3, grow: 0.9, life: 5.5, heat: 0.3, cool: 0.3, drag: 0.2, fadeAt: 0.35, color: '#6a6360', anchor: t.pos, swirl: 0.9 });
+        vol.emit({ pos: tmp, vel: new THREE.Vector3(Math.cos(a) * 2.5, 1.2, Math.sin(a) * 2.5), size: 5.5 + Math.random() * 3, grow: 0.9, life: 5.5, heat: 0.3 * fireK, cool: 0.3, drag: 0.2, fadeAt: 0.35, color: '#6a6360', anchor: t.pos, swirl: 0.9 });
       }
       t.carry[2] += dt * 9 * k;
       for (; t.carry[2] >= 1; t.carry[2]--) {
@@ -268,7 +377,7 @@ export class Tornado implements Spell {
         const a = Math.random() * Math.PI * 2, r = 1.5 + Math.random() * 2.5;
         ctx.debris.spawn(tmp.set(t.pos.x + Math.cos(a) * r, t.pos.y + 0.5, t.pos.z + Math.sin(a) * r), new THREE.Vector3(-Math.sin(a) * 9, 9, Math.cos(a) * 9), 0.2 + Math.random() * 0.34, Math.random() < 0.5 ? '#4a4038' : '#2c2622', 5 + Math.random() * 3);
       }
-      sparks.emit({ count: 4, pos: new THREE.Vector3(t.pos.x, t.pos.y + 1 + Math.random() * top * 0.6, t.pos.z), spread: 5, color: '#ffcf6b', color2: '#ff3d00', intensity: 3.5, size: 0.14, life: 1.6, speed: 9, gravity: 2, drag: 0.8 });
+      if (Math.random() < fireK) sparks.emit({ count: 4, pos: new THREE.Vector3(t.pos.x, t.pos.y + 1 + Math.random() * top * 0.6, t.pos.z), spread: 5, color: '#ffcf6b', color2: '#ff3d00', intensity: 3.5, size: 0.14, life: 1.6, speed: 9, gravity: 2, drag: 0.8 });
 
       // Loose things are swept round and up; standing walls near the foot are torn free.
       if (ctx.frameNo % 6 === 0) ctx.smash(t.pos, 4.2, 9);
@@ -310,14 +419,40 @@ export class Tornado implements Spell {
         const dist = Math.hypot(dx, dz);
         if (dist > 5 + m.radius) continue;
         const f = (1 - dist / (5 + m.radius)) * k;
-        m.damage(34 * f * dt + 6 * dt, 'fire');
+        m.damage((34 * f * dt + 6 * dt) * (0.5 + 0.5 * fireK), 'fire');
         const ix = dist > 0.01 ? dx / dist : 0, iz = dist > 0.01 ? dz / dist : 0;
         m.push(new THREE.Vector3((-iz * 20 - ix * 14) * f * dt, 26 * f * dt, (ix * 20 - iz * 14) * f * dt));
       }
       const pd = Math.hypot(ctx.player.pos.x - t.pos.x, ctx.player.pos.z - t.pos.z);
-      if (pd < 2.6) ctx.player.hurt(14 * dt, t.pos);
+      if (pd < 2.6 && k > 0.3) ctx.player.hurt(14 * dt, t.pos);
       ctx.addShake(dt * 1.0 * k, t.pos, 75);
-      if (t.t >= LIFE) this.end(t);
+      if (t.t >= LIFE + GATHER) this.end(t);
+    }
+  }
+
+  /** The stroke that brings it down: lightning through the circles, a flash, and the funnel starts to drop. */
+  private strike(ctx: SpellContext, t: Twister) {
+    t.struck = true;
+    t.group.visible = true;
+    t.flash = 1.6;
+    t.wind = ctx.sfx.tornadoLoop(t.pos);
+    t.fire = ctx.sfx.fireLoop(t.pos, 0);
+    const top = new THREE.Vector3(t.pos.x + (Math.random() - 0.5) * 6, t.pos.y + VIS_H * 0.95, t.pos.z + (Math.random() - 0.5) * 6);
+    const foot = new THREE.Vector3(t.pos.x, t.pos.y + 0.2, t.pos.z);
+    // Two strokes down the same path, the second a breath after the first.
+    ctx.bolts.add(top, foot, { width: 0.5, jag: 0.09, branches: 3, life: 0.12, color: '#cfe0ff', intensity: 2.6 });
+    ctx.bolts.add(top, foot, { width: 0.32, jag: 0.11, branches: 2, life: 0.3, color: '#e8f0ff', intensity: 2.2 });
+    ctx.post.flashColor(0.2, 0.23, 0.3);
+    ctx.addShake(0.75, t.pos, 80);
+    ctx.flash.color.set('#bcd0ff');
+    ctx.flash.position.set(t.pos.x, t.pos.y + 9, t.pos.z);
+    ctx.flash.intensity = 60;
+    ctx.flash.distance = 80;
+    ctx.fx.sparks.emit({ count: 90, pos: foot, spread: 1.2, color: '#ffffff', color2: '#9cc4ff', intensity: 3.5, size: 0.14, life: 0.9, speed: 16, gravity: 6, drag: 1.2 });
+    const n = 22;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      ctx.vol.emit({ pos: new THREE.Vector3(t.pos.x + Math.cos(a) * 1.5, t.pos.y + 0.8, t.pos.z + Math.sin(a) * 1.5), vel: new THREE.Vector3(Math.cos(a) * 13, 1.5, Math.sin(a) * 13), size: 1.5, grow: 1.2, life: 1.3, heat: 0, drag: 2.4, fadeAt: 0.3, color: '#9a8f80' });
     }
   }
 
@@ -325,6 +460,8 @@ export class Tornado implements Spell {
     t.active = false;
     t.group.visible = false;
     t.rune.visible = false;
+    t.cloud.visible = false;
+    for (const c of t.circles) c.visible = false;
     t.wind?.stop(0.8);
     t.fire?.stop(0.8);
     t.wind = t.fire = null;

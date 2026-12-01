@@ -29,12 +29,26 @@ export interface PlayOptions {
   offset?: number;
   /** Stop after this long, with a short fade. */
   duration?: number;
+  /** High-pass cutoff in Hz. */
+  highpass?: number;
+  /** A resonant band: [centre Hz, Q]. Turns wind into a howl. */
+  band?: [number, number];
+  /** Low-shelf lift in dB under 125 Hz (weight). */
+  bass?: number;
+  /** Level over time: [seconds, level 0..1] points, eased between. Replaces the flat level. */
+  shape?: [number, number][];
+  /** Pitch glides down to rate / bend[0] over bend[1] seconds. */
+  bend?: [number, number];
+  /** Plays it backwards, so that it swells and ends `reverse` seconds after it starts. */
+  reverse?: number;
 }
 
 export interface LoopHandle {
   setGain(g: number, time?: number): void;
   setRate(r: number, time?: number): void;
   setPos(p: THREE.Vector3): void;
+  /** Layered loops: a named part's level, 0..1 (the fire in a whirlwind). */
+  set?(part: string, v: number, time?: number): void;
   stop(fade?: number): void;
   readonly alive: boolean;
 }
@@ -49,7 +63,7 @@ const DEAD_LOOP: LoopHandle = { setGain() {}, setRate() {}, setPos() {}, stop() 
  * custom file in a slot replaces everything that event plays; a slot volume scales it.
  */
 export const SLOT_METHODS: Record<string, string> = {
-  'fireball.cast': 'fireLaunch', 'fireball.impact': 'explosion',
+  'fireball.cast': 'fireLaunch', 'fireball.impact': 'fireBurst',
   'meteor.charge': 'meteorCall', 'meteor.cast': 'meteorFall', 'meteor.impact': 'meteorImpact',
   'singularity.cast': 'singularityHum', 'singularity.impact': 'singularityCollapse',
   'tornado.cast': 'tornadoLoop',
@@ -65,6 +79,12 @@ export const LOOP_SLOTS = ['singularity.cast', 'tornado.cast', 'vortex.charge', 
 export class Sfx {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  /** Between the master and the limiter: a gap of silence before a great blast, and the muffled ears after it. */
+  private duck: GainNode | null = null;
+  private muffle: BiquadFilterNode | null = null;
+  private post: AudioNode | null = null;
+  private reversed = new Map<AudioBuffer, AudioBuffer>();
+  private clickBuf: AudioBuffer | null = null;
   private dry: GainNode | null = null;
   private wet: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
@@ -133,7 +153,17 @@ export class Sfx {
     limiter.ratio.value = 14;
     limiter.attack.value = 0.002;
     limiter.release.value = 0.18;
-    this.master.connect(limiter).connect(ctx.destination);
+    this.duck = ctx.createGain();
+    this.muffle = ctx.createBiquadFilter();
+    this.muffle.type = 'lowpass';
+    this.muffle.frequency.value = 20000;
+    this.muffle.Q.value = 0.5;
+    this.master.connect(this.duck).connect(this.muffle).connect(limiter).connect(ctx.destination);
+    this.post = limiter;
+    // A 40 ms click of noise: one grain of crackle.
+    this.clickBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.04), ctx.sampleRate);
+    const cd = this.clickBuf.getChannelData(0);
+    for (let i = 0; i < cd.length; i++) cd[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.006));
     // A meter after the limiter: the tests read it to prove sound really comes out.
     this.meter = ctx.createAnalyser();
     this.meter.fftSize = 512;
@@ -181,7 +211,15 @@ export class Sfx {
       const res = await fetch(`${this.base}audio/manifest.json`);
       if (!res.ok) return;
       const json = (await res.json()) as { files: Record<string, ManifestEntry> };
-      this.manifest = json.files ?? {};
+      this.manifest = { ...(json.files ?? {}) };
+      // Recordings that may not be passed on as files are not in the repository: a build
+      // that has them lists them here (scripts/assets/sonniss.mjs). Without, plainer sound.
+      try {
+        const extra = await fetch(`${this.base}audio/sonniss.json`);
+        if (extra.ok && (extra.headers.get('content-type') ?? '').includes('json')) Object.assign(this.manifest, ((await extra.json()) as { files: Record<string, ManifestEntry> }).files ?? {});
+      } catch {
+        /* none */
+      }
       for (const name of Object.keys(this.manifest)) {
         const stem = name.replace(/_\d+$/, '');
         if (!this.variants.has(stem)) this.variants.set(stem, []);
@@ -384,23 +422,31 @@ export class Sfx {
     if (own === null) return true;
     // A custom file plays whole, as recorded: no pitch change, no trimming, no muffling.
     if (own) o = { pos: o.pos, reverb: o.reverb, gain: 0.85, rate: 1, rateVar: 0 };
-    const buf = own ?? this.pick(name);
+    let buf = own ?? this.pick(name);
     if (!buf) return false;
     if (this.voices >= MAX_VOICES) return true;
     const t = ctx.currentTime + (o.delay ?? 0);
     const src = ctx.createBufferSource();
+    const rate = (o.rate ?? 1) * (1 + (Math.random() * 2 - 1) * (o.rateVar ?? 0.06));
+    if (o.reverse) {
+      buf = this.backwards(buf);
+      // Start late enough into the reversed take that its end (the recording's attack) lands on time.
+      o = { ...o, offset: Math.max(0, buf.duration - o.reverse * rate) };
+    }
     src.buffer = buf;
-    src.playbackRate.value = (o.rate ?? 1) * (1 + (Math.random() * 2 - 1) * (o.rateVar ?? 0.06));
+    src.playbackRate.value = rate;
+    if (o.bend) {
+      src.playbackRate.setValueAtTime(rate, t);
+      src.playbackRate.exponentialRampToValueAtTime(rate / o.bend[0], t + o.bend[1]);
+    }
     const g = ctx.createGain();
     const level = (o.gain ?? 1) * (own ? 1 : 0.88 + Math.random() * 0.24) * this.volumeNow();
     g.gain.value = level;
-    let node: AudioNode = src;
-    if (o.lowpass) {
-      const f = ctx.createBiquadFilter();
-      f.type = 'lowpass';
-      f.frequency.value = o.lowpass;
-      node = node.connect(f);
+    if (o.shape) {
+      g.gain.setValueAtTime(Math.max(1e-4, o.shape[0][1] * level), t);
+      for (let i = 1; i < o.shape.length; i++) g.gain.exponentialRampToValueAtTime(Math.max(1e-4, o.shape[i][1] * level), t + o.shape[i][0]);
     }
+    let node: AudioNode = this.filtered(src, o);
     node = node.connect(g);
     if (o.pos) node = node.connect(this.panner(o.pos));
     node.connect(this.dry);
@@ -424,12 +470,91 @@ export class Sfx {
       }
     };
     src.start(t, Math.min(o.offset ?? 0, Math.max(0, buf.duration - 0.1)));
+    if (o.shape) src.stop(t + o.shape[o.shape.length - 1][0] + 0.05);
     if (o.duration) {
       g.gain.setValueAtTime(level, t + o.duration);
       g.gain.linearRampToValueAtTime(0, t + o.duration + 0.15);
       src.stop(t + o.duration + 0.2);
     }
     return true;
+  }
+
+  /** The filters a play or loop asked for, in a row after `node`. */
+  private filtered(node: AudioNode, o: PlayOptions): AudioNode {
+    const ctx = this.ctx!;
+    const add = (type: BiquadFilterType, f: number, q = 0.5, gain = 0) => {
+      const b = ctx.createBiquadFilter();
+      b.type = type;
+      b.frequency.value = f;
+      b.Q.value = q;
+      b.gain.value = gain;
+      node = node.connect(b);
+    };
+    if (o.lowpass) add('lowpass', o.lowpass, 0.7);
+    if (o.highpass) add('highpass', o.highpass);
+    if (o.band) add('bandpass', o.band[0], o.band[1]);
+    if (o.bass) add('lowshelf', 125, 0.5, o.bass);
+    return node;
+  }
+
+  private backwards(buf: AudioBuffer): AudioBuffer {
+    let r = this.reversed.get(buf);
+    if (!r) {
+      r = this.ctx!.createBuffer(buf.numberOfChannels, buf.length, buf.sampleRate);
+      for (let c = 0; c < buf.numberOfChannels; c++) r.getChannelData(c).set(Float32Array.from(buf.getChannelData(c)).reverse());
+      this.reversed.set(buf, r);
+    }
+    return r;
+  }
+
+  /** True when a recording (by its stem) is loaded. */
+  private has(name: string) {
+    return this.buffers.has(name);
+  }
+
+  /** `seconds` of silence over everything, then sound comes back at once: the held breath before a great blast. */
+  private gap(seconds: number) {
+    if (!this.ctx || !this.duck || (this.slot && this.custom.has(this.slot))) return;
+    const t = this.ctx.currentTime;
+    const g = this.duck.gain;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(1, t);
+    g.linearRampToValueAtTime(0, t + 0.006);
+    g.setValueAtTime(0, t + seconds - 0.004);
+    g.linearRampToValueAtTime(1, t + seconds);
+  }
+
+  /** Ears stunned: everything is muffled to `hz` after `delay`, held, then clears over `back` seconds. */
+  private deafen(hz: number, delay: number, hold: number, back: number) {
+    if (!this.ctx || !this.muffle || (this.slot && this.custom.has(this.slot))) return;
+    const now = this.ctx.currentTime;
+    // A negative delay means the ears are muffled already (a singularity was open): stay down.
+    const t = delay < 0 ? now - 0.3 : now + delay;
+    const f = this.muffle.frequency;
+    f.cancelScheduledValues(now);
+    f.setValueAtTime(Math.max(300, Math.min(20000, f.value)), now);
+    if (delay >= 0) f.setValueAtTime(20000, t + 0.08);
+    f.exponentialRampToValueAtTime(Math.max(300, hz), t + 0.4);
+    f.setValueAtTime(Math.max(300, hz), t + 0.4 + hold);
+    f.exponentialRampToValueAtTime(20000, t + 0.4 + hold + back);
+  }
+
+  /** Eases the muffle toward `hz` (20000 = open): held while a singularity is open. */
+  private muffleTo(hz: number, time = 0.3) {
+    if (!this.ctx || !this.muffle) return;
+    const f = this.muffle.frequency;
+    f.cancelScheduledValues(this.ctx.currentTime);
+    f.setTargetAtTime(hz, this.ctx.currentTime, time);
+  }
+
+  /** Puts the master chain back as it was (R, respawn). */
+  calm() {
+    if (!this.ctx || !this.duck || !this.muffle) return;
+    const t = this.ctx.currentTime;
+    this.duck.gain.cancelScheduledValues(t);
+    this.duck.gain.setTargetAtTime(1, t, 0.02);
+    this.muffle.frequency.cancelScheduledValues(t);
+    this.muffle.frequency.setTargetAtTime(20000, t, 0.1);
   }
 
   private lastStop: ((fade?: number) => void) | null = null;
@@ -461,7 +586,7 @@ export class Sfx {
     out.gain.value = 0;
     out.gain.setTargetAtTime((o.gain ?? 1) * vol, ctx.currentTime, 0.15);
     let pan: PannerNode | null = null;
-    let node: AudioNode = out;
+    let node: AudioNode = own ? out : this.filtered(out, o);
     if (o.pos) node = node.connect((pan = this.panner(o.pos)));
     node.connect(this.dry);
     if ((o.reverb ?? 0.15) > 0) {
@@ -558,11 +683,11 @@ export class Sfx {
 
   // ------------------------------------------------------------------ synthesized stand-ins
 
-  private noise(dur: number, filter: BiquadFilterType, f0: number, f1: number, gain: number, q = 1, attack = 0.005) {
+  private noise(dur: number, filter: BiquadFilterType, f0: number, f1: number, gain: number, q = 1, attack = 0.005, delay = 0) {
     if (!this.ctx || !this.dry || !this.noiseBuf) return;
     if (this.slot && this.custom.has(this.slot)) return;
     gain *= this.volumeNow();
-    const t = this.ctx.currentTime;
+    const t = this.ctx.currentTime + delay;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuf;
     src.loop = true;
@@ -579,6 +704,130 @@ export class Sfx {
     if (this.wet) g.connect(this.wet);
     src.start(t, Math.random());
     src.stop(t + dur + 0.05);
+  }
+
+  /** A spray of crackle: `count` grains of noise scattered over `span` seconds, thickest at the start. */
+  private grains(count: number, span: number, gain: number, delay = 0, lo = 900, hi = 3200) {
+    const ctx = this.ctx;
+    if (!ctx || !this.dry || !this.clickBuf || ctx.state !== 'running') return;
+    if (this.slot && this.custom.has(this.slot)) return;
+    gain *= this.volumeNow();
+    for (let i = 0; i < count; i++) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.clickBuf;
+      src.playbackRate.value = 0.4 + Math.random() * 1.1;
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.value = lo + Math.random() * (hi - lo);
+      f.Q.value = 1.5;
+      const g = ctx.createGain();
+      g.gain.value = gain * (0.3 + 0.7 * Math.random());
+      src.connect(f).connect(g).connect(this.dry);
+      src.start(ctx.currentTime + delay + span * Math.pow(Math.random(), 1.5));
+    }
+  }
+
+  /**
+   * Oscillators through one low-pass, as a held sound: a drone under a spell. `rise` > 0
+   * sweeps it up over that many seconds (pitch by `cents`, filter to `toHz`, level from
+   * near nothing) and then cuts it; without, it holds until stopped.
+   */
+  private drone(voices: [OscillatorType, number, number][], lowpass: number, gain: number, rise = 0, cents = 0, toHz = lowpass): { setGain(g: number, time?: number): void; setDetune(c: number, time?: number): void; stop(fade?: number): void } {
+    const none = { setGain() {}, setDetune() {}, stop() {} };
+    const ctx = this.ctx;
+    if (!ctx || !this.dry || ctx.state !== 'running') return none;
+    if (this.slot && this.custom.has(this.slot)) return none;
+    gain *= this.volumeNow();
+    const t = ctx.currentTime;
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = lowpass;
+    f.Q.value = 1.6;
+    const out = ctx.createGain();
+    const oscs = voices.map(([type, hz, level]) => {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.value = hz;
+      const g = ctx.createGain();
+      g.gain.value = level;
+      o.connect(g).connect(f);
+      o.start(t);
+      return o;
+    });
+    f.connect(out).connect(this.dry);
+    if (this.wet) {
+      const send = ctx.createGain();
+      send.gain.value = 0.25;
+      out.connect(send).connect(this.wet);
+    }
+    let done = false;
+    const stop = (fade = 0.3) => {
+      if (done) return;
+      done = true;
+      const now = ctx.currentTime;
+      out.gain.cancelScheduledValues(now);
+      out.gain.setTargetAtTime(0, now, Math.max(0.004, fade / 3));
+      for (const o of oscs) o.stop(now + fade + 0.1);
+    };
+    if (rise > 0) {
+      // Slow at first, then steep: the last third carries most of the climb.
+      const steps = 24;
+      const curve = (pow: number, a: number, b: number) => Float32Array.from({ length: steps }, (_, i) => a + (b - a) * Math.pow(i / (steps - 1), pow));
+      out.gain.setValueCurveAtTime(curve(1.8, gain * 0.06, gain), t, rise);
+      f.frequency.setValueCurveAtTime(curve(2, lowpass, toHz), t, rise);
+      for (const o of oscs) o.detune.setValueCurveAtTime(curve(1.6, 0, cents), t, rise);
+      out.gain.setTargetAtTime(0, t + rise + 0.01, 0.012);
+      for (const o of oscs) o.stop(t + rise + 0.2);
+      done = true;
+    } else {
+      out.gain.value = 0;
+      out.gain.setTargetAtTime(gain, t, 0.2);
+    }
+    return {
+      setGain: (g, time = 0.1) => !done && out.gain.setTargetAtTime(g * gain, ctx.currentTime, time),
+      setDetune: (c, time = 0.1) => {
+        if (!done) for (const o of oscs) o.detune.setTargetAtTime(c, ctx.currentTime, time);
+      },
+      stop,
+    };
+  }
+
+  /** How near a place is to the ears, 0 (far) to 1 (right here). */
+  private near(pos?: THREE.Vector3 | null) {
+    return Math.min(1, this.dist(pos) * 2.4);
+  }
+
+  /** Several loops and drones moved and stopped as one. `parts` are layers whose level is set by name. */
+  private layers(loops: LoopHandle[], gains: number[], rates: number[], drones: { setGain(g: number, time?: number): void; setDetune(c: number, time?: number): void; stop(fade?: number): void }[], parts: Record<string, [LoopHandle, number][]> = {}, onStop?: () => void): LoopHandle {
+    let alive = true;
+    return {
+      get alive() {
+        return alive;
+      },
+      setGain: (g, t) => {
+        loops.forEach((l, i) => l.setGain(gains[i] * g, t));
+        for (const d of drones) d.setGain(g, t);
+      },
+      setRate: (r, t) => {
+        loops.forEach((l, i) => l.setRate(rates[i] * r, t));
+        for (const d of drones) d.setDetune(1200 * Math.log2(Math.max(0.05, r)), t);
+      },
+      setPos: (p) => {
+        for (const l of loops) l.setPos(p);
+        for (const list of Object.values(parts)) for (const [l] of list) l.setPos(p);
+      },
+      set: (part, v, t) => {
+        for (const [l, g] of parts[part] ?? []) l.setGain(g * v, t);
+      },
+      stop: (f) => {
+        if (!alive) return;
+        alive = false;
+        for (const l of loops) l.stop(f);
+        for (const list of Object.values(parts)) for (const [l] of list) l.stop(f);
+        for (const d of drones) d.stop(f);
+        onStop?.();
+      },
+    };
   }
 
   /** A sine sweep: used for sub-bass weight under impacts, which small samples lack. */
@@ -638,10 +887,31 @@ export class Sfx {
   }
 
   fireLaunch(pos?: THREE.Vector3 | null) {
+    const d = this.dist(pos);
+    // A burst of fire rushing away, a hiss that falls in pitch behind it, and a thump under both.
+    if (this.play('sn_swoosh', { pos, gain: 1.1, rate: 1.05, reverb: 0.3, shape: [[0, 1], [0.8, 0.25], [1.7, 0.001]] })) {
+      this.noise(0.65, 'bandpass', 1900, 260, 0.3 * d, 0.9, 0.03);
+      this.tone('sine', 95, 42, 0.5, 0.3 * d);
+      return;
+    }
     const ok = this.play('fire_whoosh', { pos, gain: 0.9, reverb: 0.3 });
     this.play('magic_whoosh', { pos, gain: 0.4, rate: 0.8 });
-    this.tone('sine', 90, 50, 0.35, 0.18 * this.dist(pos));
+    this.tone('sine', 90, 50, 0.35, 0.18 * d);
     if (!ok) this.noise(0.45, 'bandpass', 400, 1500, 0.3, 0.8, 0.03);
+  }
+
+  /** A fireball bursting: the body of a blast, a ball of fire taking, and crackle falling after it. */
+  fireBurst(pos?: THREE.Vector3 | null) {
+    if (!this.has('sn_boom')) return this.explosion(pos, 1);
+    const d = this.dist(pos);
+    this.play('sn_boom', { pos, gain: 0.8, rate: 1.15, reverb: 0.45, bass: 6, shape: [[0, 1], [0.8, 0.3], [2.2, 0.001]] });
+    this.play('sn_fireball', { pos, gain: 0.8, rate: 1.1, reverb: 0.3, shape: [[0, 1], [1, 0.3], [3, 0.001]] });
+    this.play('sn_slam', { pos, gain: 0.8, rate: 0.65, reverb: 0.3, bass: 6 });
+    this.play('debris_rattle', { pos, gain: 0.4, delay: 0.3 + Math.random() * 0.15, reverb: 0.3 });
+    this.noise(0.09, 'highpass', 900, 900, 0.5 * d, 0.5, 0.002);
+    this.noise(1.6, 'lowpass', 2600, 160, 0.3 * d, 0.6, 0.004);
+    this.tone('sine', 82, 30, 0.9, 0.7 * d);
+    this.grains(20, 1.6, 0.3 * d, 0.1);
   }
 
   /** A burning thing in flight (fireball, tornado): a roar with crackle on top. */
@@ -677,47 +947,292 @@ export class Sfx {
 
   // ------------------------------------------------------------------ the big spells
 
-  /** Rune circles forming in the sky: a rising drone and three chimes. */
-  meteorCall(pos: THREE.Vector3) {
-    // Two voices a fifth apart, then three bells rising as the circles open.
-    this.play('choir_drone', { pos, gain: 0.9, reverb: 0.8, rate: 1, rateVar: 0, duration: 2.4 });
-    this.play('choir_drone_2', { pos, gain: 0.8, reverb: 0.8, rate: 1.5, rateVar: 0, duration: 2.4 });
-    this.play('suction', { pos, gain: 0.6, reverb: 0.5, rate: 1.9 });
-    for (let i = 0; i < 4; i++) this.play('rune_chime_3', { pos, gain: 0.6, delay: 0.05 + i * 0.22, rate: 0.7 + i * 0.17, rateVar: 0.01, reverb: 0.7 });
-    this.tone('sine', 55, 110, 1.7, 0.2 * this.dist(pos));
+  /** One circle writing itself in the sky: a swish of air that sweeps up and settles, with a glint on it. */
+  private swish(i: number, delay: number, gain: number) {
+    const k = 1 + 0.14 * i;
+    const len = 0.55 + 0.05 * i;
+    this.noise(len, 'bandpass', 520 * k, 3600 * k, gain * (0.5 + 0.12 * i), 1.3, len * 0.5, delay);
+    this.noise(len * 0.9, 'highpass', 6200, 6200, gain * 0.12, 0.5, len * 0.5, delay + 0.04);
+    this.tone('sine', 50 + 4 * i, 76 + 6 * i, len * 1.2, gain * 0.2, delay);
   }
 
-  meteorFall(pos: THREE.Vector3) {
-    this.play('meteor_whoosh', { pos, gain: 1, reverb: 0.4, rate: 1.6 });
-    this.play('meteor_whistle', { pos, gain: 0.5, rate: 2.2, reverb: 0.4 });
-    this.play('fire_whoosh', { pos, gain: 0.7, rate: 0.55 });
+  /**
+   * Rune circles forming in the sky. Over `seconds` a low drone climbs an octave and opens
+   * up, the ground starts to shake, a pulse beats faster and faster, and each circle is
+   * written with a swish and a bell. It is cut dead when the meteor starts to fall.
+   */
+  meteorCall(pos: THREE.Vector3, seconds = 1.55) {
+    const d = this.dist(pos);
+    this.drone([['sawtooth', 41.2, 0.5], ['sawtooth', 41.6, 0.5], ['square', 82.3, 0.2], ['sine', 41.2, 0.9]], 95, 0.34 * d, seconds, 1200, 2400);
+    this.drone([['sawtooth', 110, 0.5], ['sawtooth', 110.8, 0.5], ['sawtooth', 165.2, 0.3]], 320, 0.11 * d, seconds, 2400, 3600);
+    this.drone([['sine', 523, 0.6], ['sine', 784, 0.3]], 9000, 0.03 * d, seconds, 3000, 9000);
+    this.noise(seconds, 'lowpass', 200, 4800, 0.22 * d, 0.7, seconds * 0.92);
+    this.play('sn_quake', { pos, gain: 1.5, lowpass: 240, reverb: 0.2, rateVar: 0, shape: [[0, 0.04], [seconds, 1], [seconds + 0.45, 1], [seconds + 0.55, 0.001]] });
+    // The pulse: slow, then a drum roll.
+    for (let t = 0.25, n = 0; t < seconds && n < 14; n++) {
+      const c = t / seconds;
+      this.tone('sine', 78, 38, 0.16, (0.12 + 0.6 * c) * d, t);
+      t += Math.max(0.07, 0.42 - 0.4 * c);
+    }
+    for (let i = 0; i < 4; i++) {
+      this.swish(i, 0.02 + i * 0.22, 0.5 * d);
+      this.play('rune_chime_3', { pos, gain: 0.45, delay: 0.05 + i * 0.22, rate: 0.7 + i * 0.17, rateVar: 0.01, reverb: 0.7 });
+    }
+    if (!this.has('sn_quake')) this.play('choir_drone', { pos, gain: 0.7, reverb: 0.8, rate: 1, rateVar: 0, duration: seconds + 0.6 });
   }
 
+  /** The fall: a whistle dropping out of the sky, louder all the way down. */
+  meteorFall(pos: THREE.Vector3, seconds = 0.5) {
+    const d = this.dist(pos);
+    const ctx = this.ctx;
+    if (ctx && this.dry && ctx.state === 'running' && !(this.slot && this.custom.has(this.slot))) {
+      const t = ctx.currentTime;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.1 * d * this.volumeNow(), t);
+      g.gain.linearRampToValueAtTime(0.34 * d * this.volumeNow(), t + seconds);
+      g.gain.linearRampToValueAtTime(0, t + seconds + 0.015);
+      for (const [type, mul, level] of [['sine', 1, 1], ['triangle', 0.5, 0.5]] as const) {
+        const o = ctx.createOscillator();
+        o.type = type;
+        o.frequency.setValueAtTime(5200 * mul, t);
+        o.frequency.exponentialRampToValueAtTime(230 * mul, t + seconds);
+        const og = ctx.createGain();
+        og.gain.value = level;
+        o.connect(og).connect(g);
+        o.start(t);
+        o.stop(t + seconds + 0.05);
+      }
+      g.connect(this.dry);
+      if (this.wet) g.connect(this.wet);
+    }
+    this.noise(seconds, 'bandpass', 3000, 7500, 0.25 * d, 0.8, seconds * 0.9);
+    this.play('meteor_whoosh', { pos, gain: 0.8, reverb: 0.4, rate: 1.6 });
+    this.play('fire_whoosh', { pos, gain: 0.6, rate: 0.55 });
+  }
+
+  /**
+   * The meteor lands. A beat of dead silence, then the blast in layers (crack, body,
+   * weight, a long tail and rolls coming back from the hills) with ears muffled for a few
+   * seconds, and at last what it broke coming down.
+   */
   meteorImpact(pos: THREE.Vector3) {
-    this.explosion(pos, 2);
-    this.play('rock_impact', { pos, gain: 1.2, rate: 0.8, reverb: 0.6 });
-    this.play('stone_crumble', { pos, gain: 0.8, delay: 0.35, rate: 0.8, reverb: 0.5 });
-    this.tone('sine', 46, 22, 2.2, 0.8 * this.dist(pos), 0.02);
+    if (!this.has('sn_boom')) {
+      this.explosion(pos, 2);
+      this.play('rock_impact', { pos, gain: 1.2, rate: 0.8, reverb: 0.6 });
+      this.play('stone_crumble', { pos, gain: 0.8, delay: 0.35, rate: 0.8, reverb: 0.5 });
+      this.tone('sine', 46, 22, 2.2, 0.8 * this.dist(pos), 0.02);
+      return;
+    }
+    const d = this.dist(pos), n = this.near(pos);
+    const at = 0.13;
+    this.gap(at);
+    this.deafen(20000 * Math.pow(0.12, Math.min(1, n * 1.1)), at, 0.8, 3.6);
+    const rv = { rateVar: 0.02 };
+    this.play('sn_boom', { pos, ...rv, delay: at, gain: 1.25, rate: 0.8, reverb: 0.5, bass: 9 });
+    this.play('sn_deep', { pos, ...rv, delay: at, gain: 1.2, rate: 0.66, reverb: 0.3, bass: 9 });
+    this.play('sn_dark', { pos, ...rv, delay: at, gain: 1.0, rate: 0.7, bass: 9 });
+    this.play('sn_slam', { pos, ...rv, delay: at, gain: 1.0, rate: 0.5, reverb: 0.3, bass: 9 });
+    this.play('sn_quake', { pos, ...rv, delay: at, gain: 1.3, rate: 0.85, lowpass: 260, shape: [[0, 1], [2, 0.8], [5, 0.4], [9, 0.06], [11.5, 0.001]] });
+    this.play('sn_fireball', { pos, ...rv, delay: at + 0.05, gain: 0.5, reverb: 0.2, shape: [[0, 1], [1.5, 0.4], [5, 0.07], [9.5, 0.002]] });
+    this.play('sn_tail', { pos, ...rv, delay: at + 0.06, gain: 0.6, rate: 0.78, reverb: 0.3, bass: 6, shape: [[0, 1], [2, 0.8], [5, 0.4], [9, 0.1], [12.5, 0.003]] });
+    // It comes back from the hills, lower each time.
+    this.play('sn_far', { pos, delay: at + 0.9, gain: 0.5, rate: 0.9, lowpass: 1500, reverb: 0.5, shape: [[0, 1], [3, 0.5], [6.5, 0.02]] });
+    this.play('sn_deep', { pos, delay: at + 1.15, gain: 0.8, rate: 0.5, reverb: 0.4, bass: 6 });
+    this.play('sn_boom', { pos, delay: at + 2.2, gain: 0.6, rate: 0.55, lowpass: 900, reverb: 0.5 });
+    this.play('sn_dark', { pos, delay: at + 3.3, gain: 0.5, rate: 0.55, lowpass: 600, reverb: 0.5 });
+    // The crack at the front of it, the roar, and the weight below what a recording holds.
+    this.noise(0.11, 'highpass', 1200, 1200, 0.9 * d, 0.5, 0.002, at);
+    this.noise(0.17, 'highpass', 700, 700, 0.55 * d, 0.5, 0.002, at + 0.045);
+    this.noise(3.6, 'lowpass', 4200, 170, 0.45 * d, 0.6, 0.004, at);
+    this.tone('sine', 86, 30, 5, 1.0 * d, at);
+    this.tone('sine', 52, 24, 6.5, 0.8 * d, at + 0.01);
+    this.tone('triangle', 140, 48, 0.36, 0.7 * d, at);
+    this.grains(40, 8, 0.2 * n, at + 0.5, 2200, 6500);
+    // What broke comes down.
+    this.play('sn_bricks', { pos, delay: at + 0.42, gain: 0.8, reverb: 0.3 });
+    this.play('sn_rubble', { pos, delay: at + 0.7, gain: 0.9, rate: 0.9, reverb: 0.3 });
+    this.play('sn_dust', { pos, delay: at + 1.7, gain: 0.8, reverb: 0.25 });
+    this.play('sn_rubble', { pos, delay: at + 2.3, gain: 0.5, rate: 0.75, reverb: 0.35 });
+    // Ears ringing, when it was close.
+    const ctx = this.ctx;
+    if (ctx && this.post && n > 0.3 && !(this.slot && this.custom.has(this.slot))) {
+      const g = ctx.createGain();
+      const t = ctx.currentTime + at;
+      g.gain.setValueAtTime(1e-4, t);
+      g.gain.exponentialRampToValueAtTime(0.016 * n * n * this.volume * (this.muted ? 0 : 1) + 1e-4, t + 0.4);
+      g.gain.exponentialRampToValueAtTime(1e-4, t + 5.5);
+      for (const hz of [5900, 6035]) {
+        const o = ctx.createOscillator();
+        o.frequency.value = hz;
+        o.connect(g);
+        o.start(t);
+        o.stop(t + 5.6);
+      }
+      g.connect(this.post);
+    }
   }
 
-  /** Black hole: a sub-bass hum that climbs while it feeds. Returns the loop to move and stop. */
+  /**
+   * Black hole. It opens with a breath drawn in and a blow, then holds: two low tones
+   * beating against each other, wind howling through narrow gaps, timber and stone under
+   * strain, the ground shaking. Everything else is heard as if under water while it is
+   * open. `setRate` below 1 lets the whole of it sag in pitch; `setGain` swells it.
+   */
   singularityHum(pos: THREE.Vector3): LoopHandle {
-    this.play('suction', { pos, gain: 0.9, reverb: 0.4 });
-    this.play('magic_whoosh_3', { pos, gain: 0.5, rate: 0.6, reverb: 0.5 });
-    return this.loop('drone_low', { pos, gain: 1.3, rate: 0.7, reverb: 0.4 });
+    if (!this.has('sn_wind')) {
+      this.play('suction', { pos, gain: 0.9, reverb: 0.4 });
+      this.play('magic_whoosh_3', { pos, gain: 0.5, rate: 0.6, reverb: 0.5 });
+      return this.loop('drone_low', { pos, gain: 1.3, rate: 0.7, reverb: 0.4 });
+    }
+    const d = this.dist(pos), n = this.near(pos);
+    // Opening: two blows played backwards so that they swell into the moment it tears open.
+    this.play('sn_slam', { pos, reverse: 0.3, rate: 0.8, gain: 0.8, rateVar: 0 });
+    this.play('sn_deep', { pos, reverse: 0.3, rate: 0.6, gain: 0.7, rateVar: 0 });
+    this.noise(0.55, 'bandpass', 5000, 140, 0.4 * d, 1.5, 0.04);
+    this.play('sn_dark', { pos, delay: 0.3, gain: 1.1, rate: 0.55, bass: 8, shape: [[0, 1], [1.5, 0.3], [3.5, 0.001]] });
+    this.play('sn_slam', { pos, delay: 0.3, gain: 1.1, rate: 0.4, bass: 8, reverb: 0.4 });
+    this.play('sn_deep', { pos, delay: 0.3, gain: 0.8, rate: 0.5, bend: [1.8, 2.5], bass: 8, shape: [[0, 1], [1.2, 0.3], [2.8, 0.001]] });
+    this.tone('sine', 70, 28, 1.1, 0.8 * d, 0.3);
+    const specs: [string, PlayOptions][] = [
+      ['drone_low', { gain: 0.9, rate: 0.7, reverb: 0.4 }],
+      // Howls: wind through three narrow gaps, low; and one thin wail above them.
+      ['sn_wind', { gain: 7, rate: 0.4, band: [110, 14], reverb: 0.7 }],
+      ['sn_wind', { gain: 6, rate: 0.4, band: [156, 15], reverb: 0.7 }],
+      ['sn_wind', { gain: 5, rate: 0.4, band: [233, 16], reverb: 0.7 }],
+      ['sn_wind', { gain: 3.5, rate: 0.4, band: [660, 22], reverb: 0.9 }],
+      ['sn_stress', { gain: 0.5, rate: 0.8, reverb: 0.3 }],
+      ['sn_quake', { gain: 0.9, rate: 0.55, lowpass: 220, reverb: 0.2 }],
+      ['sn_grind', { gain: 0.35, rate: 0.5, reverb: 0.3 }],
+    ];
+    const loops = specs.map(([name, o]) => this.loop(name, { pos, ...o }));
+    const drone = this.drone([['sine', 31, 1], ['sine', 31.7, 1], ['sawtooth', 62.3, 0.4], ['sawtooth', 93.4, 0.25], ['sawtooth', 43.8, 0.3]], 140, 0.3 * d);
+    this.muffleTo(20000 * Math.pow(0.1, Math.min(1, n * 0.9)), 0.5);
+    return this.layers(loops, specs.map(([, o]) => o.gain ?? 1), specs.map(([, o]) => o.rate ?? 1), [drone], {}, () => this.muffleTo(20000, 0.15));
   }
 
+  /** The beat of the open hole: something huge struck, far down. Faster as it closes. */
+  singularityPulse(pos: THREE.Vector3, level = 1) {
+    this.inSlot('singularity.cast', () => {
+      if (!this.play('sn_slam', { pos, gain: 0.8 * level, rate: 0.3, lowpass: 260, bass: 6, rateVar: 0.03 })) this.tone('sine', 60, 30, 0.45, 0.3 * level * this.dist(pos));
+    });
+  }
+
+  /** It starts to close: three blasts played backwards, swelling to end `seconds` later, where it bursts. */
+  singularityShut(pos: THREE.Vector3, seconds = 0.4) {
+    this.inSlot('singularity.impact', () => {
+      this.play('sn_deep', { pos, reverse: seconds, rate: 0.7, gain: 1.2, rateVar: 0 });
+      this.play('sn_boom', { pos, reverse: seconds, rate: 0.6, gain: 0.9, rateVar: 0 });
+      this.play('sn_tail', { pos, reverse: seconds, rate: 0.8, gain: 0.8, rateVar: 0 });
+      this.noise(seconds, 'highpass', 2500, 8500, 0.3 * this.dist(pos), 0.5, seconds * 0.95);
+    });
+  }
+
+  /**
+   * It bursts: silence for an instant, then every blast pitched far down and sliding lower
+   * still, a howl that falls away for seven seconds, and two rushes of air going out past
+   * the ears.
+   */
   singularityCollapse(pos: THREE.Vector3) {
-    this.play('suction_2', { pos, gain: 0.9, rate: 2.2, reverb: 0.3 });
-    this.play('thump_deep', { pos, gain: 1.3, rate: 0.7, delay: 0.3, reverb: 0.6 });
-    this.play('explosion_sub', { pos, gain: 1.2, rate: 0.7, delay: 0.3, reverb: 0.4 });
-    this.play('explosion', { pos, gain: 0.7, rate: 0.7, delay: 0.32, reverb: 0.6 });
-    this.tone('sine', 150, 24, 0.9, 0.8 * this.dist(pos), 0.28);
+    if (!this.has('sn_boom')) {
+      this.play('suction_2', { pos, gain: 0.9, rate: 2.2, reverb: 0.3 });
+      this.play('thump_deep', { pos, gain: 1.3, rate: 0.7, delay: 0.3, reverb: 0.6 });
+      this.play('explosion_sub', { pos, gain: 1.2, rate: 0.7, delay: 0.3, reverb: 0.4 });
+      this.play('explosion', { pos, gain: 0.7, rate: 0.7, delay: 0.32, reverb: 0.6 });
+      this.tone('sine', 150, 24, 0.9, 0.8 * this.dist(pos), 0.28);
+      return;
+    }
+    const d = this.dist(pos);
+    const at = 0.15;
+    this.gap(at);
+    // Ears open again slowly: the first of it is heard through a wall.
+    this.deafen(1500, -1, 0.5, 3.2);
+    const rv = { rateVar: 0.02 };
+    this.play('sn_boom', { pos, ...rv, delay: at, gain: 1.2, rate: 0.55, bend: [2.2, 3.5], bass: 9, reverb: 0.5, shape: [[0, 1], [1.5, 0.5], [4, 0.1], [7, 0.002]] });
+    this.play('sn_deep', { pos, ...rv, delay: at, gain: 1.2, rate: 0.45, bend: [1.8, 4], bass: 9, reverb: 0.4, shape: [[0, 1], [2, 0.5], [5, 0.1], [8, 0.002]] });
+    this.play('sn_dark', { pos, ...rv, delay: at, gain: 1.0, rate: 0.5, bass: 9, shape: [[0, 1], [1.5, 0.4], [4, 0.05], [7, 0.001]] });
+    this.play('sn_slam', { pos, ...rv, delay: at, gain: 1.1, rate: 0.35, bass: 9, reverb: 0.4 });
+    this.play('sn_tail', { pos, ...rv, delay: at + 0.05, gain: 0.7, rate: 0.6, bend: [2, 6], reverb: 0.4, shape: [[0, 1], [2, 0.7], [5, 0.2], [9, 0.003]] });
+    this.play('sn_quake', { pos, ...rv, delay: at, gain: 1.2, rate: 0.7, lowpass: 240, shape: [[0, 1], [2, 0.6], [5, 0.15], [8.5, 0.002]] });
+    this.play('sn_fireball', { pos, ...rv, delay: at, gain: 0.5, rate: 0.4, shape: [[0, 1], [2, 0.4], [6, 0.002]] });
+    this.play('sn_stress', { pos, ...rv, delay: at + 0.1, gain: 1.0, rate: 0.3, bend: [1.6, 6], shape: [[0, 1], [3, 0.5], [7.5, 0.002]] });
+    this.play('sn_deep', { pos, delay: at + 0.95, gain: 0.7, rate: 0.33, lowpass: 500, reverb: 0.4 });
+    this.play('sn_boom', { pos, delay: at + 2, gain: 0.6, rate: 0.3, lowpass: 400, reverb: 0.5 });
+    this.play('sn_far', { pos, delay: at + 0.9, gain: 0.5, rate: 0.7, lowpass: 1200, reverb: 0.5, shape: [[0, 1], [3, 0.4], [6.5, 0.01]] });
+    // The howl that is left, falling away.
+    for (const [hz, g] of [[311, 6], [440, 6], [622, 5], [880, 4]]) {
+      this.play('sn_wind', { pos, delay: at, gain: g, rate: 0.5, rateVar: 0.03, band: [hz, 20], bend: [2.6, 6.8], reverb: 0.9, offset: Math.random() * 4, shape: [[0, 0.02], [0.05, 1], [3, 0.8], [6.8, 0.001]] });
+    }
+    this.noise(3.2, 'lowpass', 3200, 80, 0.5 * d, 0.6, 0.004, at);
+    this.noise(1.15, 'bandpass', 300, 5200, 0.5 * d, 1.6, 0.03, at);
+    this.noise(1.15, 'bandpass', 340, 5600, 0.35 * d, 1.6, 0.03, at + 0.06);
+    this.noise(0.16, 'lowpass', 2400, 2400, 0.7 * d, 0.5, 0.002, at);
+    this.tone('sine', 30, 22, 5, 0.9 * d, at);
+    this.tone('sine', 32.6, 24, 5, 0.9 * d, at);
+    this.tone('sine', 150, 24, 1.6, 0.8 * d, at);
   }
 
+  /** One stroke of lightning with the thunder right on top of it: a whirlwind is called down. */
+  private thunderStrike(pos: THREE.Vector3) {
+    const d = this.dist(pos);
+    for (const [at, len, hz, g] of [[0, 0.07, 2200, 1.0], [0.035, 0.1, 1200, 0.75], [0.09, 0.2, 500, 0.65]]) this.noise(len, 'highpass', hz, hz, g * d, 0.5, 0.002, at);
+    this.grains(16, 0.18, 0.5 * d);
+    const rv = { rateVar: 0.03 };
+    this.play('sn_boom', { pos, ...rv, gain: 1.1, rate: 1.2, bass: 8, reverb: 0.5 });
+    this.play('sn_slam', { pos, ...rv, gain: 1.0, rate: 0.7, bass: 8, reverb: 0.4 });
+    this.play('sn_deep', { pos, ...rv, gain: 1.1, rate: 0.5, bass: 8, shape: [[0, 1], [2, 0.5], [6, 0.01]] });
+    this.play('sn_dark', { pos, ...rv, delay: 0.02, gain: 0.8, rate: 0.8, shape: [[0, 1], [1.5, 0.3], [4, 0.001]] });
+    this.play('sn_tail', { pos, ...rv, delay: 0.1, gain: 0.55, rate: 0.7, reverb: 0.5, shape: [[0, 1], [2, 0.6], [6, 0.1], [11, 0.002]] });
+    this.play('sn_far', { pos, delay: 0.25, gain: 0.8, rate: 0.8, reverb: 0.6, shape: [[0, 1], [3, 0.5], [6.5, 0.01]] });
+    this.play('sn_deep', { pos, delay: 0.6, gain: 0.55, rate: 0.6, lowpass: 700, reverb: 0.5 });
+    this.tone('sine', 30, 22, 4, 0.8 * d);
+    this.tone('sine', 32.6, 24, 4, 0.8 * d);
+    this.tone('sine', 110, 30, 1.4, 0.8 * d, 0.3);
+  }
+
+  /** Three circles written in the air before a whirlwind comes down. */
+  tornadoCall(pos: THREE.Vector3) {
+    this.inSlot('tornado.cast', () => {
+      const d = this.dist(pos);
+      for (let i = 0; i < 3; i++) this.swish(1 + 2 * i, i * 0.12, 0.45 * d);
+      this.noise(0.6, 'bandpass', 300, 2600, 0.3 * d, 1.2, 0.5);
+      this.play('sn_deep', { pos, reverse: 0.6, rate: 0.7, gain: 0.8, rateVar: 0 });
+    });
+  }
+
+  /** Thunder inside the cloud over a whirlwind, some way off. */
+  tornadoThunder(pos: THREE.Vector3, level = 1) {
+    this.inSlot('tornado.cast', () => {
+      if (!this.play('sn_far', { pos, gain: 0.6 * level, rate: 0.75 + 0.4 * Math.random(), lowpass: 900, reverb: 0.6, shape: [[0, 1], [1.5, 0.5], [5, 0.01]] })) this.noise(2.2, 'lowpass', 220, 60, 0.3 * level * this.dist(pos), 0.7, 0.05);
+    });
+  }
+
+  /**
+   * A whirlwind: a stroke of lightning, then hard gusts, wind in swells, the ground
+   * shaking and a whistle through it. The part named `fire` (set 0..1) is the fire it has
+   * drawn up: a rumble of flame and waves of it rushing past.
+   */
   tornadoLoop(pos: THREE.Vector3): LoopHandle {
-    this.play('fire_whoosh', { pos, gain: 0.8, rate: 0.7 });
-    return this.loop('wind_howl_loop', { pos, gain: 1.1, reverb: 0.3 });
+    if (!this.has('sn_gusts')) {
+      this.play('fire_whoosh', { pos, gain: 0.8, rate: 0.7 });
+      return this.loop('wind_howl_loop', { pos, gain: 1.1, reverb: 0.3 });
+    }
+    this.thunderStrike(pos);
+    const specs: [string, PlayOptions][] = [
+      ['sn_gusts', { gain: 1.5, rate: 0.7, reverb: 0.3 }],
+      ['sn_wind', { gain: 1.0, rate: 0.55, reverb: 0.3 }],
+      ['sn_quake', { gain: 0.9, rate: 0.7, lowpass: 200, reverb: 0.2 }],
+      ['sn_whistle', { gain: 6, band: [392, 13], reverb: 0.9 }],
+      ['sn_whistle', { gain: 5, band: [587, 14], reverb: 0.9 }],
+      ['sn_grind', { gain: 0.3, rate: 0.9, reverb: 0.3 }],
+    ];
+    const loops = specs.map(([name, o]) => this.loop(name, { pos, ...o }));
+    const fire: [LoopHandle, number][] = [
+      [this.loop('sn_firetex', { pos, gain: 0, rate: 0.8, reverb: 0.3 }), 0.8],
+      [this.loop('sn_firetex', { pos, gain: 0, rate: 0.35, lowpass: 300, reverb: 0.2 }), 0.6],
+      [this.loop('sn_firewind', { pos, gain: 0, reverb: 0.3 }), 0.7],
+    ];
+    const floor = this.drone([['sine', 33, 1], ['sine', 35.2, 1]], 120, 0.22 * this.dist(pos));
+    return this.layers(loops, specs.map(([, o]) => o.gain ?? 1), specs.map(([, o]) => o.rate ?? 1), [floor], { fire });
   }
 
   // ------------------------------------------------------------------ the newest four

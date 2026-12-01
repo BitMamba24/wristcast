@@ -282,7 +282,9 @@ export class PostFX {
    */
   setGrade(g: Grade, focus: { u: number; v: number; strength: number } | null) {
     const u = this.grade.uniforms;
-    u.uTint.value.set(g.tint[0] * g.exposure, g.tint[1] * g.exposure, g.tint[2] * g.exposure);
+    const lit = 1 - 0.94 * this.dark;
+    // In the dark what is left is violet, not grey.
+    u.uTint.value.set(g.tint[0] * g.exposure * lit, g.tint[1] * g.exposure * lit * (1 - 0.25 * this.dark), g.tint[2] * g.exposure * (lit + 0.05 * this.dark));
     u.uSat.value = g.saturation;
     u.uHaze.value = this.fancy ? g.haze : 0;
     const k = focus ? focus.strength : 0;
@@ -291,6 +293,11 @@ export class PostFX {
     if (focus) this.moodAt.set(focus.u, focus.v);
   }
   private moodBlur = 0;
+  private dark = 0;
+  /** Puts the light out for a moment (0..1): the frame a singularity closes on. Comes back by itself in about a quarter of a second. */
+  blackout(amount: number) {
+    this.dark = Math.max(this.dark, Math.min(1, amount));
+  }
   private moodAt = new THREE.Vector2(0.5, 0.5);
 
   private impactAmount = 0;
@@ -328,10 +335,12 @@ export class PostFX {
     this.aberration = 0;
     this.punchAmount = 0;
     this.flash.set(0, 0, 0);
+    this.dark = 0;
   }
 
   render(dt: number, time: number) {
     this.aberration = Math.max(0, this.aberration - dt * 2.5);
+    this.dark = Math.max(0, this.dark - dt * 4.5);
     this.flash.multiplyScalar(Math.max(0, 1 - dt * 7));
     this.punchAmount = Math.max(0, this.punchAmount - dt * 2.2);
     const u = this.grade.uniforms;
