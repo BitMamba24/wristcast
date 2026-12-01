@@ -1071,9 +1071,12 @@ export class Game implements SpellContext {
       a.ground.set(a.eye.x + (a.dir.x / flat) * 45, 0, a.eye.z + (a.dir.z / flat) * 45);
     } else a.ground.set(a.point.x, 0, a.point.z);
     a.ground.y = this.groundHeight(a.ground.x, a.ground.z);
-    this.staff.orbWorld(a.origin);
-    // Bare-hand spells leave the hands: the palm, or the space between two palms.
-    if (this.bare > 0.5 && this.palms.length) {
+    // A staff spell leaves the orb. Right after a bare-hand spell the staff is still coming
+    // up from below the view: the cast leaves from where the orb will be.
+    this.staff.orbRaised(a.origin);
+    // Bare-hand spells leave the hands: the palm, or the space between two palms. (The
+    // hands of the spell before, still sinking away, are not this spell's.)
+    if (bareHands(this.spell) && this.bare > 0.5 && this.palms.length) {
       a.origin.set(0, 0, 0);
       for (const p of this.palms) a.origin.add(p);
       a.origin.multiplyScalar(1 / this.palms.length);
