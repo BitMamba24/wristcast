@@ -754,11 +754,15 @@ export class Sfx {
       o.start(t);
       return o;
     });
-    f.connect(out).connect(this.dry);
+    // The cut at the end of a rise has a gain of its own. On `out` it would sit beside the
+    // curve, and the browser moves a curve that starts in the past (a slow frame) to now:
+    // the cut then lands inside the curve and the browser throws.
+    const end = ctx.createGain();
+    f.connect(out).connect(end).connect(this.dry);
     if (this.wet) {
       const send = ctx.createGain();
       send.gain.value = 0.25;
-      out.connect(send).connect(this.wet);
+      end.connect(send).connect(this.wet);
     }
     let done = false;
     const stop = (fade = 0.3) => {
@@ -776,7 +780,7 @@ export class Sfx {
       out.gain.setValueCurveAtTime(curve(1.8, gain * 0.06, gain), t, rise);
       f.frequency.setValueCurveAtTime(curve(2, lowpass, toHz), t, rise);
       for (const o of oscs) o.detune.setValueCurveAtTime(curve(1.6, 0, cents), t, rise);
-      out.gain.setTargetAtTime(0, t + rise + 0.01, 0.012);
+      end.gain.setTargetAtTime(0, t + rise + 0.01, 0.012);
       for (const o of oscs) o.stop(t + rise + 0.2);
       done = true;
     } else {

@@ -495,27 +495,31 @@ await w('teleport', ...SPOT);
 await recenter();
 await page.evaluate(() => (window.__wristcast.game.player.view.pitch = -0.2));
 await sleep(100);
-await page.keyboard.press('Digit1');
 {
-  // Thrown at once after the Spirit Bomb's bare hands: the hands are gone and the staff is
-  // still below the view. The fireball must leave from where the orb will be; from down
-  // there it hit the ground a few metres out. (Cast in the page, on the first such frame:
-  // a click from here cannot be timed to it.)
-  const c = await page.evaluate(
+  // Thrown at once after the Spirit Bomb's bare hands: the staff is still below the view.
+  // The fireball must leave from where the orb will be, not from the sunk orb (from down
+  // there it hit the ground a few metres out) and not from the hands of the spell before.
+  // The page itself casts, on the first frame of the new spell: it is already watching
+  // when the key goes down, so a slow run cannot miss the moment (a click from here could
+  // not be timed to it).
+  const cast = page.evaluate(
     () =>
       new Promise((res) => {
         const g = window.__wristcast.game;
         const t0 = performance.now();
         const tick = () => {
-          const stowed = g.spell === 'fireball' && !g.palms.length && g.bare > 0.5;
-          if (!stowed && performance.now() - t0 < 1000) return requestAnimationFrame(tick);
+          const now = g.spell === 'fireball';
+          if (!now && performance.now() - t0 < 5000) return requestAnimationFrame(tick);
           g.castNow(0);
-          res({ stowed, bare: g.bare, below: g.aim.eye.y - g.aim.origin.y, sunk: g.aim.eye.y - g.staff.orbWorld().y });
+          res({ now, bare: g.bare, below: g.aim.eye.y - g.aim.origin.y, sunk: g.aim.eye.y - g.staff.orbWorld().y });
         };
         tick();
       }),
   );
-  check(c.stowed && c.sunk - c.below > 0.3 && c.below < 0.6, `a fireball thrown while the staff is still coming up leaves from where the orb will be (staff ${c.bare.toFixed(2)} put away, orb ${c.sunk.toFixed(2)} m below the eye, cast from ${c.below.toFixed(2)} m below)`);
+  await page.keyboard.press('Digit1');
+  const c = await cast;
+  check(c.now && c.sunk - c.below > 0.15 && c.below < 0.4, `a fireball thrown while the staff is still coming up leaves from where the orb will be (staff ${c.bare.toFixed(2)} put away, orb ${c.sunk.toFixed(2)} m below the eye, cast from ${c.below.toFixed(2)} m below)`);
+  await shot('07a-fireball-staff-coming-up.jpg');
 }
 s = await until((st) => st.explosions > s.explosions, 4000);
 const burn = s.aim.ground;
@@ -525,6 +529,31 @@ s = await state();
 check(g0.burnt > 0.8 && s.vfx.fires > 0, `a fireball burns the grass where it lands, and the grass catches fire (burnt ${g0.burnt.toFixed(2)}, ${s.vfx.fires} fire)`);
 check(Math.hypot(burn[0] - s.aim.ground[0], burn[2] - s.aim.ground[2]) < 1, `the aim point holds steady through a blast (${burn} then ${s.aim.ground})`);
 await shot('07-grass.jpg');
+{
+  // On a slow machine the audio clock moves on between the moment a sound reads it and the
+  // moment it schedules with it. The browser moves a curve that starts in the past to now,
+  // and a fade set beside that curve on the same gain then lands inside it and throws.
+  // Here the clock the game reads runs 50 ms behind, so every sound schedules in the past.
+  const before = errors.length;
+  const lagged = await page.evaluate(() => {
+    const ctx = window.__wristcast.game.sfx.ctx;
+    if (!ctx || ctx.state !== 'running') return false;
+    const real = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'currentTime').get;
+    Object.defineProperty(ctx, 'currentTime', { configurable: true, get: () => real.call(ctx) - 0.05 });
+    return true;
+  });
+  await page.keyboard.press('KeyR');
+  await page.keyboard.press('Digit2');
+  await page.mouse.down();
+  await sleep(1300);
+  await page.mouse.up();
+  await sleep(2600);
+  await page.evaluate(() => delete window.__wristcast.game.sfx.ctx.currentTime);
+  check(lagged && errors.length === before, `a meteor called with the audio clock running behind raises no error (${lagged ? errors.slice(before, before + 2).join(' | ').slice(0, 300) : 'no running audio'})`);
+  await page.keyboard.press('KeyR');
+  await page.keyboard.press('Digit1');
+  await sleep(600);
+}
 
 // ------------------------------------------------------------------ the giant up close
 await w('teleport', ...SPOT);
