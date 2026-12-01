@@ -22,8 +22,8 @@ const GATHER = 0.6;
 const CLOUD = 85;
 /** The circles in the air: height as a share of the column. */
 const RING_H = [0.15, 0.33, 0.54];
-const TEAL = new THREE.Color(0.4, 0.95, 1.1);
-const WHITE = new THREE.Color(1.25, 1.35, 1.5);
+const TEAL = new THREE.Color(0.3, 0.72, 0.85);
+const WHITE = new THREE.Color(0.85, 0.92, 1.05);
 
 /** Radius of the visible funnel at height y (m). */
 export function funnelRadius(y: number) {
@@ -102,27 +102,39 @@ const CORE_FRAG = /* glsl */ `
     gl_FragColor = vec4(col * alpha, alpha);
   }`;
 
-// The deck of cloud over it: arms of slate winding in toward the middle, lit from below by
-// the fire and from within by lightning.
+// The lid of cloud over the whirlwind. Drawn as a pinwheel: the quad is unrolled into
+// (turns, distance) and sliced into curved blades, each blade a flat tone picked by a hash,
+// with their edges frayed by noise. The middle is solid, the rim breaks up into separate
+// rags. Fire below warms the middle; lightning lights the palest blades.
 const CLOUD_FRAG = /* glsl */ `
   uniform float uTime, uOn, uFire, uFlash, uGrown; varying vec2 vUv;
   ${NOISE}
   void main() {
-    vec2 p = (vUv - 0.5) * 2.0;
-    float r = length(p);
-    if (r > 1.0) discard;
-    float a = atan(p.y, p.x) - uTime * 0.32 + r * 5.2;
-    vec2 cs = vec2(cos(a), sin(a));
-    float m = n(cs * 1.6 + r * 5.0) * 0.5 + n(cs * 3.5 + 3.0 + r * 11.0 - uTime * 0.1) * 0.3 + n(p * 13.0 + uTime * 0.05) * 0.2;
-    // Thick in the middle, torn at the rim; it spreads as it gathers.
-    float cover = smoothstep(0.0, 0.1, m + (uGrown * 1.05 - r) * 1.6 - 0.45);
-    vec3 col = mix(vec3(0.1, 0.12, 0.2), vec3(0.24, 0.28, 0.4), smoothstep(0.38, 0.43, m));
-    col = mix(col, vec3(0.48, 0.52, 0.62), smoothstep(0.6, 0.65, m));
-    col += vec3(1.2, 0.42, 0.08) * uFire * (1.0 - smoothstep(0.0, 0.5, r)) * (0.3 + 0.7 * m);
-    col += vec3(0.8, 0.9, 1.4) * uFlash * smoothstep(0.4, 0.75, m) * (1.0 - r) * 1.4;
-    float alpha = cover * (1.0 - smoothstep(0.82, 1.0, r)) * uOn;
-    if (alpha < 0.01) discard;
-    gl_FragColor = vec4(col, alpha * 0.96);
+    vec2 p = vUv * 2.0 - 1.0;
+    float d = length(p);
+    if (d >= 1.0) discard;
+    const float BLADES = 7.0;
+    float fray = n(p * 6.0 + vec2(uTime * 0.07, 0.0));
+    // Each blade trails back as it goes out, and the wheel turns slowly.
+    float turns = atan(p.y, p.x) / 6.2831853 + sqrt(d) * 0.9 - uTime * 0.045;
+    float lane = turns * BLADES + (fray - 0.5) * 0.9;
+    float id = floor(lane);
+    float across = abs(fract(lane) - 0.5) * 2.0;          // 0 down the middle of a blade, 1 at its edge
+    float pick = h(vec2(mod(id, BLADES), 3.7));
+    // Flat tones only: a dark, a middle and a pale slate.
+    vec3 col = pick < 0.4 ? vec3(0.11, 0.13, 0.21) : pick < 0.78 ? vec3(0.25, 0.29, 0.4) : vec3(0.47, 0.51, 0.6);
+    col *= across > 0.82 ? 0.8 : 1.0;                      // a darker seam between blades
+    // How far the lid has spread, and the rags at its rim.
+    float reach = mix(0.25, 0.97, uGrown);
+    float rag = n(vec2(lane * 1.7, d * 9.0 - uTime * 0.2));
+    float solid = step(d + (rag - 0.5) * 0.34 * smoothstep(0.3, 1.0, d / reach), reach);
+    if (solid < 0.5) discard;
+    // It comes and goes as a screen of dots thinning out, not as a fade: it stays solid.
+    if (uOn < 0.999 && h(floor(gl_FragCoord.xy)) > uOn) discard;
+    float core = 1.0 - smoothstep(0.05, 0.45, d);
+    col += vec3(1.15, 0.4, 0.08) * uFire * core * (0.4 + 0.6 * fray);
+    col += vec3(0.4, 0.46, 0.7) * uFlash * step(0.78, pick) * (1.0 - d);
+    gl_FragColor = vec4(col, 1.0);
   }`;
 
 interface Twister {
@@ -204,7 +216,7 @@ export class Tornado implements Spell {
       return m;
     });
     const cloud = new THREE.Mesh(quad, new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
+      side: THREE.DoubleSide, fog: false,
       uniforms: { uTime: { value: 0 }, uOn: { value: 0 }, uFire: { value: 0 }, uFlash: { value: 0 }, uGrown: { value: 0 } },
       vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
       fragmentShader: CLOUD_FRAG,
@@ -320,7 +332,7 @@ export class Tornado implements Spell {
         c.scale.setScalar((funnelRadius(h) * 1.5 + 2.5) * (1 + 0.7 * gone));
         u.uReveal.value = t.struck ? 1 : THREE.MathUtils.clamp((t.t - i * 0.12) / 0.34, 0, 1);
         u.uSpin.value = t.t * (i % 2 ? -1.2 : 0.9 + 0.3 * i);
-        u.uFade.value = t.struck ? 1.5 * (1 - gone) * (1 - gone) : 0.8;
+        u.uFade.value = t.struck ? (1 - gone) * (1 - gone) : 0.7;
         (u.uColor.value as THREE.Color).copy(t.struck ? WHITE : TEAL);
         c.visible = u.uFade.value > 0.003;
       });
@@ -419,7 +431,7 @@ export class Tornado implements Spell {
         const dist = Math.hypot(dx, dz);
         if (dist > 5 + m.radius) continue;
         const f = (1 - dist / (5 + m.radius)) * k;
-        m.damage((34 * f * dt + 6 * dt) * (0.5 + 0.5 * fireK), 'fire');
+        m.damage(34 * f * dt + 6 * dt, 'fire');
         const ix = dist > 0.01 ? dx / dist : 0, iz = dist > 0.01 ? dz / dist : 0;
         m.push(new THREE.Vector3((-iz * 20 - ix * 14) * f * dt, 26 * f * dt, (ix * 20 - iz * 14) * f * dt));
       }
@@ -434,7 +446,7 @@ export class Tornado implements Spell {
   private strike(ctx: SpellContext, t: Twister) {
     t.struck = true;
     t.group.visible = true;
-    t.flash = 1.6;
+    t.flash = 0.9;
     t.wind = ctx.sfx.tornadoLoop(t.pos);
     t.fire = ctx.sfx.fireLoop(t.pos, 0);
     const top = new THREE.Vector3(t.pos.x + (Math.random() - 0.5) * 6, t.pos.y + VIS_H * 0.95, t.pos.z + (Math.random() - 0.5) * 6);

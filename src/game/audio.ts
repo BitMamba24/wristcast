@@ -55,7 +55,7 @@ export interface LoopHandle {
 
 const VOLUME_KEY = 'wristcast.volume';
 const MUTE_KEY = 'wristcast.muted';
-const MAX_VOICES = 36;
+const MAX_VOICES = 56;
 const DEAD_LOOP: LoopHandle = { setGain() {}, setRate() {}, setPos() {}, stop() {}, alive: false };
 
 /**
@@ -963,15 +963,15 @@ export class Sfx {
    */
   meteorCall(pos: THREE.Vector3, seconds = 1.55) {
     const d = this.dist(pos);
-    this.drone([['sawtooth', 41.2, 0.5], ['sawtooth', 41.6, 0.5], ['square', 82.3, 0.2], ['sine', 41.2, 0.9]], 95, 0.34 * d, seconds, 1200, 2400);
-    this.drone([['sawtooth', 110, 0.5], ['sawtooth', 110.8, 0.5], ['sawtooth', 165.2, 0.3]], 320, 0.11 * d, seconds, 2400, 3600);
-    this.drone([['sine', 523, 0.6], ['sine', 784, 0.3]], 9000, 0.03 * d, seconds, 3000, 9000);
+    this.drone([['sawtooth', 43.65, 0.5], ['sawtooth', 44.1, 0.5], ['square', 87.3, 0.18], ['sine', 43.65, 0.9]], 100, 0.34 * d, seconds, 1200, 2400);
+    this.drone([['sawtooth', 98, 0.5], ['sawtooth', 98.9, 0.5], ['sawtooth', 146.8, 0.3]], 300, 0.11 * d, seconds, 2400, 3400);
+    this.drone([['sine', 494, 0.6], ['sine', 740, 0.3]], 9000, 0.03 * d, seconds, 3000, 9000);
     this.noise(seconds, 'lowpass', 200, 4800, 0.22 * d, 0.7, seconds * 0.92);
     this.play('sn_quake', { pos, gain: 1.5, lowpass: 240, reverb: 0.2, rateVar: 0, shape: [[0, 0.04], [seconds, 1], [seconds + 0.45, 1], [seconds + 0.55, 0.001]] });
     // The pulse: slow, then a drum roll.
     for (let t = 0.25, n = 0; t < seconds && n < 14; n++) {
       const c = t / seconds;
-      this.tone('sine', 78, 38, 0.16, (0.12 + 0.6 * c) * d, t);
+      this.tone('sine', 72, 36, 0.17, (0.12 + 0.6 * c) * d, t);
       t += Math.max(0.07, 0.42 - 0.4 * c);
     }
     for (let i = 0; i < 4; i++) {
@@ -994,8 +994,8 @@ export class Sfx {
       for (const [type, mul, level] of [['sine', 1, 1], ['triangle', 0.5, 0.5]] as const) {
         const o = ctx.createOscillator();
         o.type = type;
-        o.frequency.setValueAtTime(5200 * mul, t);
-        o.frequency.exponentialRampToValueAtTime(230 * mul, t + seconds);
+        o.frequency.setValueAtTime(4700 * mul, t);
+        o.frequency.exponentialRampToValueAtTime(260 * mul, t + seconds);
         const og = ctx.createGain();
         og.gain.value = level;
         o.connect(og).connect(g);
@@ -1061,7 +1061,7 @@ export class Sfx {
       g.gain.setValueAtTime(1e-4, t);
       g.gain.exponentialRampToValueAtTime(0.016 * n * n * this.volume * (this.muted ? 0 : 1) + 1e-4, t + 0.4);
       g.gain.exponentialRampToValueAtTime(1e-4, t + 5.5);
-      for (const hz of [5900, 6035]) {
+      for (const hz of [6400, 6530]) {
         const o = ctx.createOscillator();
         o.frequency.value = hz;
         o.connect(g);
@@ -1096,16 +1096,16 @@ export class Sfx {
     const specs: [string, PlayOptions][] = [
       ['drone_low', { gain: 0.9, rate: 0.7, reverb: 0.4 }],
       // Howls: wind through three narrow gaps, low; and one thin wail above them.
-      ['sn_wind', { gain: 7, rate: 0.4, band: [110, 14], reverb: 0.7 }],
-      ['sn_wind', { gain: 6, rate: 0.4, band: [156, 15], reverb: 0.7 }],
-      ['sn_wind', { gain: 5, rate: 0.4, band: [233, 16], reverb: 0.7 }],
-      ['sn_wind', { gain: 3.5, rate: 0.4, band: [660, 22], reverb: 0.9 }],
+      ['sn_wind', { gain: 7, rate: 0.4, band: [98, 14], reverb: 0.7 }],
+      ['sn_wind', { gain: 6, rate: 0.4, band: [147, 15], reverb: 0.7 }],
+      ['sn_wind', { gain: 5, rate: 0.4, band: [220, 16], reverb: 0.7 }],
+      ['sn_wind', { gain: 3.5, rate: 0.4, band: [587, 22], reverb: 0.9 }],
       ['sn_stress', { gain: 0.5, rate: 0.8, reverb: 0.3 }],
       ['sn_quake', { gain: 0.9, rate: 0.55, lowpass: 220, reverb: 0.2 }],
       ['sn_grind', { gain: 0.35, rate: 0.5, reverb: 0.3 }],
     ];
     const loops = specs.map(([name, o]) => this.loop(name, { pos, ...o }));
-    const drone = this.drone([['sine', 31, 1], ['sine', 31.7, 1], ['sawtooth', 62.3, 0.4], ['sawtooth', 93.4, 0.25], ['sawtooth', 43.8, 0.3]], 140, 0.3 * d);
+    const drone = this.drone([['sine', 29.1, 1], ['sine', 29.9, 1], ['sawtooth', 58.3, 0.4], ['sawtooth', 87.3, 0.25]], 130, 0.3 * d);
     this.muffleTo(20000 * Math.pow(0.1, Math.min(1, n * 0.9)), 0.5);
     return this.layers(loops, specs.map(([, o]) => o.gain ?? 1), specs.map(([, o]) => o.rate ?? 1), [drone], {}, () => this.muffleTo(20000, 0.15));
   }
@@ -1159,15 +1159,15 @@ export class Sfx {
     this.play('sn_boom', { pos, delay: at + 2, gain: 0.6, rate: 0.3, lowpass: 400, reverb: 0.5 });
     this.play('sn_far', { pos, delay: at + 0.9, gain: 0.5, rate: 0.7, lowpass: 1200, reverb: 0.5, shape: [[0, 1], [3, 0.4], [6.5, 0.01]] });
     // The howl that is left, falling away.
-    for (const [hz, g] of [[311, 6], [440, 6], [622, 5], [880, 4]]) {
+    for (const [hz, g] of [[294, 6], [392, 6], [587, 5], [784, 4]]) {
       this.play('sn_wind', { pos, delay: at, gain: g, rate: 0.5, rateVar: 0.03, band: [hz, 20], bend: [2.6, 6.8], reverb: 0.9, offset: Math.random() * 4, shape: [[0, 0.02], [0.05, 1], [3, 0.8], [6.8, 0.001]] });
     }
     this.noise(3.2, 'lowpass', 3200, 80, 0.5 * d, 0.6, 0.004, at);
     this.noise(1.15, 'bandpass', 300, 5200, 0.5 * d, 1.6, 0.03, at);
     this.noise(1.15, 'bandpass', 340, 5600, 0.35 * d, 1.6, 0.03, at + 0.06);
     this.noise(0.16, 'lowpass', 2400, 2400, 0.7 * d, 0.5, 0.002, at);
-    this.tone('sine', 30, 22, 5, 0.9 * d, at);
-    this.tone('sine', 32.6, 24, 5, 0.9 * d, at);
+    this.tone('sine', 29.1, 21, 5, 0.9 * d, at);
+    this.tone('sine', 31.4, 23, 5, 0.9 * d, at);
     this.tone('sine', 150, 24, 1.6, 0.8 * d, at);
   }
 
@@ -1184,8 +1184,8 @@ export class Sfx {
     this.play('sn_tail', { pos, ...rv, delay: 0.1, gain: 0.55, rate: 0.7, reverb: 0.5, shape: [[0, 1], [2, 0.6], [6, 0.1], [11, 0.002]] });
     this.play('sn_far', { pos, delay: 0.25, gain: 0.8, rate: 0.8, reverb: 0.6, shape: [[0, 1], [3, 0.5], [6.5, 0.01]] });
     this.play('sn_deep', { pos, delay: 0.6, gain: 0.55, rate: 0.6, lowpass: 700, reverb: 0.5 });
-    this.tone('sine', 30, 22, 4, 0.8 * d);
-    this.tone('sine', 32.6, 24, 4, 0.8 * d);
+    this.tone('sine', 36.7, 25, 4, 0.8 * d);
+    this.tone('sine', 38.9, 27, 4, 0.8 * d);
     this.tone('sine', 110, 30, 1.4, 0.8 * d, 0.3);
   }
 
@@ -1221,8 +1221,8 @@ export class Sfx {
       ['sn_gusts', { gain: 1.5, rate: 0.7, reverb: 0.3 }],
       ['sn_wind', { gain: 1.0, rate: 0.55, reverb: 0.3 }],
       ['sn_quake', { gain: 0.9, rate: 0.7, lowpass: 200, reverb: 0.2 }],
-      ['sn_whistle', { gain: 6, band: [392, 13], reverb: 0.9 }],
-      ['sn_whistle', { gain: 5, band: [587, 14], reverb: 0.9 }],
+      ['sn_whistle', { gain: 6, band: [349, 13], reverb: 0.9 }],
+      ['sn_whistle', { gain: 5, band: [523, 14], reverb: 0.9 }],
       ['sn_grind', { gain: 0.3, rate: 0.9, reverb: 0.3 }],
     ];
     const loops = specs.map(([name, o]) => this.loop(name, { pos, ...o }));
@@ -1231,7 +1231,7 @@ export class Sfx {
       [this.loop('sn_firetex', { pos, gain: 0, rate: 0.35, lowpass: 300, reverb: 0.2 }), 0.6],
       [this.loop('sn_firewind', { pos, gain: 0, reverb: 0.3 }), 0.7],
     ];
-    const floor = this.drone([['sine', 33, 1], ['sine', 35.2, 1]], 120, 0.22 * this.dist(pos));
+    const floor = this.drone([['sine', 36.7, 1], ['sine', 38.9, 1]], 120, 0.22 * this.dist(pos));
     return this.layers(loops, specs.map(([, o]) => o.gain ?? 1), specs.map(([, o]) => o.rate ?? 1), [floor], { fire });
   }
 

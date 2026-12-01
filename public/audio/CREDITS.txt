@@ -1,4 +1,4 @@
-Sound effect credits for public/audio. Every source in the first list is CC0 1.0 (public domain dedication); no attribution is required, it is given anyway. The files under "Owner-made sounds" at the end are not CC0: they belong to the game owner.
+Sound effect credits for public/audio. Every source in the first list is CC0 1.0 (public domain dedication); no attribution is required, it is given anyway. The files under "Owner-made sounds" at the end are not CC0: they belong to the game owner. The Sonniss recordings named before them are not CC0 either, and are not in the repository.
 Format: output file | original title | author | source URL | licence | processing
 Freesound items were taken from the public 'hq' preview MP3 on the sound's own page (no login); Kenney items from the pack zip on the asset page.
 

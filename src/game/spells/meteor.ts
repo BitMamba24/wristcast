@@ -12,7 +12,7 @@ const CALL = 1.55;
 const FALL = 0.5;
 const SLOTS = 3;
 /** Radius of the ball of fire (m), before the charge bonus. */
-const VISUAL = 14;
+const VISUAL = 13;
 /** Distance of each sky circle from the target along the fall path, and its radius. */
 const RINGS: [number, number][] = [[41, 6], [30, 13.5], [20, 8], [11, 11]];
 /** The circles are written in orange and burn pale as the call completes. */

@@ -21,6 +21,9 @@ const HOVER = 4.8;
 /** The core hangs this much higher than it used to; reach checks grow by the same. */
 const LIFT = HOVER - 3.4;
 
+// The disc: rings of matter that shear past each other (the inner ones lap the outer), cut
+// into arcs by noise so that it reads as streaks, not as a solid plate. Colour goes by ring:
+// white next to the hole, then lilac, then violet, then indigo at the ragged outer edge.
 const DISC_FRAG = /* glsl */ `
   uniform float uTime, uFade, uSolid; varying vec2 vUv;
   float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -29,17 +32,21 @@ const DISC_FRAG = /* glsl */ `
   void main() {
     float r = vUv.y;                       // 0 inner edge, 1 outer edge
     float a = vUv.x * 6.2831853;
-    // Inner matter orbits faster, so what is in it is drawn out into streaks round the hole.
-    float w = a + uTime * (5.2 - r * 3.9);
-    vec2 c = vec2(cos(w), sin(w));
-    float s = n(c * 1.4 + r * 2.4) * 0.5 + n(c * 3.3 + 5.0 + r * 5.5) * 0.32 + n(c * 7.5 + 9.0 + r * 12.0) * 0.18;
-    // Hottest at the inner edge, dying outward in streaks.
-    float t = (1.0 - r) * (0.3 + 1.4 * s);
-    // Flat tones with hard steps between: violet where it thins, rose, gold, white at the heart.
-    vec3 col = mix(vec3(0.13, 0.05, 0.5), vec3(0.6, 0.2, 1.15), smoothstep(0.2, 0.25, t));
-    col = mix(col, vec3(1.5, 0.82, 0.3), smoothstep(0.5, 0.55, t));
-    col = mix(col, vec3(1.6, 1.5, 1.3), smoothstep(0.8, 0.86, t));
-    float alpha = smoothstep(0.1, 0.15, t) * smoothstep(0.0, 0.04, r) * uFade;
+    const float RINGS = 9.0;
+    float ring = floor(r * RINGS);
+    float inRing = fract(r * RINGS);
+    // Each ring turns at its own rate, faster toward the hole, and is broken into arcs.
+    float w = a + uTime * (4.6 - ring * 0.42) + ring * 1.9;
+    float arc = n(vec2(cos(w), sin(w)) * (2.0 + ring * 0.5) + ring * 7.3);
+    float cut = 0.28 + 0.05 * ring;                      // more gaps further out
+    if (arc < cut || inRing > 0.86) discard;             // a thin dark line between rings
+    vec3 col = ring < 1.0 ? vec3(1.55, 1.5, 1.4)
+      : ring < 3.0 ? vec3(1.15, 0.8, 1.5)
+      : ring < 6.0 ? vec3(0.62, 0.24, 1.2)
+      : vec3(0.2, 0.1, 0.62);
+    // The brightest part of each arc is its leading end.
+    col *= 0.75 + 0.35 * step(0.62, arc);
+    float alpha = uFade * step(0.02, r);
     if (alpha < 0.02) discard;
     gl_FragColor = vec4(col * mix(alpha, 1.0, uSolid), alpha);
   }`;

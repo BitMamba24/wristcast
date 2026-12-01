@@ -243,9 +243,13 @@ if (only.includes('vfx')) {
     await aimGround(38);
     n = await stat('explosions');
     await hold(1050);
+    const opened = Date.now();
     await pitch(0.1);
     await sleep(2300);
     await shot('v10-singularity');
+    // A full charge lives 6 s and takes 0.4 s to close: this lands in the closing, as the light goes out.
+    await sleep(Math.max(0, 6230 - (Date.now() - opened)));
+    await shot('v10b-singularity-closing');
     await untilMore('explosions', n, 9000);
     await sleep(160);
     await shot('v11-singularity-collapse');
@@ -256,8 +260,18 @@ if (only.includes('vfx')) {
     await scene(...MEADOW);
     await pick('tornado');
     await aimGround(40);
+    await pitch(0.26);
+    await sleep(150);
     await page.mouse.click(720, 450);
-    await sleep(3600);
+    // The circles being written, then the stroke of lightning 0.6 s after the cast, then the grey funnel.
+    await sleep(380);
+    await shot('v12a-tornado-circles');
+    // The stroke is over in a third of a second: shoot the moment it is seen.
+    await page.evaluate(() => new Promise((done) => { const g = window.__wristcast.game; const tick = () => (g.bolts.alive > 0 ? done() : requestAnimationFrame(tick)); tick(); }));
+    await shot('v12b-tornado-strike');
+    await sleep(1500);
+    await shot('v12c-tornado-grey');
+    await sleep(1400);
     await pitch(0.3);
     await sleep(200);
     await shot('v12-fire-tornado');
