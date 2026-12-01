@@ -359,6 +359,61 @@ export class Shockwave {
 }
 
 /**
+ * The first instant of a great blast: a smooth ball of light, white at its heart with a
+ * warm rim, that swells to full size in a third of a second and is then eaten from the
+ * rim inward as the fire and smoke take its place.
+ */
+export class Flashball {
+  readonly mesh: THREE.Mesh;
+  age = 0;
+  private mat: THREE.ShaderMaterial;
+  constructor(at: THREE.Vector3, private size = 12, heart = new THREE.Color(1.5, 1.42, 1.2), rim = new THREE.Color(1.5, 0.62, 0.14), private life = 0.55) {
+    this.mat = new THREE.ShaderMaterial({
+      fog: false,
+      transparent: true,
+      depthWrite: false,
+      uniforms: { uT: { value: 0 }, uHeart: { value: heart }, uRim: { value: rim } },
+      vertexShader: /* glsl */ `varying vec3 vN; varying vec3 vV; varying vec3 vP; void main() { vP = position; vN = normalize(normalMatrix * normal); vec4 mv = modelViewMatrix * vec4(position, 1.0); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: /* glsl */ `
+        uniform float uT; uniform vec3 uHeart, uRim; varying vec3 vN; varying vec3 vV; varying vec3 vP;
+        float h3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+        float n3(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(mix(h3(i), h3(i + vec3(1, 0, 0)), f.x), mix(h3(i + vec3(0, 1, 0)), h3(i + vec3(1, 1, 0)), f.x), f.y),
+                     mix(mix(h3(i + vec3(0, 0, 1)), h3(i + vec3(1, 0, 1)), f.x), mix(h3(i + vec3(0, 1, 1)), h3(i + vec3(1, 1, 1)), f.x), f.y), f.z); }
+        void main() {
+          float face = max(dot(normalize(vN), normalize(vV)), 0.0);
+          // Two flat tones and a thin dark-gold line at the limb, as the rest of the world is drawn.
+          vec3 col = mix(uRim, uHeart, smoothstep(0.34, 0.4, face));
+          col = mix(uRim * 0.55, col, smoothstep(0.1, 0.16, face));
+          // Late in its life holes open in it and spread.
+          float eat = smoothstep(0.45, 1.0, uT);
+          float n = n3(vP * 3.1) * 0.65 + n3(vP * 7.3 + 4.0) * 0.35;
+          if (n < eat * 1.15) discard;
+          gl_FragColor = vec4(col, 1.0);
+        }`,
+    });
+    this.mesh = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 4), this.mat);
+    this.mesh.position.copy(at);
+    this.mesh.scale.setScalar(size * 0.15);
+    this.mesh.renderOrder = 6;
+    this.mesh.frustumCulled = false;
+    this.mesh.userData.noAO = true;
+  }
+  update(dt: number) {
+    this.age += dt;
+    const t = Math.min(1, this.age / this.life);
+    this.mat.uniforms.uT.value = t;
+    // Out fast, then it only creeps.
+    this.mesh.scale.setScalar(this.size * (0.15 + 0.85 * (1 - Math.pow(1 - Math.min(1, t / 0.6), 3))) * (1 + 0.08 * t));
+    return t < 1;
+  }
+  dispose() {
+    this.mesh.geometry.dispose();
+    this.mat.dispose();
+  }
+}
+
+/**
  * The drawn flash of a hit: a many-pointed star, white with a coloured rim, that snaps
  * open facing the camera and is gone in a few frames.
  */

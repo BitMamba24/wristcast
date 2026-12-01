@@ -2,7 +2,7 @@
 // fracture and impulses, monster damage and knockback, debris, and burnt grass.
 
 import * as THREE from 'three';
-import { Shockwave, Starburst } from '../effects';
+import { Flashball, Shockwave, Starburst } from '../effects';
 import { PALETTE } from '../volume';
 import type { SpellContext } from './types';
 
@@ -25,6 +25,10 @@ export interface BlastOptions {
   kind?: 'fire' | 'arcane';
   /** False when the caller plays its own impact sound. */
   sound?: boolean;
+  /** False leaves out the drawn star of the hit. */
+  star?: boolean;
+  /** Radius (m) of a smooth white-hot ball at the first instant, before the fire shows (0 = none). */
+  ball?: number;
 }
 
 /**
@@ -36,7 +40,13 @@ export function blastFalloff(dist: number, radius: number) {
   return 1 - 0.7 * Math.max(0, dist / radius);
 }
 
-const shockwaves: (Shockwave | Starburst)[] = [];
+const shockwaves: (Shockwave | Starburst | Flashball)[] = [];
+
+/** Adds a drawn effect that updates and removes itself (a ring, a ball of light). */
+export function addDrawn(ctx: SpellContext, fx: Shockwave | Starburst | Flashball) {
+  shockwaves.push(fx);
+  ctx.scene.add(fx.mesh);
+}
 
 /** What a blast leaves behind: light on the ground, a warm sky, a column of smoke. */
 interface Afterglow {
@@ -98,7 +108,7 @@ export function fireburst(ctx: SpellContext, at: THREE.Vector3, size: number, o:
 }
 
 export function warmBlast(): THREE.Object3D[] {
-  return [new Shockwave(new THREE.Vector3(0, 1, 0)).mesh];
+  return [new Shockwave(new THREE.Vector3(0, 1, 0)).mesh, new Flashball(new THREE.Vector3(0, 1, 0), 1).mesh];
 }
 
 export function blast(ctx: SpellContext, at: THREE.Vector3, o: BlastOptions = {}) {
@@ -128,9 +138,8 @@ export function blast(ctx: SpellContext, at: THREE.Vector3, o: BlastOptions = {}
   shockwaves.push(sw);
   ctx.scene.add(sw.mesh);
   // The drawn flash of the hit, and a scatter of star-shaped sparks.
-  const burst = new Starburst(new THREE.Vector3(at.x, at.y + visual * 0.25, at.z), visual * 1.5, arcane ? new THREE.Color(1.1, 0.6, 1.9) : new THREE.Color(1.7, 0.85, 0.25), 0.13 + visual * 0.006);
-  shockwaves.push(burst);
-  ctx.scene.add(burst.mesh);
+  if (o.star !== false) addDrawn(ctx, new Starburst(new THREE.Vector3(at.x, at.y + visual * 0.25, at.z), visual * 1.5, arcane ? new THREE.Color(1.1, 0.6, 1.9) : new THREE.Color(1.7, 0.85, 0.25), 0.13 + visual * 0.006));
+  if (o.ball) addDrawn(ctx, arcane ? new Flashball(new THREE.Vector3(at.x, at.y, at.z), o.ball, new THREE.Color(1.45, 1.35, 1.6), new THREE.Color(0.75, 0.4, 1.5), 0.4) : new Flashball(new THREE.Vector3(at.x, at.y + o.ball * 0.3, at.z), o.ball));
   ctx.fx.ice.emit({ count: 10 * n, pos: at, spread: visual * 0.2, color: '#ffffff', color2: arcane ? '#c9a8ff' : '#ffd27a', intensity: 2.2, size: 0.35 + visual * 0.05, life: 0.45, speed: 9 + visual * 2.2, drag: 3.2 });
 
   // Buildings: fracture what is close, throw everything in range.

@@ -1,5 +1,5 @@
-// Meteor: mark a spot, and great rune circles open in the sky above it, stacked along the
-// path the rock will take. A second and a half later the meteor falls through them and the
+// Meteor: mark a spot, and rune circles write themselves in the sky above it, one over the
+// other, wide and narrow by turns, with a thread of light down through them. A second and a half later the meteor falls through them and the
 // ground erupts: buildings break, monsters are thrown, and the grass burns in a wide ring.
 
 import * as THREE from 'three';
@@ -12,9 +12,12 @@ const CALL = 1.55;
 const FALL = 0.5;
 const SLOTS = 3;
 /** Radius of the ball of fire (m), before the charge bonus. */
-const VISUAL = 12;
+const VISUAL = 13;
 /** Distance of each sky circle from the target along the fall path, and its radius. */
-const RINGS: [number, number][] = [[44, 17], [33, 12.5], [23, 8.5], [14, 5]];
+const RINGS: [number, number][] = [[41, 6], [30, 13.5], [20, 8], [11, 11]];
+/** The circles are written in orange and burn pale as the call completes. */
+const WRITTEN = new THREE.Color(1.0, 0.34, 0.08);
+const PALE = new THREE.Color(1.05, 0.92, 0.8);
 
 interface Strike {
   active: boolean;
@@ -49,14 +52,15 @@ export class Meteor implements Spell {
   private make(): Strike {
     const quad = new THREE.PlaneGeometry(2, 2);
     const circles = RINGS.map(([, r], i) => {
-      const m = new THREE.Mesh(quad, runeCircleMaterial(new THREE.Color(1.9, 0.62, 0.12), 11 + i * 17, i % 2 ? 5 : 6));
+      const m = new THREE.Mesh(quad, runeCircleMaterial(WRITTEN.clone(), 11 + i * 17, [6, 4, 8, 5][i]));
+      (m.material as THREE.ShaderMaterial).uniforms.uGlow.value = 0.25;
       m.scale.setScalar(r);
       m.renderOrder = 9;
       m.frustumCulled = false;
       m.visible = false;
       return m;
     });
-    const ground = new THREE.Mesh(quad, runeCircleMaterial(new THREE.Color(2.2, 0.6, 0.12), 5, 6));
+    const ground = new THREE.Mesh(quad, runeCircleMaterial(new THREE.Color(1.6, 0.48, 0.1), 5, 8));
     ground.renderOrder = 4;
     ground.visible = false;
     (ground.material as THREE.ShaderMaterial).polygonOffset = true;
@@ -65,25 +69,25 @@ export class Meteor implements Spell {
     const rock = new THREE.Group();
     const core = new THREE.Mesh(new THREE.IcosahedronGeometry(2.1, 1), new THREE.MeshBasicMaterial({ color: new THREE.Color(7, 3.2, 1.0), fog: false }));
     const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: new THREE.Color(4, 1.5, 0.4), blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-    glow.scale.setScalar(17);
+    glow.scale.setScalar(10);
     const glow2 = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: new THREE.Color(5, 3.4, 1.4), blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-    glow2.scale.setScalar(8);
+    glow2.scale.setScalar(5);
     rock.add(core, glow, glow2);
     rock.visible = false;
-    // A shaft of light down the fall line that tightens as the call completes.
-    const beamGeo = new THREE.CylinderGeometry(1, 1, 1, 20, 1, true);
+    // A thread of light down the fall line: faint while the circles are written, white as the rock comes.
+    const beamGeo = new THREE.CylinderGeometry(1, 1, 1, 12, 1, true);
     beamGeo.translate(0, 0.5, 0);
     beamGeo.rotateX(Math.PI / 2);
     const beam = new THREE.Mesh(beamGeo, new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false,
-      uniforms: { uFade: { value: 0 }, uTime: { value: 0 } },
+      uniforms: { uFade: { value: 0 }, uTime: { value: 0 }, uHot: { value: 0 } },
       vertexShader: /* glsl */ `varying vec2 vUv; varying vec3 vN; varying vec3 vV; void main() { vUv = uv; vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
-      fragmentShader: /* glsl */ `uniform float uFade, uTime; varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+      fragmentShader: /* glsl */ `uniform float uFade, uTime, uHot; varying vec2 vUv; varying vec3 vN; varying vec3 vV;
         void main() {
-          float face = pow(abs(dot(normalize(vN), normalize(vV))), 1.6);
+          float face = pow(abs(dot(normalize(vN), normalize(vV))), 1.2);
           float run = 0.75 + 0.25 * sin(vUv.y * 60.0 + uTime * 14.0);
           float ends = smoothstep(0.0, 0.04, vUv.y) * smoothstep(1.0, 0.55, vUv.y);
-          gl_FragColor = vec4(vec3(2.4, 0.9, 0.3), face * run * ends * uFade * 0.5);
+          gl_FragColor = vec4(mix(vec3(1.5, 0.5, 0.12), vec3(1.7, 1.55, 1.3), uHot), face * run * ends * uFade);
         }`,
     }));
     beam.renderOrder = 8;
@@ -113,7 +117,7 @@ export class Meteor implements Spell {
     s.fell = false;
     s.target.copy(aim.ground);
     // It comes in steeply from the side the sun is on, so its light reads against the sky.
-    s.from.set(s.target.x - 26, s.target.y + 74, s.target.z + 16);
+    s.from.set(s.target.x, s.target.y + 74, s.target.z);
     s.dir.copy(s.target).sub(s.from).normalize();
     const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), s.dir);
     s.circles.forEach((c, i) => {
@@ -137,7 +141,7 @@ export class Meteor implements Spell {
     s.beam.position.copy(s.target);
     s.beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), s.dir.clone().negate());
     s.beam.visible = true;
-    ctx.sfx.meteorCall(s.target);
+    ctx.sfx.meteorCall(s.target, CALL);
     ctx.stats.meteors++;
   }
 
@@ -157,10 +161,12 @@ export class Meteor implements Spell {
         tmp.copy(s.target).y += 2.5;
         ctx.light(tmp, '#ff7a35', 6 + 22 * call * call, 26 + R0 * 1.5);
         const bu = (s.beam.material as THREE.ShaderMaterial).uniforms;
-        bu.uFade.value = call * call;
+        const falling = s.t >= CALL;
+        bu.uFade.value = falling ? 1 : 0.35 * call * call;
+        bu.uHot.value = falling ? 1 : 0.4 * call;
         bu.uTime.value = s.t;
-        const w = R0 * (0.34 - 0.24 * call);
-        s.beam.scale.set(w, w, RINGS[0][0] + 14);
+        const w = falling ? 0.55 : 0.2;
+        s.beam.scale.set(w, w, RINGS[0][0] + 6);
         // Embers lift off the marked ground, faster as the call completes.
         if (Math.random() < 0.3 + call) {
           const a = Math.random() * Math.PI * 2, r = R0 * Math.sqrt(Math.random());
@@ -177,6 +183,8 @@ export class Meteor implements Spell {
         // The circles open one after another, from the top down.
         u.uReveal.value = THREE.MathUtils.clamp((s.t - i * 0.22) / 0.75, 0, 1);
         u.uSpin.value = s.t * (i % 2 ? -0.5 : 0.4);
+        // Pale in the last third of the call, and white-hot once the rock has gone through.
+        (u.uColor.value as THREE.Color).copy(WRITTEN).lerp(PALE, s.passed > i ? 1 : 0.7 * THREE.MathUtils.clamp((call - 0.65) / 0.35, 0, 1));
       });
       const gu = (s.ground.material as THREE.ShaderMaterial).uniforms;
       gu.uReveal.value = call;
@@ -192,7 +200,7 @@ export class Meteor implements Spell {
         const f = Math.min(1, (s.t - CALL) / FALL);
         if (!s.rock.visible) {
           s.rock.visible = true;
-          ctx.sfx.meteorFall(s.from);
+          ctx.sfx.meteorFall(s.target, FALL);
         }
         const dist = s.from.distanceTo(s.target);
         s.rock.position.copy(s.from).addScaledVector(s.dir, dist * f * f);
@@ -244,7 +252,7 @@ export class Meteor implements Spell {
     const at = s.target.clone();
     at.y += 0.6;
     // The ball of fire is far bigger than the ground it hurts: about half the screen from 45 m.
-    blast(ctx, at, { radius: R, damage: 130, force: 28, burn: R * 1.15, scale: 2.1, ejecta: 16, sound: false, visual: VISUAL + 3 * s.power, linger: 13 });
+    blast(ctx, at, { radius: R, damage: 130, force: 28, burn: R * 1.15, scale: 2.1, ejecta: 16, sound: false, star: false, ball: VISUAL * 0.95, visual: VISUAL + 3 * s.power, linger: 13 });
     ctx.sfx.meteorImpact(at);
     // Embers that hang in the air long after.
     ctx.fx.sparks.emit({ count: 140, pos: at, spread: 2.5, color: '#ffd27a', color2: '#ff3d00', intensity: 3.5, size: 0.16, life: 3.4, speed: 30, gravity: 7, drag: 0.7 });

@@ -85,10 +85,10 @@ export function runeCircleMaterial(color: THREE.Color, seed = 1, points = 6) {
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
     fog: false,
-    uniforms: { uColor: { value: color }, uReveal: { value: 1 }, uSpin: { value: 0 }, uFade: { value: 1 }, uSeed: { value: seed }, uPoints: { value: points } },
+    uniforms: { uColor: { value: color }, uReveal: { value: 1 }, uSpin: { value: 0 }, uFade: { value: 1 }, uSeed: { value: seed }, uPoints: { value: points }, uGlow: { value: 1 } },
     vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: /* glsl */ `
-      uniform vec3 uColor; uniform float uReveal, uSpin, uFade, uSeed, uPoints; varying vec2 vUv;
+      uniform vec3 uColor; uniform float uReveal, uSpin, uFade, uSeed, uPoints, uGlow; varying vec2 vUv;
       ${GLYPH_GLSL}
       void main() {
         vec2 p = (vUv - 0.5) * 2.0;
@@ -120,7 +120,7 @@ export function runeCircleMaterial(color: THREE.Color, seed = 1, points = 6) {
         // Draw-in: sweeps around, from the rim inward.
         float sweep = smoothstep(0.0, 0.08, uReveal * 1.25 - (a + 3.14159) / 6.2831853 * 0.6 - (1.0 - r) * 0.4);
         float glow = exp(-abs(r - 0.96) * 14.0) * 0.25 + 0.03 * smoothstep(1.0, 0.0, r);
-        float alpha = (min(v, 1.6) * sweep + glow * uReveal) * uFade;
+        float alpha = (min(v, 1.6) * sweep + glow * uReveal * uGlow) * uFade;
         gl_FragColor = vec4(uColor * (0.8 + v * 0.5), alpha);
       }`,
   });

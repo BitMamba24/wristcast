@@ -143,10 +143,16 @@ so and the changes last until the page is closed.
   Chidori) makes it flinch and shoves it back. When it reaches you it winds up and slams
   the ground, which takes almost half your health. When it dies it falls apart into physics
   rubble, and after a few seconds another rises far away.
-- **Spells**: Fireball explodes and sets the grass on fire. Meteor opens rune circles in
-  the sky, then drops a rock through them. Singularity opens a black hole that drags in
-  rubble and walls, then bursts. Fire Tornado wanders after the giant, burning the grass
-  and lifting whatever is loose. Rasengan is wind wound into a ball above the palm:
+- **Spells**: Fireball bursts in a ball of light and sets the grass on fire. Meteor writes
+  four rune circles in the sky, one over the other, with a thread of light down through
+  them; the rock falls straight down that thread into a white-hot ball, then a rolling
+  cloud of fire. The sound stops dead for an instant before the blast and is muffled for a
+  few seconds after it. Singularity opens a black hole with a violet disc leaned toward
+  you and a band of runes round it; it drags in rubble and walls, the light goes out as it
+  closes, and it bursts in a ring. Fire Tornado is called down: three circles in the air,
+  a stroke of lightning through them, a deck of cloud turning overhead and a grey funnel
+  that draws fire up into itself after about two seconds. It wanders after the giant,
+  burning the grass and lifting whatever is loose. Rasengan is wind wound into a ball above the palm:
   thrown, it drills through and bursts into a gale. Chidori wraps the hand in
   lightning, then throws you forward along the aim and discharges into the giant. Kamehameha
   gathers light between two hands and fires a thick beam for about two seconds that
@@ -286,6 +292,15 @@ Asset rebuilds: `scripts/assets/hand.py` (headless Blender) and
   4 recordings): generated with ElevenLabs by the game owner. They are the owner's, not
   CC0. `scripts/assets/owner-sounds.py` cuts and levels them; they are listed at the end of
   `public/audio/CREDITS.txt`.
+- Sound effects for Fireball, Meteor, Singularity and Fire Tornado: 20 recordings from the
+  Sonniss #GameAudioGDC bundles, laid over sound made in code. Their licence
+  (https://sonniss.com/gdc-bundle-license/) lets anyone use them in a game, free, and
+  does not let anyone pass them on as files, so **they are not in this repository and must
+  never be committed**. `node scripts/assets/sonniss.mjs` gets them again from Sonniss's
+  own mirror (about 305 MB down, 2 MB kept in `public/audio/sn_*.m4a`); the deploy
+  workflow runs it and refuses to publish without them. Without them the game still plays,
+  with plainer sound for those four spells. `node scripts/sound.mjs <url>` records what each
+  spell sounds like and prints its loudness.
 - Other sound effects: 63 recordings, all CC0 1.0, from Freesound contributors and Kenney
   (kenney.nl) audio packs, trimmed, normalised and converted to AAC. Every file is listed
   with its title, author and source page in `public/audio/CREDITS.txt`; the full record

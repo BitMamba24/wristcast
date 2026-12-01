@@ -3,10 +3,11 @@
 // whole walls torn off buildings. After a few seconds it collapses to a point and bursts.
 
 import * as THREE from 'three';
-import { bandGeometry, runeCircleMaterial } from '../runes';
+import { bandGeometry, runeBandMaterial, runeCircleMaterial } from '../runes';
+import { Shockwave } from '../effects';
 import { PALETTE } from '../volume';
 import { groundNormal } from './meteor';
-import { blast } from './explosion';
+import { addDrawn, blast } from './explosion';
 import type { Aim, Spell, SpellContext } from './types';
 import type { LoopHandle } from '../audio';
 
@@ -20,26 +21,34 @@ const HOVER = 4.8;
 /** The core hangs this much higher than it used to; reach checks grow by the same. */
 const LIFT = HOVER - 3.4;
 
+// The disc: rings of matter that shear past each other (the inner ones lap the outer), cut
+// into arcs by noise so that it reads as streaks, not as a solid plate. Colour goes by ring:
+// white next to the hole, then lilac, then violet, then indigo at the ragged outer edge.
 const DISC_FRAG = /* glsl */ `
-  uniform float uTime, uFade; varying vec2 vUv;
+  uniform float uTime, uFade, uSolid; varying vec2 vUv;
   float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
   void main() {
     float r = vUv.y;                       // 0 inner edge, 1 outer edge
     float a = vUv.x * 6.2831853;
-    // Inner matter orbits faster: shear the noise with radius.
-    float w = uTime * (5.0 - r * 3.6);
-    vec2 p = vec2((a + w) * 2.0, r * 7.0);
-    // Streaks wrap around the ring seamlessly: sample two periods and blend.
-    float s1 = n(vec2(cos(a + w), sin(a + w)) * 3.0 + r * 6.0) * 0.6 + n(vec2(cos(a + w * 1.3), sin(a + w * 1.3)) * 7.0 + r * 13.0) * 0.4;
-    float bands = 0.6 + 0.4 * sin(r * 34.0 + s1 * 5.0 + p.x * 0.0);
-    float body = smoothstep(0.0, 0.07, r) * smoothstep(1.0, 0.35, r);
-    vec3 hot = vec3(2.6, 1.9, 1.0), mid = vec3(1.7, 0.55, 0.1), cool = vec3(0.45, 0.12, 0.85);
-    vec3 col = mix(hot, mid, smoothstep(0.0, 0.4, r));
-    col = mix(col, cool, smoothstep(0.35, 1.0, r));
-    float v = body * (0.25 + s1 * 0.95) * bands;
-    gl_FragColor = vec4(col * v, v * uFade);
+    const float RINGS = 9.0;
+    float ring = floor(r * RINGS);
+    float inRing = fract(r * RINGS);
+    // Each ring turns at its own rate, faster toward the hole, and is broken into arcs.
+    float w = a + uTime * (4.6 - ring * 0.42) + ring * 1.9;
+    float arc = n(vec2(cos(w), sin(w)) * (2.0 + ring * 0.5) + ring * 7.3);
+    float cut = 0.28 + 0.05 * ring;                      // more gaps further out
+    if (arc < cut || inRing > 0.86) discard;             // a thin dark line between rings
+    vec3 col = ring < 1.0 ? vec3(1.55, 1.5, 1.4)
+      : ring < 3.0 ? vec3(1.15, 0.8, 1.5)
+      : ring < 6.0 ? vec3(0.62, 0.24, 1.2)
+      : vec3(0.2, 0.1, 0.62);
+    // The brightest part of each arc is its leading end.
+    col *= 0.75 + 0.35 * step(0.62, arc);
+    float alpha = uFade * step(0.02, r);
+    if (alpha < 0.02) discard;
+    gl_FragColor = vec4(col * mix(alpha, 1.0, uSolid), alpha);
   }`;
 
 interface Hole {
@@ -51,10 +60,16 @@ interface Hole {
   sphere: THREE.Mesh;
   disc: THREE.Mesh;
   halo: THREE.Mesh;
+  /** The disc and the band of runes round it, leaned toward whoever is looking. */
+  tilt: THREE.Group;
+  band: THREE.Mesh;
   rune: THREE.Mesh;
   carry: number;
   hum: LoopHandle | null;
   tick: number;
+  /** Seconds to the next beat of its pulse. */
+  beat: number;
+  shut: boolean;
 }
 
 export class Singularity implements Spell {
@@ -80,26 +95,29 @@ export class Singularity implements Spell {
       new THREE.ShaderMaterial({
         fog: false,
         vertexShader: /* glsl */ `varying vec3 vN; varying vec3 vV; void main() { vN = normalize(normalMatrix * normal); vec4 mv = modelViewMatrix * vec4(position, 1.0); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
-        fragmentShader: /* glsl */ `varying vec3 vN; varying vec3 vV; void main() { float rim = pow(1.0 - max(dot(normalize(vN), normalize(vV)), 0.0), 7.0); gl_FragColor = vec4(vec3(3.0, 2.0, 1.1) * rim, 1.0); }`,
+        fragmentShader: /* glsl */ `varying vec3 vN; varying vec3 vV; void main() { float rim = pow(1.0 - max(dot(normalize(vN), normalize(vV)), 0.0), 7.0); gl_FragColor = vec4(vec3(1.9, 1.6, 2.3) * rim, 1.0); }`,
       }),
     );
-    const mat = () =>
+    const mat = (solid: boolean) =>
       new THREE.ShaderMaterial({
-        transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false,
-        uniforms: { uTime: { value: 0 }, uFade: { value: 1 } },
+        transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: solid ? THREE.NormalBlending : THREE.AdditiveBlending, fog: false,
+        uniforms: { uTime: { value: 0 }, uFade: { value: 1 }, uSolid: { value: solid ? 1 : 0 } },
         vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
         fragmentShader: DISC_FRAG,
       });
-    const disc = new THREE.Mesh(bandGeometry(1.18, 4.6, 96), mat());
-    disc.rotation.set(0.32, 0, 0.14);
+    const disc = new THREE.Mesh(bandGeometry(1.18, 3.5, 128), mat(true));
+    // Runes turning the other way just outside the disc.
+    const band = new THREE.Mesh(bandGeometry(3.62, 4.7, 128), runeBandMaterial(new THREE.Color(0.85, 0.5, 1.7), 34, 61));
+    const tilt = new THREE.Group();
+    tilt.add(disc, band);
     // The far side of the disc, bent up over the sphere by gravity: a ring that always
     // faces the viewer.
-    const halo = new THREE.Mesh(bandGeometry(1.02, 1.75, 72), mat());
-    for (const m of [disc, halo]) {
+    const halo = new THREE.Mesh(bandGeometry(1.02, 1.75, 72), mat(false));
+    for (const m of [disc, halo, band]) {
       m.renderOrder = 9;
       m.frustumCulled = false;
     }
-    group.add(sphere, disc, halo);
+    group.add(sphere, tilt, halo);
     group.visible = false;
     // The circle on the ground under it: drawn as the hole opens, turning while it feeds.
     const rune = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), runeCircleMaterial(new THREE.Color(1.3, 0.55, 2.4), 61, 7));
@@ -107,7 +125,7 @@ export class Singularity implements Spell {
     rune.visible = false;
     (rune.material as THREE.ShaderMaterial).polygonOffset = true;
     (rune.material as THREE.ShaderMaterial).polygonOffsetFactor = -4;
-    return { active: false, t: 0, life: 5, center: new THREE.Vector3(), group, sphere, disc, halo, rune, carry: 0, hum: null, tick: 0 };
+    return { active: false, t: 0, life: 5, center: new THREE.Vector3(), group, sphere, disc, halo, tilt, band, rune, carry: 0, hum: null, tick: 0, beat: 1, shut: false };
   }
 
   warmUp(ctx: SpellContext) {
@@ -128,6 +146,8 @@ export class Singularity implements Spell {
     h.active = true;
     h.t = 0;
     h.tick = 0;
+    h.beat = 1;
+    h.shut = false;
     h.life = 4.2 + 1.8 * power;
     // It hangs in the air over the aimed spot.
     h.center.copy(aim.point);
@@ -167,12 +187,31 @@ export class Singularity implements Spell {
       for (const m of [h.disc, h.halo]) {
         const u = (m.material as THREE.ShaderMaterial).uniforms;
         u.uTime.value = h.t;
-        u.uFade.value = m === h.halo ? 0.4 : 1;
+        u.uFade.value = m === h.halo ? 0.3 : 1 - closing * closing * closing;
       }
-      h.disc.rotation.y += dt * 0.25;
+      // The disc leans toward the eye, so it is seen as a wide ellipse and never edge-on.
+      const ex = ctx.camera.position.x - c.x, ez = ctx.camera.position.z - c.z;
+      const el = Math.hypot(ex, ez) || 1;
+      const up = Math.atan2(c.y - ctx.camera.position.y, el);
+      h.tilt.quaternion.setFromAxisAngle(tmp.set(ez / el, 0, -ex / el), THREE.MathUtils.clamp(0.26 + up, 0.12, 0.5));
+      h.band.rotation.y -= dt * (0.5 + closing * 4);
+      (h.band.material as THREE.ShaderMaterial).uniforms.uGlow.value = Math.min(1, h.t / 1.3) * (1 - closing);
+      // As it closes the light goes out of the world.
+      if (closing > 0) ctx.post.blackout(closing * closing * 0.85);
       h.halo.quaternion.copy(ctx.camera.quaternion).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0)));
       // The disc is a child of a scaled, unrotated group, so the camera quaternion works as is.
-      h.hum?.setRate(0.7 + 0.8 * (h.t / h.life) + closing * 1.2, 0.08);
+      // Its voice sags as it feeds, and drops and swells as it closes.
+      h.hum?.setRate((1 - 0.2 * Math.min(1, h.t / 8)) * (1 - 0.45 * closing), 0.08);
+      h.hum?.setGain(forming * (1 + closing), 0.08);
+      h.beat -= dt;
+      if (h.beat <= 0 && closing < 1) {
+        h.beat = Math.max(0.2, 1.1 - 0.75 * closing);
+        ctx.sfx.singularityPulse(c, 0.7 + 0.5 * closing);
+      }
+      if (closing > 0 && !h.shut) {
+        h.shut = true;
+        ctx.sfx.singularityShut(c, COLLAPSE);
+      }
       ctx.post.kick(dt * 0.6);
       const pull = forming * (1 + closing * 2);
 
@@ -277,7 +316,10 @@ export class Singularity implements Spell {
     h.hum = null;
     if (!burst) return;
     ctx.sfx.singularityCollapse(h.center);
-    blast(ctx, h.center, { kind: 'arcane', radius: 12, damage: 75, force: 24, scale: 1.5, burn: 0, sound: false, visual: 9 });
+    // One dark frame with a thin ring of light in it, then everything it held is thrown out.
+    ctx.post.blackout(1);
+    addDrawn(ctx, new Shockwave(h.center, 46, new THREE.Color(2.2, 1.7, 3.0), 0.85));
+    blast(ctx, h.center, { kind: 'arcane', radius: 12, damage: 75, force: 24, scale: 1.5, burn: 0, sound: false, star: false, ball: 4.5, visual: 9 });
     ctx.grass.burn(h.center.x, h.center.z, 3.2, 0.9);
     ctx.fx.dark.emit({ count: 40, pos: h.center, spread: 1, color: '#22103f', color2: '#000000', size: 1.6, life: 1.2, speed: 9, drag: 2.5, grow: 1.5 });
   }

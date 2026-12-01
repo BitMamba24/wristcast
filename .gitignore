@@ -12,3 +12,9 @@ assets-src/audio/**/*.wav
 assets-src/audio/**/*.zip
 # The owner's own recordings cannot be downloaded again: these originals are kept.
 !assets-src/audio/owner-elevenlabs/*.mp3
+
+# Sonniss recordings: free to use in a game, not to pass on as files. Never commit them.
+# Get them with: node scripts/assets/sonniss.mjs
+assets-src/audio/sonniss/
+public/audio/sn_*
+public/audio/sonniss.json
