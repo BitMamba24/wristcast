@@ -1271,7 +1271,10 @@ export class Game implements SpellContext {
     // A big hit near enough to matter: the world holds its breath, and the biggest flash to ink.
     // (`k` already carries both the size of the blast and how far away it is.)
     if (k > 0.3 && this.hitStop.trigger((k - 0.3) / 0.5)) this.stats.hitStops++;
-    if (k > 0.5 && this.impactFrame.trigger()) this.stats.impactFrames++;
+    if (k > 0.5 && s.strength > 0 && this.impactFrame.trigger()) {
+      this.post.aimImpact(s.u, s.v, flash);
+      this.stats.impactFrames++;
+    }
   }
 
   /**

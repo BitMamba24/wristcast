@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { glowTexture, Shockwave } from '../effects';
+import { spellRibbons } from './ribbons';
 import { bandGeometry } from '../runes';
 import type { Aim, Spell, SpellContext, SpellTarget } from './types';
 import type { LoopHandle } from '../audio';
@@ -136,8 +137,21 @@ function makeOrb(): OrbMesh {
   return { group, rings, mats };
 }
 
+// Two scrolls of air unwind from the moving orb. Their taper shows its travel direction.
+function windWake() {
+  return spellRibbons(2, 64, '#4ddfc1', (strand, u) => {
+    const angle = strand * Math.PI + u * Math.PI * 3.4;
+    const radius = 0.62 + 0.76 * Math.sin(Math.PI * u);
+    const width = 0.21 * Math.sin(Math.PI * u);
+    const z = -0.3 - u * 4.8;
+    const edge = (r: number): [number, number, number] => [r * Math.cos(angle), r * Math.sin(angle), z];
+    return [edge(radius - width), edge(radius + width)];
+  });
+}
+
 interface Flying {
   orb: OrbMesh;
+  wake: ReturnType<typeof windWake>;
   active: boolean;
   vel: THREE.Vector3;
   power: number;
@@ -170,8 +184,10 @@ export class VortexOrb implements Spell {
       ctx.scene.add(this.handOrb.group);
       for (let i = 0; i < 4; i++) {
         const orb = makeOrb();
+        const wake = windWake();
+        orb.group.add(wake);
         ctx.scene.add(orb.group);
-        this.pool.push({ orb, active: false, vel: new THREE.Vector3(), power: 1, traveled: 0, age: 0, hit: new Set(), sound: null, trail: 0 });
+        this.pool.push({ orb, wake, active: false, vel: new THREE.Vector3(), power: 1, traveled: 0, age: 0, hit: new Set(), sound: null, trail: 0 });
       }
     }
     this.handOrb.group.visible = true;
@@ -235,6 +251,7 @@ export class VortexOrb implements Spell {
     f.trail = 0;
     f.hit.clear();
     f.orb.group.position.copy(from);
+    f.orb.group.quaternion.setFromUnitVectors(tmpUp.set(0, 0, 1), dir);
     f.orb.group.scale.setScalar(0.1);
     f.orb.group.visible = true;
     f.sound = ctx.sfx.vortexThrow(aim.origin);
@@ -261,6 +278,10 @@ export class VortexOrb implements Spell {
       const dir = step.clone().divideScalar(len || 1);
       // It grows to full size in the first tenth of a second out of the hand.
       f.orb.group.scale.setScalar(R * 0.62 * Math.min(1, 0.15 + f.age * 8));
+      f.wake.rotation.z = f.age * 14;
+      // Let the tail grow after the orb leaves the hand, clear of the eye.
+      f.wake.scale.z = Math.min(1, f.traveled / (R * 5));
+      f.wake.material.uniforms.uTime.value = f.age;
       this.spin(f.orb, dt, 2.4, 1);
       // Walls stop it.
       this.raycaster.set(pos, dir);

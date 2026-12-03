@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { bandGeometry, runeBandMaterial, runeCircleMaterial } from '../runes';
 import { Shockwave } from '../effects';
+import { spellRibbons } from './ribbons';
 import { PALETTE } from '../volume';
 import { groundNormal } from './meteor';
 import { addDrawn, blast } from './explosion';
@@ -63,6 +64,8 @@ interface Hole {
   /** The disc and the band of runes round it, leaned toward whoever is looking. */
   tilt: THREE.Group;
   band: THREE.Mesh;
+  jets: ReturnType<typeof spellRibbons>;
+  jetPulse: number;
   rune: THREE.Mesh;
   carry: number;
   hum: LoopHandle | null;
@@ -109,7 +112,21 @@ export class Singularity implements Spell {
     // Runes turning the other way just outside the disc.
     const band = new THREE.Mesh(bandGeometry(3.62, 4.7, 128), runeBandMaterial(new THREE.Color(0.85, 0.5, 1.7), 34, 61));
     const tilt = new THREE.Group();
-    tilt.add(disc, band);
+    // Paired jets run along the disc axis. They narrow at the pole, then fan out and break apart.
+    const jets = spellRibbons(6, 32, '#9652ff', (strand, t) => {
+      const pole = strand < 3 ? 1 : -1;
+      const lane = strand % 3;
+      const angle = lane * Math.PI * 2 / 3 + t * 5 + pole * 0.3;
+      const radius = 0.045 + 0.38 * t + 0.12 * Math.sin(t * Math.PI * 3);
+      const halfWidth = 0.65 * Math.sin(Math.PI * t);
+      const height = pole * (0.85 + (2.9 + lane * 0.36) * t);
+      const bend = 0.45 * t * t * pole;
+      return [
+        [bend + Math.cos(angle - halfWidth) * radius, height, Math.sin(angle - halfWidth) * radius],
+        [bend + Math.cos(angle + halfWidth) * radius, height, Math.sin(angle + halfWidth) * radius],
+      ];
+    });
+    tilt.add(disc, band, jets);
     // The far side of the disc, bent up over the sphere by gravity: a ring that always
     // faces the viewer.
     const halo = new THREE.Mesh(bandGeometry(1.02, 1.75, 72), mat(false));
@@ -125,7 +142,7 @@ export class Singularity implements Spell {
     rune.visible = false;
     (rune.material as THREE.ShaderMaterial).polygonOffset = true;
     (rune.material as THREE.ShaderMaterial).polygonOffsetFactor = -4;
-    return { active: false, t: 0, life: 5, center: new THREE.Vector3(), group, sphere, disc, halo, tilt, band, rune, carry: 0, hum: null, tick: 0, beat: 1, shut: false };
+    return { active: false, t: 0, life: 5, center: new THREE.Vector3(), group, sphere, disc, halo, tilt, band, jets, jetPulse: 0, rune, carry: 0, hum: null, tick: 0, beat: 1, shut: false };
   }
 
   warmUp(ctx: SpellContext) {
@@ -147,6 +164,7 @@ export class Singularity implements Spell {
     h.t = 0;
     h.tick = 0;
     h.beat = 1;
+    h.jetPulse = 0;
     h.shut = false;
     h.life = 4.2 + 1.8 * power;
     // It hangs in the air over the aimed spot.
@@ -203,11 +221,17 @@ export class Singularity implements Spell {
       // Its voice sags as it feeds, and drops and swells as it closes.
       h.hum?.setRate((1 - 0.2 * Math.min(1, h.t / 8)) * (1 - 0.45 * closing), 0.08);
       h.hum?.setGain(forming * (1 + closing), 0.08);
+      h.jetPulse = Math.max(0, h.jetPulse - dt * 2.4);
       h.beat -= dt;
       if (h.beat <= 0 && closing < 1) {
         h.beat = Math.max(0.2, 1.1 - 0.75 * closing);
+        h.jetPulse = 1;
         ctx.sfx.singularityPulse(c, 0.7 + 0.5 * closing);
       }
+      h.jets.rotation.y = -h.t * 2.2;
+      h.jets.scale.y = 0.72 + h.jetPulse * 0.48;
+      h.jets.material.uniforms.uTime.value = h.t;
+      h.jets.material.uniforms.uFade.value = forming * (0.32 + h.jetPulse * 0.68) * (1 - closing);
       if (closing > 0 && !h.shut) {
         h.shut = true;
         ctx.sfx.singularityShut(c, COLLAPSE);

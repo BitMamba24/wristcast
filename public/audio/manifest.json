@@ -419,6 +419,54 @@
       "duration": 4.7,
       "loop": false,
       "channels": 1
+    },
+    "accent_fireball": {
+      "file": "accent_fireball.m4a",
+      "duration": 0.54,
+      "loop": false,
+      "channels": 1
+    },
+    "accent_meteor": {
+      "file": "accent_meteor.m4a",
+      "duration": 1.18,
+      "loop": false,
+      "channels": 1
+    },
+    "accent_singularity": {
+      "file": "accent_singularity.m4a",
+      "duration": 0.82,
+      "loop": false,
+      "channels": 1
+    },
+    "accent_tornado": {
+      "file": "accent_tornado.m4a",
+      "duration": 0.81,
+      "loop": false,
+      "channels": 1
+    },
+    "accent_rasengan": {
+      "file": "accent_rasengan.m4a",
+      "duration": 0.78,
+      "loop": false,
+      "channels": 1
+    },
+    "accent_chidori": {
+      "file": "accent_chidori.m4a",
+      "duration": 0.6,
+      "loop": false,
+      "channels": 1
+    },
+    "accent_kamehameha": {
+      "file": "accent_kamehameha.m4a",
+      "duration": 0.83,
+      "loop": false,
+      "channels": 1
+    },
+    "accent_spirit_bomb": {
+      "file": "accent_spirit_bomb.m4a",
+      "duration": 2.75,
+      "loop": false,
+      "channels": 1
     }
   }
 }

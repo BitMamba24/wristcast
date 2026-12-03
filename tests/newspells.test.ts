@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { Player } from '../src/game/player';
 import { boltPath } from '../src/game/bolts';
 import { orbDamage, orbRadius } from '../src/game/spells/vortex';
 import { DASH_RANGE, planDash } from '../src/game/spells/storm';
@@ -80,6 +82,36 @@ describe('Storm Edge dash', () => {
     expect(p.distance).toBeLessThan(7 - 0.8);
     // It stops a few strides short: the strike has to land in front of the caster.
     expect(7 - p.distance).toBeGreaterThan(2.5);
+  });
+
+  it('strikes a giant whose front is in range even if its centre is further away', () => {
+    const p = planDash(eye, fwd, 100, [mon(0, -19, true, 4.32)]);
+    expect(p.target).toBe(0);
+    expect(19 - p.distance).toBeGreaterThan(4.32);
+  });
+
+  it('stops the player at the planned hit or miss distance, without coasting', async () => {
+    await RAPIER.init();
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    world.createCollider(RAPIER.ColliderDesc.cuboid(100, 1, 100).setTranslation(0, 2, 0));
+    const player = new Player(world, () => 3);
+    const still = { forward: 0, right: 0, sprint: false, jump: false, turn: 0 };
+    try {
+      for (const targets of [[mon(0, -19, true, 4.32)], []]) {
+        player.teleport(0, 0);
+        world.step();
+        const plan = planDash(eye, fwd, 100, targets);
+        player.dash(0, -1, 70, plan.distance / 70);
+        for (let frame = 0; frame < 60; frame++) {
+          player.step(1 / 60, still);
+          world.step();
+        }
+        expect(-player.pos.z).toBeCloseTo(plan.distance, 1);
+        expect(player.speed).toBeLessThan(0.01);
+      }
+    } finally {
+      world.free();
+    }
   });
 
   it('ignores monsters that are dead, behind, off the line or out of reach', () => {

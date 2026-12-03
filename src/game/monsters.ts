@@ -113,7 +113,10 @@ function monsterMaterial(color: THREE.ColorRepresentation, u: MonsterUniforms, l
         // A little self-light, so a monster with the sun behind it is not a black shape.
         totalEmissiveRadiance += diffuseColor.rgb * 0.16;
         totalEmissiveRadiance += vec3(0.25, 1.5, 1.05) * mVein * (0.75 + 0.25 * sin(uTime * 2.0 + vObj.y * 3.0));
-        totalEmissiveRadiance += vec3(1.6, 1.5, 1.4) * uFlash;
+        // Light the cracks and grazing facets on a hit. The broad stone faces keep their shading.
+        float grazing = 1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0);
+        float hitLight = 0.10 + 0.65 * smoothstep(0.55, 0.95, grazing) + 1.1 * mVein;
+        totalEmissiveRadiance += vec3(1.1, 0.81, 0.42) * uFlash * hitLight;
         totalEmissiveRadiance += vec3(0.2, 0.5, 0.9) * uFrost * (0.15 + pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.5));
         if (uDissolve > 0.001) totalEmissiveRadiance += vec3(0.7, 3.2, 1.4) * smoothstep(uDissolve + 0.1, uDissolve, dn);`,
       );

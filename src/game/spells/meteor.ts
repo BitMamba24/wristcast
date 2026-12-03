@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { glowTexture } from '../effects';
+import { spellRibbons } from './ribbons';
 import { runeCircleMaterial } from '../runes';
 import { blast } from './explosion';
 import type { Aim, Spell, SpellContext } from './types';
@@ -29,9 +30,80 @@ interface Strike {
   circles: THREE.Mesh[];
   ground: THREE.Mesh;
   rock: THREE.Group;
+  plume: ReturnType<typeof spellRibbons>;
+  fissures: ReturnType<typeof makeFissures>;
+  fissureAge: number;
   beam: THREE.Mesh;
   passed: number;
   fell: boolean;
+}
+
+// Flat plates over a molten core. Erode some edges more deeply so fire shows through the seams.
+function meteorCrust() {
+  const geo = new THREE.IcosahedronGeometry(2.4, 1);
+  const pos = geo.getAttribute('position');
+  const colors: number[] = [];
+  const center = new THREE.Vector3();
+  const vertex = new THREE.Vector3();
+  const cinder = new THREE.Color();
+  for (let i = 0; i < pos.count; i += 3) {
+    center.set(0, 0, 0);
+    for (let j = 0; j < 3; j++) center.add(vertex.fromBufferAttribute(pos, i + j));
+    center.divideScalar(3);
+    const grain = 0.5 + 0.5 * Math.sin(center.x * 17 + center.z * 9);
+    cinder.setRGB(0.10 + grain * 0.24, 0.024 + grain * 0.052, 0.02 + grain * 0.018);
+    for (let j = 0; j < 3; j++) {
+      vertex.fromBufferAttribute(pos, i + j).lerp(center, 0.08 + grain * 0.15);
+      pos.setXYZ(i + j, vertex.x, vertex.y, vertex.z);
+      colors.push(cinder.r, cinder.g, cinder.b);
+    }
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }));
+}
+
+// A single terrain-following patch. Each split grows out of a main crack, then cools from its tip inward.
+function makeFissures() {
+  const geo = new THREE.PlaneGeometry(2, 2, 16, 16);
+  geo.rotateX(-Math.PI / 2);
+  const material = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+    uniforms: { uAge: { value: 0 } },
+    vertexShader: `varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `varying vec2 vUv;
+      uniform float uAge;
+      float kink(float x) { return abs(fract(x) * 2.0 - 1.0); }
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        float sector = (atan(p.y, p.x) + 3.141593) * (9.0 / 6.283186);
+        float id = floor(sector);
+        float seed = fract(sin(id * 75.31 + 1.4) * 2719.31);
+        float edge = 0.7 + seed * 0.26;
+        float progress = r / edge;
+        if (progress >= 1.0 || progress > uAge * 2.8) discard;
+        float bend = 0.14 * kink(r * 4.0 + seed) + 0.09 * kink(r * 9.0 + seed * 6.0);
+        float x = fract(sector) - 0.38 - bend;
+        float width = mix(0.055, 0.012, progress);
+        float main = abs(x) * max(0.4, r);
+        float branchStart = 0.36 + seed * 0.19;
+        float fork = r > branchStart ? abs(x + (r - branchStart) * 0.83) * r : 1.0;
+        float d = min(main, fork * 1.6) / width;
+        if (d >= 1.0) discard;
+        float heat = 1.0 - smoothstep(2.5, 10.0, uAge + progress * 2.0);
+        vec3 rock = vec3(0.075, 0.023, 0.018);
+        vec3 lava = mix(vec3(0.76, 0.12, 0.018), vec3(2.0, 0.95, 0.14), heat);
+        vec3 col = mix(rock, lava, (1.0 - smoothstep(0.17, 0.59, d)) * heat);
+        gl_FragColor = vec4(col, (1.0 - smoothstep(0.8, 1.0, d)) * (1.0 - smoothstep(9.0, 12.0, uAge)));
+      }`,
+  });
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.userData.noAO = true;
+  mesh.renderOrder = 5;
+  mesh.frustumCulled = false;
+  mesh.visible = false;
+  return mesh;
 }
 
 export class Meteor implements Spell {
@@ -65,14 +137,23 @@ export class Meteor implements Spell {
     ground.visible = false;
     (ground.material as THREE.ShaderMaterial).polygonOffset = true;
     (ground.material as THREE.ShaderMaterial).polygonOffsetFactor = -4;
-    // The rock: a dark lump inside a white-hot shell of light.
+    // The falling rock. Each tongue of plasma trails upward behind the spinning crust.
     const rock = new THREE.Group();
-    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(2.1, 1), new THREE.MeshBasicMaterial({ color: new THREE.Color(7, 3.2, 1.0), fog: false }));
+    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(2.05, 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(7, 3.2, 1.0), fog: false }));
     const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: new THREE.Color(4, 1.5, 0.4), blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-    glow.scale.setScalar(10);
-    const glow2 = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: new THREE.Color(5, 3.4, 1.4), blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-    glow2.scale.setScalar(5);
-    rock.add(core, glow, glow2);
+    glow.scale.setScalar(7.5);
+    glow.material.opacity = 0.38;
+    const plume = spellRibbons(5, 28, '#ff7628', (strand, t) => {
+      const angle = strand * Math.PI * 2 / 5 + t * (1.5 + strand * 0.15);
+      const radius = 1.65 + 1.6 * Math.sin(t * Math.PI) - t * 1.25;
+      const halfWidth = 0.48 * (1 - t) + 0.04 * Math.sin(t * Math.PI * 5);
+      const y = -1.3 + (10 + (strand % 3) * 3.2) * t;
+      return [
+        [Math.cos(angle - halfWidth) * radius, y, Math.sin(angle - halfWidth) * radius],
+        [Math.cos(angle + halfWidth) * radius, y, Math.sin(angle + halfWidth) * radius],
+      ];
+    });
+    rock.add(core, meteorCrust(), glow, plume);
     rock.visible = false;
     // A thread of light down the fall line: faint while the circles are written, white as the rock comes.
     const beamGeo = new THREE.CylinderGeometry(1, 1, 1, 12, 1, true);
@@ -93,17 +174,17 @@ export class Meteor implements Spell {
     beam.renderOrder = 8;
     beam.frustumCulled = false;
     beam.visible = false;
-    return { beam, active: false, t: 0, power: 1, target: new THREE.Vector3(), from: new THREE.Vector3(), dir: new THREE.Vector3(), circles, ground, rock, passed: 0, fell: false };
+    return { beam, plume, fissures: makeFissures(), fissureAge: Infinity, active: false, t: 0, power: 1, target: new THREE.Vector3(), from: new THREE.Vector3(), dir: new THREE.Vector3(), circles, ground, rock, passed: 0, fell: false };
   }
 
   warmUp(ctx: SpellContext) {
     while (this.strikes.length < SLOTS) {
       const s = this.make();
-      ctx.scene.add(...s.circles, s.ground, s.rock, s.beam);
+      ctx.scene.add(...s.circles, s.ground, s.rock, s.beam, s.fissures);
       this.strikes.push(s);
     }
     const s = this.strikes[0];
-    for (const o of [...s.circles, s.ground, s.rock, s.beam]) o.visible = true;
+    for (const o of [...s.circles, s.ground, s.rock, s.beam, s.fissures]) o.visible = true;
     return [];
   }
 
@@ -149,6 +230,11 @@ export class Meteor implements Spell {
     const { sparks } = ctx.fx;
     const tmp = new THREE.Vector3();
     for (const s of this.strikes) {
+      if (s.fissures.visible) {
+        s.fissureAge += dt;
+        s.fissures.material.uniforms.uAge.value = s.fissureAge;
+        s.fissures.visible = s.fissureAge < 12;
+      }
       if (!s.active) continue;
       s.t += dt;
       const call = Math.min(1, s.t / CALL);
@@ -204,7 +290,9 @@ export class Meteor implements Spell {
         }
         const dist = s.from.distanceTo(s.target);
         s.rock.position.copy(s.from).addScaledVector(s.dir, dist * f * f);
-        s.rock.rotation.x += dt * 9;
+        s.rock.rotation.y = f * 3.8;
+        s.plume.scale.y = 0.25 + 0.75 * f;
+        s.plume.material.uniforms.uTime.value = s.t;
         const left = dist * (1 - f * f);
         // Each circle flares and bursts as the rock punches through it.
         s.circles.forEach((c, i) => {
@@ -220,7 +308,8 @@ export class Meteor implements Spell {
         });
         const back = s.dir.clone().multiplyScalar(-14);
         // A solid tail of fire that cools to a smoke trail hanging in the sky.
-        ctx.vol.emit({ count: 3, pos: s.rock.position, spread: 2.2, vel: back, speed: 2, size: 2.3, grow: 0.9, life: 2.6, heat: 1.5, cool: 1.5, drag: 1.6, fadeAt: 0.4, color: '#665e58' });
+        const wake = tmp.copy(s.rock.position).addScaledVector(s.dir, -2.8);
+        ctx.vol.emit({ count: 3, pos: wake, spread: 2.2, vel: back, speed: 2, size: 2.3, grow: 0.9, life: 2.6, heat: 1.5, cool: 1.5, drag: 1.6, fadeAt: 0.4, color: '#665e58' });
         sparks.emit({ count: 6, pos: s.rock.position, spread: 1.4, vel: back, color: '#ffcf6b', color2: '#ff3d00', intensity: 4, size: 0.2, life: 1.0, speed: 4, gravity: 3 });
         ctx.flash.color.set('#ffaa55');
         ctx.flash.position.copy(s.rock.position);
@@ -254,6 +343,20 @@ export class Meteor implements Spell {
     // The ball of fire is far bigger than the ground it hurts: about half the screen from 45 m.
     blast(ctx, at, { radius: R, damage: 130, force: 28, burn: R * 1.15, scale: 2.1, ejecta: 16, sound: false, star: false, ball: VISUAL * 0.95, visual: VISUAL + 3 * s.power, linger: 13 });
     ctx.sfx.meteorImpact(at);
+    const patch = s.fissures;
+    const size = R * 1.65;
+    patch.position.copy(s.target);
+    patch.scale.set(size, 1, size);
+    const vertices = patch.geometry.getAttribute('position');
+    for (let i = 0; i < vertices.count; i++) {
+      const x = s.target.x + vertices.getX(i) * size;
+      const z = s.target.z + vertices.getZ(i) * size;
+      vertices.setY(i, ctx.groundHeight(x, z) - s.target.y + 0.12);
+    }
+    vertices.needsUpdate = true;
+    patch.material.uniforms.uAge.value = 0;
+    patch.visible = true;
+    s.fissureAge = 0;
     // Embers that hang in the air long after.
     ctx.fx.sparks.emit({ count: 140, pos: at, spread: 2.5, color: '#ffd27a', color2: '#ff3d00', intensity: 3.5, size: 0.16, life: 3.4, speed: 30, gravity: 7, drag: 0.7 });
   }
@@ -261,7 +364,7 @@ export class Meteor implements Spell {
   reset() {
     for (const s of this.strikes) {
       s.active = false;
-      for (const o of [...s.circles, s.ground, s.rock, s.beam]) o.visible = false;
+      for (const o of [...s.circles, s.ground, s.rock, s.beam, s.fissures]) o.visible = false;
     }
   }
 }
