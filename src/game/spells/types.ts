@@ -7,6 +7,7 @@ import type { Particles } from '../effects';
 import type { PostFX } from '../post';
 import type { Sfx } from '../audio';
 import type { GestureLabel } from '../../tracking/gestures';
+import type { SkyRendStroke } from '../../tracking/skyRendSwipe';
 import type { VolumeFx } from '../volume';
 import type { Bolts } from '../bolts';
 import type { MoodId } from '../reaction';
@@ -15,7 +16,7 @@ export type SpellId = 'fireball' | 'meteor' | 'singularity' | 'tornado' | 'vorte
 
 /**
  * How a spell is cast.
- *  instant: one push of the palm, or one click.
+ *  instant: one palm push, a Sky Rend swipe, or one click.
  *  charge:  hold (fist, both hands, or the mouse button) to charge, let go to release.
  */
 export type CastStyle = 'instant' | 'charge';
@@ -23,7 +24,7 @@ export type CastStyle = 'instant' | 'charge';
 /** Where a cast is aimed. Built by the game from the mouse or the tracked hand. */
 export interface Aim {
   /** Directed Sky Rend gesture in display NDC (right and up positive). */
-  skyRendStroke?: { start: THREE.Vector2; end: THREE.Vector2 };
+  skyRendStroke?: SkyRendStroke;
   /** The eye (camera position). */
   eye: THREE.Vector3;
   /** Unit direction from the eye through the reticle. */

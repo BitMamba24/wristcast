@@ -949,13 +949,14 @@ export class Game implements SpellContext {
     this.events.onDwell(dwell.target, dwell.progress);
     const spell = this.current;
     if (spell.id === 'skyrend') {
-      if (this.mode !== 'camera' || !img || (label !== 'open' && label !== 'point') || (spell.cooldownLeft?.() ?? 0) > 0) {
+      const cooldown = spell.cooldownLeft?.() ?? 0;
+      if (this.mode !== 'camera' || !img || (label !== 'open' && label !== 'point') || cooldown > 0) {
         this.swipe.reset();
       } else if (!dwell.select) {
         const stroke = this.swipe.update(label, this.aimNdc, palmScale(img, this.videoAspect), this.lastHandTime, this.camera.aspect);
         if (stroke) this.castNow(1, stroke);
       }
-      this.action = spell.hint.hand;
+      this.action = cooldown > 0 ? `${spell.name} is resting: ${Math.ceil(cooldown)} s` : spell.hint.hand;
       return;
     }
 

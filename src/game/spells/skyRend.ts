@@ -128,7 +128,7 @@ export class SkyRend implements Spell {
   readonly color2 = '#68eafa';
   readonly gesture = 'point';
   readonly style = 'instant';
-  readonly hint = { hand: 'Swipe your hand across the target to cut along your stroke', mouse: 'Click to cut across the target', ready: 'Swipe across the target' };
+  readonly hint = { hand: 'Swipe across the target, then stop your hand', mouse: 'Click to cut across the target', ready: 'Swipe across the target' };
 
   private readonly root = new THREE.Group();
   private readonly rift = riftMesh();
