@@ -133,7 +133,7 @@ export const HAND_NEUTRAL = { x: 0.5, y: 0.48 };
  * uses only the wrist and knuckles, so making a fist or pinching does not move the aim.
  * `lm` are the 21 image landmarks (not mirrored).
  */
-export function handAimNdc(lm: readonly Vec3Like[]) {
+export function handAimNdc(lm: readonly Vec3Like[], videoToScreenAspect?: number) {
   let px = 0, py = 0;
   for (const i of [0, 5, 9, 13, 17]) {
     px += lm[i].x;
@@ -142,6 +142,11 @@ export function handAimNdc(lm: readonly Vec3Like[]) {
   px /= 5;
   py /= 5;
   const clamp = (v: number) => Math.max(-1, Math.min(1, v));
+  if (videoToScreenAspect !== undefined) {
+    // For a drawn cut, preserve the angle in camera pixels after mirroring onto the viewport.
+    const ratio = Math.sqrt(videoToScreenAspect);
+    return { x: clamp((HAND_NEUTRAL.x - px) * 3.3 * ratio), y: clamp((HAND_NEUTRAL.y - py) * 3.3 / ratio) };
+  }
   return { x: clamp((HAND_NEUTRAL.x - px) * 2 * 1.5), y: clamp((HAND_NEUTRAL.y - py) * 2 * 1.7) };
 }
 
