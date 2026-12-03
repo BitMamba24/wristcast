@@ -106,7 +106,8 @@ function glassSplinters() {
         vec3 p = position;
         p.yz = mat2(cos(turn),sin(turn),-sin(turn),cos(turn))*p.yz;
         p *= uOpen;
-        float taper = max(0.0,1.0-pow(aAnchor.x / ${HALF_WIDTH.toFixed(1)}, 2.0));
+        float span = aAnchor.x / ${HALF_WIDTH.toFixed(1)};
+        float taper = max(0.0,1.0-span*span);
         p += vec3(aAnchor.x+uOpen*sin(turn),aAnchor.y*uOpen*taper*(5.2+6.6*s),0.7+uOpen*s*2.7);
         vec3 rim = aAnchor.y>0.0 ? vec3(2.4,1.0,0.2) : vec3(0.24,1.5,2.1);
         vTint = mix(vec3(0.016,0.023,0.070),rim,aFacet*(0.68+0.32*cos(turn)));
