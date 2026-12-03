@@ -314,9 +314,11 @@ export class EclipseGate implements Spell {
       const reach = radius * (1 - (1 - progress) ** 2);
       this.wave.material.uniforms.uAge.value = progress;
       this.wave.material.uniforms.uFade.value = 1 - THREE.MathUtils.smoothstep(after, WAVE - 0.1, END - IMPACT);
+      const previousProgress = saturate((before - IMPACT) / WAVE);
+      const oldReach = radius * (1 - (1 - previousProgress) ** 2);
       for (const m of ctx.monsters) {
         const d = Math.hypot(m.pos.x - this.target.x, m.pos.z - this.target.z);
-        if (!m.alive || this.hit.has(m) || d > reach + m.radius) continue;
+        if (!m.alive || this.hit.has(m) || d > reach + m.radius || d < oldReach - m.radius || previousProgress >= 1) continue;
         m.damage((360 + 240 * this.power) * (1 - 0.55 * saturate(d / radius)), 'arcane', this.target, 26);
         this.hit.add(m);
       }
