@@ -80,7 +80,7 @@ if (only.includes('staff')) {
   const names = await ev('window.__wristcast.game.spells.map((s) => s.name)');
   const tiles = [];
   for (let i = 0; i < names.length; i++) {
-    await page.keyboard.press(`Digit${i + 1}`);
+    await page.keyboard.press(`Digit${(i + 1) % 10}`);
     await sleep(900);
     const style = await ev('window.__wristcast.game.current.style');
     if (style === 'charge') await page.mouse.down();
@@ -96,7 +96,7 @@ if (only.includes('staff')) {
     tiles.push({ name: names[i], data: buf.toString('base64') });
     await sleep(300);
   }
-  const sheet = await browser.newPage({ viewport: { width: 4 * 460 + 5 * 12, height: 2 * (470 + 40) + 3 * 12 }, deviceScaleFactor: 1 });
+  const sheet = await browser.newPage({ viewport: { width: 4 * 460 + 5 * 12, height: Math.ceil(names.length / 4) * (470 + 40 + 12) + 12 }, deviceScaleFactor: 1 });
   await sheet.setContent(`<body style="margin:0;background:#17112b;font:600 22px Inter,system-ui;color:#f2cf7a"><div style="display:grid;grid-template-columns:repeat(4,460px);gap:12px;padding:12px">${tiles
     .map((t) => `<figure style="margin:0"><img src="data:image/jpeg;base64,${t.data}" style="display:block;border-radius:10px"><figcaption style="height:40px;line-height:40px;text-align:center">${t.name}</figcaption></figure>`)
     .join('')}</div></body>`);

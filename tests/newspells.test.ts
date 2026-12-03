@@ -21,7 +21,8 @@ describe('the second row of spells: keys and gestures', () => {
     expect(spellForKey('Digit8')).toBe('star');
     expect(spellForKey('Numpad8')).toBe('star');
     expect(spellForKey('Digit1')).toBe('fireball');
-    expect(spellForKey('Digit9')).toBeNull();
+    expect(spellForKey('Digit9')).toBe('skyrend');
+    expect(spellForKey('Numpad0')).toBe('eclipse');
     expect(SPELL_KEYS.length).toBe(SPELL_ORDER.length);
   });
 

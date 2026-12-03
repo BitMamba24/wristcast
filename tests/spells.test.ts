@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DwellSelector, DWELL_MS, SELECT_GESTURE, SPELL_ORDER, spellForGesture, spellForKey } from '../src/game/spells/select';
+import { DwellSelector, DWELL_MS, SELECT_GESTURE, SPELL_KEYS, SPELL_ORDER, spellForGesture, spellForKey } from '../src/game/spells/select';
 import { classifyHand, GestureRecognizer, type GestureLabel } from '../src/tracking/gestures';
 import { synthHand, type PoseName } from '../src/tracking/synth';
 import { GrassState } from '../src/game/world/grassState';
@@ -21,11 +21,12 @@ describe('gesture -> spell selection', () => {
     expect(spellForGesture('threeSide')).toBe('storm');
     expect(spellForGesture('rockSide')).toBe('sunlance');
     expect(spellForGesture('pinkySide')).toBe('star');
-    // The gestures of the spells that were taken out select nothing now.
-    for (const g of ['open', 'fist', 'pinch', 'none', 'unknown', 'point', 'three', 'down'] as GestureLabel[]) expect(spellForGesture(g)).toBeNull();
-    expect(SPELL_ORDER).toEqual(['fireball', 'meteor', 'singularity', 'tornado', 'vortex', 'storm', 'sunlance', 'star']);
-    SPELL_ORDER.forEach((id, i) => expect(spellForKey(`Digit${i + 1}`)).toBe(id));
-    for (const k of ['Digit9', 'Digit0', 'Minus']) expect(spellForKey(k)).toBeNull();
+    expect(spellForGesture('point')).toBe('skyrend');
+    expect(spellForGesture('three')).toBe('eclipse');
+    for (const g of ['open', 'fist', 'pinch', 'none', 'unknown', 'down'] as GestureLabel[]) expect(spellForGesture(g)).toBeNull();
+    expect(SPELL_ORDER).toEqual(['fireball', 'meteor', 'singularity', 'tornado', 'vortex', 'storm', 'sunlance', 'star', 'skyrend', 'eclipse']);
+    SPELL_ORDER.forEach((id, i) => expect(spellForKey(`Digit${SPELL_KEYS[i]}`)).toBe(id));
+    expect(spellForKey('Digit10')).toBeNull();
     expect(spellForKey('Numpad1')).toBe('fireball');
     expect(spellForKey('Equal')).toBeNull();
     expect(spellForKey('KeyW')).toBeNull();

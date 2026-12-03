@@ -48,6 +48,20 @@ const sunFragment = /* glsl */ `
     if(gl_FragColor.a<0.015) discard;
   }`;
 
+// Raise the shock front above the grass and rooftops. The points already follow the terrain.
+const groundVertex = /* glsl */ `
+  varying vec2 vUv;
+  uniform float uAge;
+  void main() {
+    vUv = uv;
+    float r = length((uv - 0.5) * 2.0);
+    float front = 0.98 * (1.0 - pow(1.0 - uAge, 2.0));
+    float crest = 1.0 - smoothstep(0.0, 0.14, abs(front - r));
+    vec3 displaced = position;
+    displaced.y += 4.8 * crest * smoothstep(0.0, 0.13, uAge) * (1.0 - uAge * 0.4);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
+  }`;
+
 const groundFragment = /* glsl */ `
   varying vec2 vUv;
   uniform float uAge, uFade;
@@ -58,7 +72,7 @@ const groundFragment = /* glsl */ `
     float front=0.98*(1.0-pow(1.0-min(1.0,uAge),2.0));
     float d=front-r+0.006*sin(a*22.0+uAge*8.0);
     float crest=exp(-abs(d)*112.0);
-    float brass=exp(-abs(d-0.052)*62.0);
+    float brass=exp(-abs(d-0.052)*42.0);
     float dusk=exp(-abs(d-0.16)*13.0);
     float streak=pow(0.5+0.5*cos(a*40.0+3.0*sin(a*9.0+r*4.0)),3.0);
     float wake=dusk*(0.22+0.65*streak);
@@ -79,7 +93,7 @@ function gateFace() {
 }
 
 function dial(radius: number, marks: number, color: THREE.Color) {
-  const ring = new THREE.Mesh(bandGeometry(radius, radius + 0.055, 112), runeBandMaterial(color, marks, marks * 3));
+  const ring = new THREE.Mesh(bandGeometry(radius, radius + 0.075, 112), runeBandMaterial(color, marks, marks * 3));
   ring.renderOrder = 6;
   return ring;
 }
@@ -124,13 +138,13 @@ export class EclipseGate implements Spell {
   private readonly outer = dial(0.97, 36, new THREE.Color(1.25, 0.8, 0.29));
   private readonly inner = dial(0.80, 24, new THREE.Color(0.45, 0.83, 1.05));
   private readonly column = shaft();
-  private readonly wave = new THREE.Mesh(new THREE.PlaneGeometry(2, 2, 36, 36), new THREE.ShaderMaterial({
-    vertexShader: vertex, fragmentShader: groundFragment, transparent: true, depthWrite: false,
+  private readonly wave = new THREE.Mesh(new THREE.PlaneGeometry(2, 2, 60, 60), new THREE.ShaderMaterial({
+    vertexShader: groundVertex, fragmentShader: groundFragment, transparent: true, depthWrite: false,
     side: THREE.DoubleSide, forceSinglePass: true, uniforms: { uAge: { value: 0 }, uFade: { value: 0 } },
   }));
   private readonly target = new THREE.Vector3();
   private readonly temp = new THREE.Vector3();
-  private readonly lifted: Piece[] = [];
+  private readonly lifted: { piece: Piece; startY: number }[] = [];
   private readonly hit = new Set<SpellTarget>();
   private age = -1;
   private power = 0;
@@ -159,7 +173,7 @@ export class EclipseGate implements Spell {
     const heading = this.temp.copy(aim.dir).setY(0).normalize();
     const distance = Math.max(36, Math.hypot(this.target.x - aim.eye.x, this.target.z - aim.eye.z));
     this.sky.position.copy(aim.eye).addScaledVector(heading, distance);
-    this.sky.position.y = Math.max(this.target.y + 9, aim.eye.y + distance * 0.29);
+    this.sky.position.y = Math.max(this.target.y + 9, aim.eye.y + distance * 0.44);
     this.sky.lookAt(aim.eye);
     return distance;
   }
@@ -170,8 +184,8 @@ export class EclipseGate implements Spell {
     this.face.material.uniforms.uFade.value = fade;
     this.outer.rotation.set(1.14 + Math.sin(time * 0.4) * 0.22, time * 0.15, -0.34);
     this.inner.rotation.set(0.36, -time * 0.27, 0.94);
-    this.outer.material.uniforms.uGlow.value = 0.80 * fade;
-    this.inner.material.uniforms.uGlow.value = 0.85 * fade;
+    this.outer.material.uniforms.uGlow.value = 1.65 * fade;
+    this.inner.material.uniforms.uGlow.value = 1.5 * fade;
   }
 
   charging(ctx: SpellContext, aim: Aim, level: number) {
@@ -179,10 +193,10 @@ export class EclipseGate implements Spell {
     if (!this.stopCharge) this.stopCharge = ctx.sfx.eclipseCharge();
     const distance = this.aimGate(aim);
     this.sky.visible = true;
-    this.sky.scale.setScalar(distance * (0.08 + 0.18 * level));
+    this.sky.scale.setScalar(distance * (0.12 + 0.38 * level));
     this.drawDial(ctx.time, 0.13 + level * 0.78, Math.min(1, level * 5 + 0.1));
     ctx.mood('eclipse', level * 0.67, this.sky.position);
-    ctx.viewLift(THREE.MathUtils.clamp(-Math.asin(aim.dir.y) + 0.06, 0, 1.25) * level);
+    ctx.viewLift(THREE.MathUtils.clamp(-Math.asin(aim.dir.y) + 0.16, 0, 1.25) * level);
   }
 
   chargeCancel() {
@@ -196,8 +210,8 @@ export class EclipseGate implements Spell {
     this.chargeCancel();
     const distance = this.aimGate(aim);
     this.power = power;
-    this.releaseTip = THREE.MathUtils.clamp(-Math.asin(aim.dir.y) + 0.06, 0, 1.25);
-    this.sky.scale.setScalar(distance * (0.20 + 0.06 * power));
+    this.releaseTip = THREE.MathUtils.clamp(-Math.asin(aim.dir.y) + 0.16, 0, 1.25);
+    this.sky.scale.setScalar(distance * (0.32 + 0.18 * power));
     this.sky.visible = true;
     this.age = 0;
     this.cool = 18;
@@ -219,7 +233,7 @@ export class EclipseGate implements Spell {
     const axis = this.temp.copy(this.sky.position).sub(this.target);
     const height = axis.length();
     this.column.position.copy(this.target).addScaledVector(axis, 0.5);
-    this.column.scale.set(radius * 0.25, height, radius * 0.25);
+    this.column.scale.set(radius * 0.34, height, radius * 0.34);
     this.column.quaternion.setFromUnitVectors(THREE.Object3D.DEFAULT_UP, axis.normalize());
 
     // Choose the closest hulls once. No global scene scan while an eclipse is running.
@@ -227,10 +241,15 @@ export class EclipseGate implements Spell {
     this.lifted.length = 0;
     const distanceSq = (p: Piece) => p.mesh.position.distanceToSquared(this.target);
     const eligible = Array.from(d.pieces.values()).filter(p => distanceSq(p) < radius * radius && p.dieAt === Infinity);
-    eligible.sort((a, b) => distanceSq(a) - distanceSq(b));
+    // Roof timbers and high blocks have a clear path upward. Foundation stones are pinned by the building above.
+    const liftOrder = (p: Piece) => {
+      const dx = p.mesh.position.x - this.target.x, dz = p.mesh.position.z - this.target.z;
+      return dx * dx + dz * dz - 4 * (p.mesh.position.y - this.target.y);
+    };
+    eligible.sort((a, b) => liftOrder(a) - liftOrder(b));
     for (const p of eligible.slice(0, 40)) {
       d.makeDynamic(p);
-      this.lifted.push(p);
+      this.lifted.push({ piece: p, startY: p.mesh.position.y });
     }
     // Even in an empty field, stones rise out of the dirt under the shadow.
     for (let i = 0; i < 38; i++) {
@@ -243,10 +262,10 @@ export class EclipseGate implements Spell {
   private suspend(ctx: SpellContext, dt: number) {
     const radius = this.areaRadius(this.power);
     const lift = THREE.MathUtils.smoothstep(this.age, 0, 1.7);
-    this.lifted.forEach((p, index) => {
+    this.lifted.forEach(({ piece: p, startY }, index) => {
       if (!ctx.destructibles.pieces.has(p.id)) return;
       const pos = p.mesh.position, speed = p.body.linvel();
-      const altitude = ctx.groundHeight(pos.x,pos.z) + 3 + lift * (9 + index % 8);
+      const altitude = startY + 2.0 + lift * (13 + index % 8);
       const dy = THREE.MathUtils.clamp((altitude - pos.y) * 6 - speed.y * 3, -18, 35);
       const massDt = p.body.mass() * dt;
       this.temp.set(-(pos.z - this.target.z) * 0.13, 14 + dy, (pos.x - this.target.x) * 0.13).multiplyScalar(massDt);
@@ -270,7 +289,7 @@ export class EclipseGate implements Spell {
     ctx.addShake(0.85, this.target, 210);
     ctx.smash(this.target, radius * 0.67, 24);
     ctx.grass.burn(this.target.x, this.target.z, radius * 0.76, 0.75);
-    for (const p of this.lifted) {
+    for (const { piece: p } of this.lifted) {
       if (!ctx.destructibles.pieces.has(p.id)) continue;
       const dx = p.mesh.position.x - this.target.x, dz = p.mesh.position.z - this.target.z;
       const h = Math.hypot(dx, dz) || 1;

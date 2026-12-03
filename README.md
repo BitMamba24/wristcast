@@ -3,7 +3,7 @@
 An open-world wizard game for the browser that you play with your real hands through a
 laptop webcam (or with mouse and keys). You walk a drawn, cel-shaded valley of flower
 meadows, woods, a river and a lake, with a village, a castle, a windmill and ruins in it,
-with eight spells and one enormous problem: a moss giant that is walking toward you.
+with ten spells and one enormous problem: a moss giant that is walking toward you.
 Nearly everything in the valley can be broken.
 
 Live: https://game.sulnius.com
@@ -34,10 +34,12 @@ Working name; rename freely.
   | 6 | Chidori | 3 fingers turned sideways | push an open palm toward the screen |
   | 7 | Kamehameha | horns turned sideways | press your wrists together, one hand above the other, to gather light; part them to fire |
   | 8 | Spirit Bomb | pinky turned sideways | raise both hands above your head and hold while the light gathers (4 s for the full size); push both hands toward the screen to throw |
+  | 9 | Sky Rend | index finger up | push an open palm toward the screen |
+  | 0 | Eclipse Gate | three fingers upright | make a fist to charge, then open your hand |
 
   Holding a fist never switches spells, so a long charge is safe.
 
-- **Staff or hands, never both.** Spells 1 to 4 are cast with the staff: it floats where
+- **Staff or hands, never both.** Spells 1 to 4, 9 and 0 are cast with the staff: it floats where
   your hand is and your hand itself is not drawn. Spells 5 to 8 are cast with bare hands:
   the staff sinks out of view and your own hands are drawn instead, copied from the 21
   tracked points of each (pointing, pinching, a roll of the wrist all show), where they are
@@ -73,8 +75,8 @@ Working name; rename freely.
 - **Click the scene** to take the mouse (pointer lock). Move the mouse to look; spells go
   to the crosshair. `Esc` frees the mouse. Where a browser refuses pointer lock the mouse
   still looks, without the lock.
-- **Click** casts Fireball, Fire Tornado and Chidori. **Hold and let go** charges and
-  releases Meteor, Singularity, Rasengan, Kamehameha and Spirit Bomb.
+- **Click** casts Fireball, Fire Tornado, Chidori and Sky Rend. **Hold and let go** charges and
+  releases Meteor, Singularity, Rasengan, Kamehameha, Spirit Bomb and Eclipse Gate.
 - With spells 5 to 8 the staff is put away and one or two hands appear, posed for the
   spell: an open palm under the orb, wrists together for the Kamehameha, both arms raised
   under the star (the view tips up to show it), and a thrust forward on the cast.
@@ -82,14 +84,14 @@ Working name; rename freely.
   turn like the arrows, at about 120 degrees a second, easing in and out, a little faster
   at a sprint; `Q` / `E` step sideways. Before the mouse is taken, holding the button and
   dragging turns the view as well.
-- `Shift` sprints, `Space` jumps, `1`-`8` pick a
+- `Shift` sprints, `Space` jumps, `1`–`9` and `0` pick a
   spell, `R` puts the valley back as it was, `M` mutes, `H` hides the webcam preview,
   `?` shows the controls.
 
 Area spells show a ring on the ground where they will land. At zero health you fall and
 wake up at the start.
 
-**The screen is kept clear.** Top left: eight small spell icons with their keys (a ring
+**The screen is kept clear.** Top left: ten small spell icons with their keys (a ring
 sweeps round an icon while its gesture is held, and empties while the spell rests), the
 spell's name, a slim health bar and the count of giants felled. Top centre: the giant's
 health as one thin line. Top right: `?` (the controls) and a gear (quality, sound, volume,
@@ -159,7 +161,11 @@ so and the changes last until the page is closed.
   gathers light between two hands and fires a thick beam for about two seconds. Bright arcs travel
   down the beam as it follows the reticle and scorches a line across the ground. Spirit Bomb draws
   motes of light from the whole valley into a huge sphere overhead for four seconds and throws it
-  for the biggest blast in the game. It then rests for 14 seconds (the spell bar counts down).
+  for a blast that covers the rune circle. It then rests for 14 seconds (the spell bar counts down).
+- **Sky Rend** traces a diagonal across the target. A star-lit tear opens along that line.
+  Walls intersecting the cut split and fall away from the seam.
+- **Eclipse Gate** darkens the sky over the target. A golden corona turns above the valley
+  while debris rises. When the gate shuts, the debris falls and a shockwave crosses the ground.
 - **Big hits** stop the world for a few hundredths of a second. A burst of colored ink marks the
   impact while the valley stays visible around it. A charge draws speed lines, a flame round the
   staff or the hands, and dust and stones up off the ground. A release punches the view in.

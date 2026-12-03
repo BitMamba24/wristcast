@@ -36,6 +36,8 @@ export const MOODS = {
   sun: { tint: [1.1, 1.02, 0.86], saturation: 1.06, exposure: 1.02, storm: 0.25, stormTint: [1.0, 0.8, 0.5], haze: 0.75, lens: 0, blur: 0.06 },
   /** Gathering Star: the sky darkens behind it and everything under it is lit a cold white. */
   star: { tint: [0.99, 1.0, 1.06], saturation: 0.86, exposure: 1.06, storm: 0.6, stormTint: [0.4, 0.4, 0.58], haze: 0, lens: 0, blur: 0 },
+  /** Eclipse Gate pulls the daylight out of the valley, leaving its corona in gold. */
+  eclipse: { tint: [0.83, 0.83, 1.03], saturation: 0.58, exposure: 0.79, storm: 0.95, stormTint: [0.13, 0.095, 0.24], haze: 0, lens: 0, blur: 0 },
   /** Storm Edge: the instant after the strike, drained and cold. */
   spark: { tint: [1.06, 1.02, 0.9], saturation: 0.7, exposure: 1.08, storm: 0.4, stormTint: [0.5, 0.48, 0.42], haze: 0, lens: 0, blur: 0 },
 } satisfies Record<string, Grade>;

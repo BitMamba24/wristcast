@@ -60,7 +60,7 @@ html, body {
 #vitals .slain svg { width: 11px; height: 11px; }
 
 /* The giant's health: one slim line at the top, only while a giant is alive */
-#boss { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); width: min(380px, calc(100vw - 760px)); min-width: 180px; opacity: 0; transition: opacity 0.6s var(--ease); pointer-events: none; }
+#boss { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); width: min(380px, calc(100vw - 836px)); min-width: 180px; opacity: 0; transition: opacity 0.6s var(--ease); pointer-events: none; }
 #boss.on { opacity: 1; }
 #boss .name { font-family: Cinzel, serif; font-weight: 600; font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; text-align: center; color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8); margin-bottom: 3px; }
 #boss .name span { font-family: Inter, system-ui, sans-serif; font-weight: 500; letter-spacing: 0; text-transform: none; opacity: 0.85; margin-left: 5px; }
@@ -223,5 +223,8 @@ html, body {
   #pip { bottom: 34px; }
   .controls td:nth-child(3), .controls th:nth-child(3) { display: none; }
   #help .sheet { padding: 16px; }
+}
+@media (max-width: 430px) {
+  #spellbar { display: grid; grid-template-columns: repeat(5, 30px); row-gap: 8px; }
 }
 .credits { font-size: 11px; color: var(--muted); opacity: 0.75; margin: 10px 0 0; line-height: 1.45; }
