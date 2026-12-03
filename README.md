@@ -34,7 +34,7 @@ Working name; rename freely.
   | 6 | Chidori | 3 fingers turned sideways | push an open palm toward the screen |
   | 7 | Kamehameha | horns turned sideways | press your wrists together, one hand above the other, to gather light; part them to fire |
   | 8 | Spirit Bomb | pinky turned sideways | raise both hands above your head and hold while the light gathers (4 s for the full size); push both hands toward the screen to throw |
-  | 9 | Sky Rend | index finger up | push an open palm toward the screen |
+  | 9 | Sky Rend | index finger up | swipe across the target with that finger raised or with an open palm, then stop |
   | 0 | Eclipse Gate | three fingers upright | make a fist to charge, then open your hand |
 
   Holding a fist never switches spells, so a long charge is safe.
@@ -162,8 +162,9 @@ so and the changes last until the page is closed.
   down the beam as it follows the reticle and scorches a line across the ground. Spirit Bomb draws
   motes of light from the whole valley into a huge sphere overhead for four seconds and throws it
   for a blast that covers the rune circle. It then rests for 14 seconds (the spell bar counts down).
-- **Sky Rend** traces a diagonal across the target. A star-lit tear opens along that line.
-  Walls intersecting the cut split and fall away from the seam.
+- **Sky Rend** follows the direction of your hand. Swipe the reticle across the wall and stop.
+  A gold line marks the stroke as you draw. The rift opens in the same direction, and both sides of
+  the wall fall away from the cut. A mouse click uses the original diagonal.
 - **Eclipse Gate** darkens the sky over the target. A golden corona turns above the valley
   while debris rises. When the gate shuts, the debris falls and a shockwave crosses the ground.
 - **Big hits** stop the world for a few hundredths of a second. A burst of colored ink marks the

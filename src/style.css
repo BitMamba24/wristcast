@@ -102,6 +102,11 @@ html, body {
 .controls.cam .cam-only { display: table-cell; }
 
 /* Aim reticle: follows the crosshair or the tracked hand */
+#swipe-guide {
+  position: absolute; top: 0; left: 0; height: 2px; pointer-events: none; transform-origin: 0 50%;
+  border-radius: 2px; background: linear-gradient(90deg, #ffc66a80, #ffdb91 70%, #edffff);
+  box-shadow: 0 0 5px #584318;
+}
 #reticle {
   position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%;
   border: 1.5px solid color-mix(in srgb, var(--c, #fff) 80%, #fff); opacity: 0.85;
