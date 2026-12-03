@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { AI_CONFIG, newBrain, think, type AIState, type Brain, type MonsterKind } from './monsterAI';
 import { Shockwave } from './effects';
+import { sharedUniforms } from './materials';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { addOutline, outlineMaterial } from './toon';
 import type { DamageKind, DebrisApi, GrassApi, SpellParticles, SpellTarget } from './spells/types';
@@ -69,7 +70,7 @@ interface MonsterLook {
  */
 function monsterMaterial(color: THREE.ColorRepresentation, u: MonsterUniforms, look: MonsterLook = {}) {
   const m = new THREE.MeshStandardMaterial({ color, roughness: look.rough ?? 0.95, metalness: 0 });
-  const own = { uMoss: { value: look.moss ?? 0.8 }, uVeins: { value: look.veins ?? 0.3 }, uTime: timeUniform };
+  const own = { uDaylight: sharedUniforms.uDaylight, uMoss: { value: look.moss ?? 0.8 }, uVeins: { value: look.veins ?? 0.3 }, uTime: timeUniform };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u, own);
     sh.vertexShader = sh.vertexShader
@@ -79,7 +80,7 @@ function monsterMaterial(color: THREE.ColorRepresentation, u: MonsterUniforms, l
       .replace(
         '#include <common>',
         `#include <common>
-        uniform float uFlash, uFrost, uDissolve, uMoss, uVeins, uTime; varying vec3 vObj; varying float vUpN;
+        uniform float uFlash, uFrost, uDissolve, uMoss, uVeins, uTime, uDaylight; varying vec3 vObj; varying float vUpN;
         float mHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
         float mNoise(vec3 p) {
           vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -111,7 +112,7 @@ function monsterMaterial(color: THREE.ColorRepresentation, u: MonsterUniforms, l
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         // A little self-light, so a monster with the sun behind it is not a black shape.
-        totalEmissiveRadiance += diffuseColor.rgb * 0.16;
+        totalEmissiveRadiance += diffuseColor.rgb * 0.16 * uDaylight;
         totalEmissiveRadiance += vec3(0.25, 1.5, 1.05) * mVein * (0.75 + 0.25 * sin(uTime * 2.0 + vObj.y * 3.0));
         // Light the cracks and grazing facets on a hit. The broad stone faces keep their shading.
         float grazing = 1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0);

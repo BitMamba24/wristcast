@@ -46,6 +46,7 @@ type Rnd = () => number;
 const rng = (seed: number): Rnd => () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 
 interface Wind {
+  uDaylight: { value: number };
   uTime: { value: number };
   uWind: { value: THREE.Vector2 };
 }
@@ -204,7 +205,7 @@ function treeMaterial(wind: Wind) {
       .replace(
         '#include <common>',
         `#include <common>
-        varying float vLeaf; varying vec3 vObj;
+        uniform float uDaylight; varying float vLeaf; varying vec3 vObj;
         float tHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
         float tNoise(vec3 p) {
           vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -222,7 +223,7 @@ function treeMaterial(wind: Wind) {
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        totalEmissiveRadiance += diffuseColor.rgb * 0.1 * vLeaf;`,
+        totalEmissiveRadiance += diffuseColor.rgb * 0.1 * vLeaf * uDaylight;`,
       );
   };
   m.customProgramCacheKey = () => 'tree-blob';
@@ -522,5 +523,14 @@ export function makeHills(sunDir: THREE.Vector3) {
   floor.position.y = -1.5;
   floor.userData.noAO = true;
   group.add(floor);
-  return group;
+  const dayFloor = floor.material.color.clone();
+  const nightTint = new THREE.Color(0.042, 0.06, 0.13);
+  return {
+    group,
+    setSunTaken(amount: number) {
+      // The mountain rings use baked sunlight in their vertex colors.
+      mat.color.setRGB(1, 1, 1).lerp(nightTint, amount);
+      floor.material.color.copy(dayFloor).multiply(mat.color);
+    },
+  };
 }
