@@ -467,6 +467,36 @@
       "duration": 2.75,
       "loop": false,
       "channels": 1
+    },
+    "accent_skyrend_call": {
+      "file": "accent_skyrend_call.m4a",
+      "duration": 0.85,
+      "loop": false,
+      "channels": 1
+    },
+    "accent_skyrend_cut": {
+      "file": "accent_skyrend_cut.m4a",
+      "duration": 2.1,
+      "loop": false,
+      "channels": 1
+    },
+    "accent_eclipse_charge": {
+      "file": "accent_eclipse_charge.m4a",
+      "duration": 2.6,
+      "loop": false,
+      "channels": 1
+    },
+    "accent_eclipse_open": {
+      "file": "accent_eclipse_open.m4a",
+      "duration": 3.05,
+      "loop": false,
+      "channels": 1
+    },
+    "accent_eclipse_fall": {
+      "file": "accent_eclipse_fall.m4a",
+      "duration": 3.25,
+      "loop": false,
+      "channels": 1
     }
   }
 }

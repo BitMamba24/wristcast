@@ -108,9 +108,66 @@ def spirit_bomb(s):
     s.air(.06, 1.4, 2700, 680, .55, .15, .41)
 
 
+
+def skyrend_call(s):
+    # The filament pulls taut. Two glass harmonics converge just before the cut.
+    s.air(0, .14, 5100, 900, .62, .002, .033)
+    for partial, gain in [(1, .52), (2, .28), (3, .19), (5, .12)]:
+        s.tone(.018, .78, 312 * partial, 586 * partial, gain, 1.1, .14, .31)
+        s.tone(.029, .78, 344 * partial, 587 * partial, gain * .46, .95, .18, .24)
+    s.air(.08, .68, 900, 6000, .84, .30, .65)
+
+
+def skyrend_cut(s):
+    # A fast metallic tear with a widening split in pitch, then the weight of the shear.
+    for at, pitch, gain in [(0, 1880, 1.0), (.024, 1150, .68), (.073, 815, .42)]:
+        s.air(at, .32, 7400, 650, gain, .002, .094)
+        s.tone(at, .65, pitch, pitch * .21, gain * .63, .18, .003, .42)
+        s.tone(at, .42, pitch * .57, pitch * 1.68, gain * .19, .10, .002)
+    s.tone(.105, .87, 181, 41, 1.3, .28, .012)
+    s.air(.16, 1.55, 1800, 115, .95, .055, .55, 17)
+    # Fragments ring, answering the initial tear at increasing distances.
+    for i, t in enumerate([.35, .59, .93]):
+        s.tone(t, 1.05, 1410 / (1 + i*.27), 999 / (1 + i*.31), .20 / (i+1), .35, .013, .42)
+
+
+def eclipse_charge(s):
+    # Clock teeth tick faster as a bowed fifth climbs underneath.
+    for freq, gain in [(73.42, .62), (110, .40), (220, .16), (331, .12)]:
+        s.tone(0, 2.55, freq * .9, freq * 2, gain, 3.2, .37, .42)
+    for i, at in enumerate([.06, .55, .97, 1.32, 1.61, 1.85, 2.05, 2.20, 2.32]):
+        pitch = 1060 + i * 92
+        s.tone(at, .11, pitch, pitch * .37, .68, .017, .001)
+        s.air(at + .012, .075, 5000, 1900, .6, .001, .021)
+
+
+def eclipse_open(s):
+    # A suspended bell chord grows over the ridge while the light goes out.
+    for i, freq in enumerate([73.42, 110, 164.81, 233.08]):
+        at = .12 * i
+        s.tone(at, 2.84, freq*1.013, freq, .60 / sqrt(i+1), 2.3, .09 + .08*i, .4)
+        s.tone(at, 1.8, freq*2.72, freq*2.70, .31 / sqrt(i+1), .77, .032)
+        s.tone(at, 1.5, freq*4.11, freq*4.08, .14 / sqrt(i+1), .48, .016)
+    s.air(.02, 2.9, 440, 2900, 1.0, .70, 2.0, 5)
+    s.tone(2.2, .52, 690, 1040, .24, .65, .21, .22)
+
+
+def eclipse_fall(s):
+    # The disk shuts with one dry blow; the ground answers a fraction of a second later.
+    s.air(0, .22, 7000, 1100, 1.15, .001, .058)
+    s.tone(0, .35, 760, 144, .70, .105, .002)
+    s.tone(.11, 1.6, 116, 35, .96, .53, .014)
+    s.air(.14, 2.5, 1200, 74, 1.52, .035, .74, 9)
+    for i, freq in enumerate([73.42, 110, 146.83, 220]):
+        s.tone(.18+i*.06, 2.85, freq*1.018, freq, .48 / sqrt(i+1), 1.08, .09, .3)
+    for i, at in enumerate([.45, .68, 1.04, 1.57]):
+        s.air(at, .33, 1900-200*i, 270, .76/(1+.38*i), .008, .098)
+
 def main():
     voices = [(fireball, .54), (meteor, 1.18), (singularity, .82), (tornado, .81),
-              (rasengan, .78), (chidori, .60), (kamehameha, .83), (spirit_bomb, 2.75)]
+              (rasengan, .78), (chidori, .60), (kamehameha, .83), (spirit_bomb, 2.75),
+              (skyrend_call, .85), (skyrend_cut, 2.1), (eclipse_charge, 2.6),
+              (eclipse_open, 3.05), (eclipse_fall, 3.25)]
     manifest_path = OUT / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
     for render, duration in voices:
