@@ -247,6 +247,44 @@ check(s.skyrends === 0 && s.eclipses === 0 && s.cooldowns.skyrend === 0 && s.coo
   s.world.baked === s.world.buildings && s.errors.length === 0 && errors.length === 0,
   'both new spells reset cleanly after casting on the village');
 
+// A hand stroke ends over grass, but crosses the cottage. Its cap must come from the
+// crossed wall, and the guide must disappear as soon as the spell fires.
+await page.keyboard.press('Escape');
+await w('enter', 'camera');
+await w('teleport', -10, 13, 0);
+await w('lookAtBuilding', 'Green cottage', 0.53);
+const strokeUI = await page.evaluate(async () => {
+  const api = window.__wristcast;
+  const guide = document.querySelector('#swipe-guide');
+  let visibleDuringSwipe = false;
+  const hand = async (pose, from, to, duration) => {
+    const start = performance.now();
+    let progress = 0;
+    while (progress < 1) {
+      progress = Math.min(1, (performance.now() - start) / duration);
+      api.inject(pose, from + (to - from) * progress, 0.60, 0.17, 4);
+      await new Promise(resolve => setTimeout(resolve, 25));
+      if (from !== to && !guide.hidden) visibleDuringSwipe = true;
+    }
+  };
+  await hand('point', 0.61, 0.61, 950);
+  await hand('open', 0.61, 0.61, 450);
+  await hand('open', 0.61, 0.39, 320);
+  await hand('open', 0.39, 0.39, 450);
+  return { visibleDuringSwipe, hiddenAfter: guide.hidden };
+});
+s = await until(st => st.skyrends === 1 && st.pieces > initialPieces, 4000, 40);
+check(s.spell === 'skyrend' && s.skyrends === 1 && s.pieces > initialPieces,
+  'a horizontal hand swipe splits the cottage and casts Sky Rend once');
+check(strokeUI.visibleDuringSwipe && strokeUI.hiddenAfter, 'the swipe guide tracks the hand and clears on release');
+await w('clearHand');
+await w('enter', 'mouse');
+await page.keyboard.press('KeyR');
+await page.keyboard.press('Digit1');
+await w('clearMonsters');
+await w('god', true);
+await recenter();
+
 // ------------------------------------------------------------------ walking
 await w('teleport', -34, 46, 0.5);
 await sleep(300);

@@ -29,6 +29,7 @@ const chargeEl = $<HTMLDivElement>('#charge');
 const chargeFill = chargeEl.querySelector('.fill') as HTMLDivElement;
 const chargeLabel = $<HTMLSpanElement>('#charge-label');
 const reticle = $<HTMLDivElement>('#reticle');
+const swipeGuide = $<HTMLDivElement>('#swipe-guide');
 const hurtEl = $<HTMLDivElement>('#hurt');
 const hpFill = $<HTMLDivElement>('#hp-fill');
 const hpText = $<HTMLSpanElement>('#hp-text');
@@ -516,6 +517,16 @@ function hudFrame() {
   const w = canvas.clientWidth, h = canvas.clientHeight;
   reticle.style.transform = `translate(${((game.aimNdc.x * w) / 2).toFixed(1)}px, ${((-game.aimNdc.y * h) / 2).toFixed(1)}px)`;
   reticle.classList.toggle('target', !!game.aimTarget);
+  const stroke = game.skyRendSwipe;
+  swipeGuide.hidden = !stroke;
+  if (stroke) {
+    const x = (1 + stroke.start.x) * w / 2;
+    const y = (1 - stroke.start.y) * h / 2;
+    const dx = (stroke.end.x - stroke.start.x) * w / 2;
+    const dy = (stroke.start.y - stroke.end.y) * h / 2;
+    swipeGuide.style.width = `${Math.hypot(dx, dy)}px`;
+    swipeGuide.style.transform = `translate(${x}px, ${y - 1}px) rotate(${Math.atan2(dy, dx)}rad)`;
+  }
   // Webcam play: the screen edges show where a hand turns the view, and light up as it does.
   const et = game.edgeTurn;
   edgeEls.r.style.opacity = String(Math.max(0, et.x));

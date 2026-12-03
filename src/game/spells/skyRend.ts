@@ -128,7 +128,7 @@ export class SkyRend implements Spell {
   readonly color2 = '#68eafa';
   readonly gesture = 'point';
   readonly style = 'instant';
-  readonly hint = { hand: 'Aim at a wall and push your palm to cut it', mouse: 'Click to cut across the target', ready: 'Push an open palm' };
+  readonly hint = { hand: 'Swipe across the target, then stop your hand', mouse: 'Click to cut across the target', ready: 'Swipe across the target' };
 
   private readonly root = new THREE.Group();
   private readonly rift = riftMesh();
@@ -139,6 +139,7 @@ export class SkyRend implements Spell {
   private readonly forward = new THREE.Vector3();
   private readonly point = new THREE.Vector3();
   private readonly scratch = new THREE.Vector3();
+  private directed = false;
   private age = Infinity;
   private cooldown = 0;
   private cuts: Piece[] = [];
@@ -163,23 +164,43 @@ export class SkyRend implements Spell {
     if (this.cooldown > 0) return;
     if (!this.root.parent) ctx.scene.add(this.root);
     const range = Math.min(96, aim.point.distanceTo(aim.eye));
-    this.point.copy(aim.eye).addScaledVector(aim.dir, range);
-    this.point.y = Math.max(this.point.y, ctx.groundHeight(this.point.x, this.point.z) + 1.3);
-    this.forward.set(aim.dir.x, 0, aim.dir.z);
-    if (this.forward.lengthSq() < 0.0001) {
-      ctx.camera.getWorldDirection(this.forward);
-      this.forward.y = 0;
-      if (this.forward.lengthSq() < 0.0001) this.forward.set(0, 0, -1);
+    this.directed = !!aim.skyRendStroke;
+    const normal = this.scratch;
+    if (aim.skyRendStroke) {
+      // Unproject at equal clip depth. This gives the signed stroke tangent in camera
+      // space, including projection aspect, roll and pitch. The eye and both stroke
+      // rays span the physical cut plane all the way through the wall.
+      ctx.camera.updateWorldMatrix(true, false);
+      const { start, end } = aim.skyRendStroke;
+      const eye = ctx.camera.getWorldPosition(new THREE.Vector3());
+      const a = new THREE.Vector3(start.x, start.y, 0).unproject(ctx.camera);
+      const b = new THREE.Vector3(end.x, end.y, 0).unproject(ctx.camera);
+      this.across.subVectors(b, a).normalize();
+      normal.crossVectors(this.across, a.sub(eye)).normalize();
+      if (normal.lengthSq() < 0.5) return;
+      this.forward.crossVectors(normal, this.across).normalize();
+      this.plane.setFromNormalAndCoplanarPoint(normal, eye);
+      this.point.copy(aim.point).sub(eye).clampLength(0, 96).add(eye);
+      this.plane.projectPoint(this.point, this.point);
+      // Pull the seam slightly out of the hit surface along the same plane.
+      this.root.position.copy(this.point).addScaledVector(this.forward, -0.15);
+    } else {
+      this.point.copy(aim.eye).addScaledVector(aim.dir, range);
+      this.point.y = Math.max(this.point.y, ctx.groundHeight(this.point.x, this.point.z) + 1.3);
+      this.forward.set(aim.dir.x, 0, aim.dir.z);
+      if (this.forward.lengthSq() < 0.0001) {
+        ctx.camera.getWorldDirection(this.forward);
+        this.forward.y = 0;
+        if (this.forward.lengthSq() < 0.0001) this.forward.set(0, 0, -1);
+      }
+      this.forward.normalize();
+      this.across.crossVectors(this.forward, UP).multiplyScalar(Math.cos(TILT)).addScaledVector(UP, Math.sin(TILT));
+      normal.crossVectors(this.across, this.forward);
+      this.plane.setFromNormalAndCoplanarPoint(normal, this.point);
+      const inset = Math.max(-0.5, 12 - Math.hypot(this.point.x - aim.eye.x, this.point.z - aim.eye.z));
+      this.root.position.copy(this.point).addScaledVector(this.forward, inset);
     }
-    this.forward.normalize();
-    this.across.crossVectors(this.forward, UP).multiplyScalar(Math.cos(TILT)).addScaledVector(UP, Math.sin(TILT));
-    const normal = this.scratch.crossVectors(this.across, this.forward);
-    this.plane.setFromNormalAndCoplanarPoint(normal, this.point);
     this.root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(this.across, normal, this.forward.clone().negate()));
-    // Looking straight down or touching a wall still leaves room to see the tear.
-    // Moving the visual along the cut plane leaves the physical cut on the reticle.
-    const inset = Math.max(-0.5, 12 - Math.hypot(this.point.x - aim.eye.x, this.point.z - aim.eye.z));
-    this.root.position.copy(this.point).addScaledVector(this.forward, inset);
     this.seal.position.set(0, 0, 0.65);
     this.root.visible = true;
     this.age = 0;
@@ -232,11 +253,18 @@ export class SkyRend implements Spell {
     for (const id of buildingIds) ctx.destructibles.activateBuilding(id);
     for (const p of ctx.destructibles.pieces.values()) {
       if (!buildingIds.includes(p.building) || p.dieAt !== Infinity) continue;
-      const altitude = this.plane.distanceToPoint(p.mesh.position);
-      if (altitude <= p.radius * 0.45) continue;
+      const offset = this.plane.distanceToPoint(p.mesh.position);
+      if ((this.directed ? Math.abs(offset) : offset) <= p.radius * 0.45) continue;
       ctx.destructibles.makeDynamic(p);
       const m = p.body.mass();
-      p.body.applyImpulse({ x: (this.across.x * 5 + this.plane.normal.x * 4) * m, y: 6.8 * m, z: (this.across.z * 5 + this.plane.normal.z * 4) * m }, true);
+      if (this.directed) {
+        // Uncut wall and roof sections peel apart on their own side of the swipe.
+        const outward = this.scratch.copy(this.plane.normal).multiplyScalar(Math.sign(offset) * 5);
+        outward.y = Math.max(0, outward.y) + 1;
+        p.body.applyImpulse(outward.multiplyScalar(m), true);
+      } else {
+        p.body.applyImpulse({ x: (this.across.x * 5 + this.plane.normal.x * 4) * m, y: 6.8 * m, z: (this.across.z * 5 + this.plane.normal.z * 4) * m }, true);
+      }
     }
     for (const m of ctx.monsters) {
       const offset = this.scratch.copy(m.pos).sub(this.point);

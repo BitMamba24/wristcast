@@ -39,6 +39,7 @@ import { bareHands, spellHandPoses } from './handPoses';
 import { imageToNdc } from './aim';
 import { palmCenter } from './hand3d';
 import { HandsMidpoint, palmScale, STAR_HOLD_LINE, STAR_RAISE_LINE, StarRelease, TwoHandPush } from '../tracking/twoHands';
+import { SkyRendSwipe, SWIPE_GAP_MS, type SkyRendStroke } from '../tracking/skyRendSwipe';
 import { HAND_FILTER, OneEuroPoints } from '../tracking/oneEuro';
 import { castCurve, castDuration, castImpactTime, CAST } from './anim';
 import type { HandFrame } from '../tracking/tracker';
@@ -164,6 +165,10 @@ export class Game implements SpellContext {
   readonly flash = new THREE.PointLight('#ffaa55', 0, 30, 1.6);
   private marker = new GroundMarker();
   private selector = new DwellSelector();
+  private swipe = new SkyRendSwipe();
+  get skyRendSwipe() {
+    return this.swipe.preview;
+  }
   private timer = new THREE.Timer();
   time = 0;
   private accumulator = 0;
@@ -343,6 +348,7 @@ export class Game implements SpellContext {
       this.post.kick(0.3);
     };
     pl.onDeath = () => {
+      this.swipe.reset();
       this.sfx.death();
       this.stopCharge();
       this.monsterMgr.calm();
@@ -493,6 +499,8 @@ export class Game implements SpellContext {
   setSpell(s: SpellId) {
     if (s === this.spell || !this.spells.some((sp) => sp.id === s)) return;
     this.stopCharge();
+    this.swipe.reset();
+    if (s === 'skyrend') this.aimSmooth.reset();
     this.spell = s;
     this.announceSpell();
     this.sfx.select();
@@ -507,6 +515,7 @@ export class Game implements SpellContext {
 
   /** R: rebuild the world as it was, with full health and a clean score. */
   reset() {
+    this.swipe.reset();
     this.stopCharge();
     this.destructibles.clear();
     buildVillage(this.destructibles);
@@ -610,7 +619,7 @@ export class Game implements SpellContext {
     // the picture, and would tip the view up at the sky for the whole charge.
     const twoHeld = bareHands(this.spell) === 2 && (this.charging === 'hand' || this.handsRaised || this.handsTogether);
     let edgeX = 0, edgeY = 0;
-    if (this.handAiming && !pl.dead && !twoHeld) {
+    if (this.handAiming && !pl.dead && !twoHeld && !this.swipe.preview) {
       const turn = handEdgeTurn(this.palmImage.x, this.palmImage.y);
       pl.view.yaw += turn.yaw * dt;
       pl.view.pitch = clampPitch(pl.view.pitch + turn.pitch * dt);
@@ -721,6 +730,13 @@ export class Game implements SpellContext {
     const frame = this.injected ?? this.handSource?.() ?? null;
     const now = performance.now();
     const fresh = frame && frame.time !== this.lastHandTime;
+    // Reacquiring a stationary hand elsewhere must not draw a line from its old position.
+    if (this.spell === 'skyrend' && (!frame || frame.time - this.lastHandTime > SWIPE_GAP_MS)) {
+      this.imgSteady.reset();
+      this.aimSmooth.reset();
+    }
+    if (!frame || this.mode !== 'camera') this.swipe.reset();
+    else this.swipe.expire(now);
     if (!this.injected && this.handSource === null && (!this.gesture || this.gesture.label === 'none')) {
       this.handAiming = false;
       return;
@@ -739,7 +755,8 @@ export class Game implements SpellContext {
       const imgSteady = this.imgSteady.filter(frame.image, fdt);
       state = this.recognizer.update(this.worldSteady.filter(frame.world, fdt), now);
       // The reticle follows the hand; the hand is drawn just below it.
-      const target = handAimNdc(imgSteady);
+      const cutAspect = this.spell === 'skyrend' ? this.videoAspect / this.camera.aspect : undefined;
+      const target = handAimNdc(imgSteady, cutAspect);
       const star = this.spell === 'star';
       // The second hand gets the same smoothing as the first.
       const img2 = frame.second && bareHands(this.spell) === 2 ? this.img2Filter.filter(frame.second, fdt) : null;
@@ -916,8 +933,6 @@ export class Game implements SpellContext {
 
   private applyGesture(s: RecognizerState, img: Vec3[] | null, now: number) {
     const label = s.label;
-    const spell = this.current;
-
     if (label === 'none') {
       // Hand gone past the grace period: drop whatever was in progress.
       if (this.charging === 'hand') this.stopCharge();
@@ -932,6 +947,18 @@ export class Game implements SpellContext {
     const dwell = this.selector.update(label, s.heldMs, s.changed, this.spell, busy, this.spells.map((sp) => sp.id));
     if (dwell.select) this.setSpell(dwell.select);
     this.events.onDwell(dwell.target, dwell.progress);
+    const spell = this.current;
+    if (spell.id === 'skyrend') {
+      const cooldown = spell.cooldownLeft?.() ?? 0;
+      if (this.mode !== 'camera' || !img || (label !== 'open' && label !== 'point') || cooldown > 0) {
+        this.swipe.reset();
+      } else if (!dwell.select) {
+        const stroke = this.swipe.update(label, this.aimNdc, palmScale(img, this.videoAspect), this.lastHandTime, this.camera.aspect);
+        if (stroke) this.castNow(1, stroke);
+      }
+      this.action = cooldown > 0 ? `${spell.name} is resting: ${Math.ceil(cooldown)} s` : spell.hint.hand;
+      return;
+    }
 
     const openish = label === 'open' || label === 'side' || label === 'down';
     if (spell.style === 'instant') {
@@ -1019,6 +1046,23 @@ export class Game implements SpellContext {
     return new THREE.Vector3(d.x, d.y, d.z);
   }
 
+  private monsterOnRay(eye: THREE.Vector3, dir: THREE.Vector3, dist: number) {
+    let target: Monster | null = null;
+    for (const m of this.monsterMgr.list) {
+      if (!m.alive) continue;
+      const rel = m.pos.clone().sub(eye);
+      const along = rel.dot(dir);
+      if (along < 0 || along > dist) continue;
+      const off = rel.addScaledVector(dir, -along).length();
+      // A little generous: aiming near a monster counts.
+      if (off < m.radius + 0.35) {
+        dist = Math.max(0.5, along - m.radius * 0.6);
+        target = m;
+      }
+    }
+    return { target, dist };
+  }
+
   /** Where the ray from the eye through the reticle lands: terrain, buildings, trees or a monster. */
   private updateAim() {
     if (this.mode !== 'camera' || !this.handAiming) {
@@ -1050,20 +1094,10 @@ export class Game implements SpellContext {
         solid = true;
       }
     }
-    this.aimTarget = null;
-    for (const m of this.monsterMgr.list) {
-      if (!m.alive) continue;
-      const rel = m.pos.clone().sub(a.eye);
-      const along = rel.dot(a.dir);
-      if (along < 0 || along > dist) continue;
-      const off = rel.addScaledVector(a.dir, -along).length();
-      // A little generous: aiming near a monster counts.
-      if (off < m.radius + 0.35) {
-        dist = Math.max(0.5, along - m.radius * 0.6);
-        this.aimTarget = m;
-        solid = true;
-      }
-    }
+    const monster = this.monsterOnRay(a.eye, a.dir, dist);
+    this.aimTarget = monster.target;
+    dist = monster.dist;
+    solid ||= monster.target !== null;
     a.point.copy(a.eye).addScaledVector(a.dir, dist);
     if (!solid) {
       // Aimed at the sky: area spells land where the level ray would, out at a fair range.
@@ -1085,7 +1119,40 @@ export class Game implements SpellContext {
     }
   }
 
-  private castNow(power: number) {
+  /** Choose a visible surface near the middle of the stroke. If the middle is empty,
+   * sample outwards along the same line so a stroke finishing past a wall still cuts it. */
+  private aimAlongSwipe(aim: Aim, stroke: SkyRendStroke) {
+    aim.skyRendStroke = stroke;
+    this.camera.getWorldPosition(aim.eye);
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    const buildings = new Set<number>();
+    for (const p of this.destructibles.pieces.values()) {
+      if (p.dieAt === Infinity) buildings.add(p.body.handle);
+    }
+    const mid = 8;
+    for (let i = 0; i <= 2 * mid; i++) {
+      const offset = Math.ceil(i / 2) * (i % 2 === 0 ? 1 : -1);
+      ndc.lerpVectors(stroke.start, stroke.end, (mid + offset) / (2 * mid));
+      raycaster.setFromCamera(ndc, this.camera);
+      const dir = raycaster.ray.direction;
+      const hit = this.destructibles.world.castRay(new RAPIER.Ray(aim.eye, dir), 96, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+        undefined, this.player.collider, undefined, c => !this.shards.owns(c.handle));
+      const body = hit?.collider.parent();
+      const onBuilding = !!body && buildings.has(body.handle);
+      const monster = this.monsterOnRay(aim.eye, dir, hit?.timeOfImpact ?? 96);
+      const onTarget = onBuilding || monster.target !== null;
+      if (i === 0 || onTarget) {
+        aim.dir.copy(dir);
+        aim.point.copy(aim.eye).addScaledVector(dir, monster.dist);
+      }
+      if (onTarget) break;
+    }
+    aim.ground.copy(aim.point);
+    aim.ground.y = this.groundHeight(aim.point.x, aim.point.z);
+  }
+
+  private castNow(power: number, stroke?: SkyRendStroke) {
     if (this.player.dead) return;
     this.castInCharge = true;
     if (bareHands(this.spell)) this.castAge = 0;
@@ -1093,13 +1160,16 @@ export class Game implements SpellContext {
     this.updateAim();
     // The release of a charged spell punches the view in.
     if (this.current.style === 'charge' && power > 0.45) this.zoom.kick(power, this.spell === 'star' || this.spell === 'meteor' ? 10 : 7);
-    this.current.cast?.(this, { eye: this.aim.eye.clone(), dir: this.aim.dir.clone(), origin: this.aim.origin.clone(), point: this.aim.point.clone(), ground: this.aim.ground.clone() }, power);
-    this.afterCast(0.6 + power * 0.6);
+    const aim: Aim = { eye: this.aim.eye.clone(), dir: this.aim.dir.clone(), origin: this.aim.origin.clone(), point: this.aim.point.clone(), ground: this.aim.ground.clone() };
+    if (stroke) this.aimAlongSwipe(aim, stroke);
+    this.current.cast?.(this, aim, power);
+    const direction = stroke ? new THREE.Vector2((stroke.end.x - stroke.start.x) * this.camera.aspect, stroke.end.y - stroke.start.y).normalize() : undefined;
+    this.afterCast(0.6 + power * 0.6, direction);
   }
 
-  private afterCast(kick: number) {
+  private afterCast(kick: number, direction?: THREE.Vector2) {
     this.stats.casts++;
-    this.staff.kick(kick);
+    this.staff.kick(kick, direction);
     this.sfx.cast(this.aim.origin);
   }
 

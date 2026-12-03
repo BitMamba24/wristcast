@@ -342,11 +342,12 @@ export class Staff {
   }
 
   /** Recoil. 1 = a full cast. */
-  kick(strength = 1) {
+  kick(strength = 1, direction?: { x: number; y: number }) {
     // The cast is a gesture, not a jolt: a short pull back, a snap forward past the mark,
     // then the recoil (the spring) as follow-through. See castCurve.
     this.castAge = 0;
     this.castSpell = this.spell;
+    this.swipeDir = direction ? { x: direction.x, y: direction.y } : null;
     this.castPower = strength;
     this.recoiled = false;
   }
@@ -354,6 +355,7 @@ export class Staff {
   readonly aura = { uAura: { value: 0 }, uColor: { value: new THREE.Color() }, uTime: { value: 0 } };
   private castAge = 99;
   private castSpell: SpellId | null = null;
+  private swipeDir: { x: number; y: number } | null = null;
   private castPower = 1;
   private recoiled = true;
 
@@ -418,8 +420,16 @@ export class Staff {
       const slice = THREE.MathUtils.smoothstep(this.castAge, 0.63, 0.81);
       const settle = 1 - THREE.MathUtils.smoothstep(this.castAge, 0.85, 1.4);
       sweep = (0.32 * windup - 1.14 * slice) * settle;
-      orb.x += sweep * (f.orbTarget ? 0.045 : 0.30);
-      orb.y += sweep * 0.07;
+      if (this.swipeDir) {
+        // Negative sweep is the forward stroke. Keep the world-space staff close to the tracked hand.
+        const reach = f.orbTarget ? 0.055 : 0.30;
+        orb.x -= sweep * reach * this.swipeDir.x;
+        orb.y -= sweep * reach * this.swipeDir.y;
+        sweep *= -this.swipeDir.x;
+      } else {
+        orb.x += sweep * (f.orbTarget ? 0.045 : 0.30);
+        orb.y += sweep * 0.07;
+      }
     }
     // Put away: it sinks below the view and tips back.
     const stow = f.stow ?? 0;
