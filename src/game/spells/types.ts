@@ -22,6 +22,8 @@ export type CastStyle = 'instant' | 'charge';
 
 /** Where a cast is aimed. Built by the game from the mouse or the tracked hand. */
 export interface Aim {
+  /** Directed Sky Rend gesture in display NDC (right and up positive). */
+  skyRendStroke?: { start: THREE.Vector2; end: THREE.Vector2 };
   /** The eye (camera position). */
   eye: THREE.Vector3;
   /** Unit direction from the eye through the reticle. */
