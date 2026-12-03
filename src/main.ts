@@ -89,6 +89,8 @@ const game = new Game(canvas, {
     pipGesture.classList.toggle('live', label !== 'none' && !state.lost);
     pipGesture.classList.toggle('lost', state.lost);
     if (game.mode !== 'camera') return;
+    // A successful solar grab already demonstrates tracking before the first open palm.
+    if (game.spell === 'sunfall' && game.sunfall.phase === 'pulling') calibrated = true;
     if (!calibrated) {
       if (label === 'open') {
         if (!calibrateSince) calibrateSince = performance.now();
@@ -544,7 +546,7 @@ requestAnimationFrame(hudFrame);
 setInterval(() => {
   if (game.mode === 'none' || !game.player) return;
   const pl = game.player;
-  sunHint.hidden = game.spell !== 'sunfall' || pl.dead;
+  sunHint.hidden = game.spell !== 'sunfall' || pl.dead || (game.mode === 'camera' && hudState.preview && calibrated);
   if (!sunHint.hidden) sunHint.textContent = game.sunHint();
   hpFill.style.width = `${Math.max(0, (pl.hp / pl.maxHp) * 100)}%`;
   hpText.textContent = String(Math.ceil(pl.hp));

@@ -151,8 +151,9 @@ export class Sunfall implements Spell {
     if (ctx.palms.length) p.copy(ctx.palms[0]);
     else p.set(0.25, -0.22, -0.67);
     const depth = Math.max(0.28, -p.z);
-    const r = THREE.MathUtils.clamp(depth * 0.146, 0.048, 0.145);
     const h = Math.tan(ctx.camera.fov * Math.PI / 360) * depth;
+    // Leave room to aim past the corona on a narrow phone screen.
+    const r = Math.min(THREE.MathUtils.clamp(depth * 0.146, 0.048, 0.145), h * ctx.camera.aspect * 0.27);
     const edgeX = Math.max(0, h * ctx.camera.aspect - r), edgeY = Math.max(0, h - r);
     p.x = THREE.MathUtils.clamp(p.x, -edgeX, edgeX);
     p.y = THREE.MathUtils.clamp(p.y + r * 1.45, -edgeY, edgeY);
