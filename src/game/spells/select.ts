@@ -4,11 +4,11 @@
 import type { GestureLabel } from '../../tracking/gestures';
 import type { SpellId } from './types';
 
-/** Spell bar order; number key n selects SPELL_ORDER[n - 1]. */
-export const SPELL_ORDER: SpellId[] = ['fireball', 'meteor', 'singularity', 'tornado', 'vortex', 'storm', 'sunlance', 'star'];
+/** Spell bar order, from the 1 key through the 0 key. */
+export const SPELL_ORDER: SpellId[] = ['fireball', 'meteor', 'singularity', 'tornado', 'vortex', 'storm', 'sunlance', 'star', 'skyrend', 'eclipse'];
 
 /** The key that picks each slot. */
-export const SPELL_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8'];
+export const SPELL_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
 
 /** Gesture held to pick each spell. None of them is a casting pose (open, fist, pinch). */
 export const SELECT_GESTURE: Record<SpellId, GestureLabel> = {
@@ -20,6 +20,8 @@ export const SELECT_GESTURE: Record<SpellId, GestureLabel> = {
   storm: 'threeSide',
   sunlance: 'rockSide',
   star: 'pinkySide',
+  skyrend: 'point',
+  eclipse: 'three',
 };
 
 export const DWELL_MS = 400;
@@ -30,8 +32,8 @@ export function spellForGesture(label: GestureLabel): SpellId | null {
 }
 
 export function spellForKey(code: string): SpellId | null {
-  const m = /^(?:Digit|Numpad)([1-9])$/.exec(code);
-  return m ? SPELL_ORDER[Number(m[1]) - 1] ?? null : null;
+  const m = /^(?:Digit|Numpad)([0-9])$/.exec(code);
+  return m ? SPELL_ORDER[SPELL_KEYS.indexOf(m[1])] ?? null : null;
 }
 
 export interface DwellResult {

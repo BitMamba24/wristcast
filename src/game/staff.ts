@@ -135,6 +135,25 @@ const STYLES: Record<SpellId, OrbStyle> = {
       fx.sparks.emit({ count: 1, pos, spread: 0.1, color: '#ffffff', color2: '#ffdf8a', intensity: 3.6, size: 0.02 + k * 0.02, life: 0.7, speed: 0.08, gravity: -0.5 });
     },
   },
+  skyrend: {
+    emit(fx, pos, k, time) {
+      const t = Math.sin(time * 16);
+      const p = pos.clone();
+      p.x += t * 0.12;
+      p.y += t * 0.055;
+      fx.sparks.emit({ count: 1, pos: p, size: 0.014 + k * 0.015, spread: 0.01, color: '#fff2a1', color2: '#79e9ff', speed: 0.05, life: 0.26 });
+    },
+  },
+  eclipse: {
+    emit(fx, pos, k, time) {
+      const a = time * 5.2;
+      const r = 0.095 + k * 0.05;
+      const p = pos.clone();
+      p.x += r * Math.cos(a);
+      p.y += r * Math.sin(a);
+      fx.sparks.emit({ count: 1, pos: p, size: 0.019, spread: 0.008, color: '#ffd284', color2: '#c785ff', speed: 0.04, life: 0.45 });
+    },
+  },
   star: {
     emit(fx, pos, k) {
       // Motes drift in from a little way off, each its own colour.
@@ -327,12 +346,14 @@ export class Staff {
     // The cast is a gesture, not a jolt: a short pull back, a snap forward past the mark,
     // then the recoil (the spring) as follow-through. See castCurve.
     this.castAge = 0;
+    this.castSpell = this.spell;
     this.castPower = strength;
     this.recoiled = false;
   }
   /** The flame round the staff while a spell is charged (uAura 0..1). */
   readonly aura = { uAura: { value: 0 }, uColor: { value: new THREE.Color() }, uTime: { value: 0 } };
   private castAge = 99;
+  private castSpell: SpellId | null = null;
   private castPower = 1;
   private recoiled = true;
 
@@ -390,6 +411,16 @@ export class Staff {
       orb.y += -Math.abs(f.sway) * 0.014 + Math.sin(f.time * 1.6) * 0.004;
       axis.copy(REST_AXIS);
     }
+    // Cock the staff while the cut is traced, then sweep across the seam when it opens.
+    let sweep = 0;
+    if (this.spell === 'skyrend' && this.castSpell === this.spell && this.castAge < 1.4) {
+      const windup = THREE.MathUtils.smoothstep(this.castAge, 0, 0.53);
+      const slice = THREE.MathUtils.smoothstep(this.castAge, 0.63, 0.81);
+      const settle = 1 - THREE.MathUtils.smoothstep(this.castAge, 0.85, 1.4);
+      sweep = (0.32 * windup - 1.14 * slice) * settle;
+      orb.x += sweep * (f.orbTarget ? 0.045 : 0.30);
+      orb.y += sweep * 0.07;
+    }
     // Put away: it sinks below the view and tips back.
     const stow = f.stow ?? 0;
     orb.y -= stow * 0.75;
@@ -406,7 +437,7 @@ export class Staff {
     const shake = 0.0045;
     // Charging pulls the staff back and up; a cast kicks the head up and back.
     this.group.quaternion.setFromUnitVectors(UP, this.axis);
-    this.group.quaternion.multiply(_q.setFromEuler(_e.set(-k * 0.12 + this.kickX * 0.45 - this.flourish * 0.2 - thrust * 0.3, 0, this.lag * 0.04 + Math.sin(f.time * 1.6) * 0.008 + f.sway * 0.02)));
+    this.group.quaternion.multiply(_q.setFromEuler(_e.set(-k * 0.12 + this.kickX * 0.45 - this.flourish * 0.2 - thrust * 0.3, 0, sweep + this.lag * 0.04 + Math.sin(f.time * 1.6) * 0.008 + f.sway * 0.02)));
     // In front of the tracked hand the staff is nearer the eye, and scaled down to look the
     // same size; so the fingers never hide the orb.
     const scale = 1 + ((f.followScale ?? 1) - 1) * this.follow;

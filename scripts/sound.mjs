@@ -27,6 +27,8 @@ const SPELLS = [
   ['storm', 0, 5, 15, 'chidori'],
   ['sunlance', 1050, 6, 25, 'kamehameha'],
   ['star', 4100, 9, 30, 'spirit_bomb'],
+  ['skyrend', 0, 6, 34, 'skyrend_call', 'skyrend_cut'],
+  ['eclipse', 2600, 9, 34, 'eclipse_charge', 'eclipse_open', 'eclipse_fall'],
 ].filter(([id]) => !only.length || only.includes(id));
 if (!SPELLS.length) throw new Error('No matching spells');
 
@@ -64,8 +66,10 @@ await page.evaluate(() => {
   };
 });
 
+const accentCounts = (names) => page.evaluate((keys) =>
+  keys.map((name) => window.__accentStarts[`accent_${name}`] ?? 0), names);
 let failed = false;
-for (const [id, holdMs, seconds, dist, accent] of SPELLS) {
+for (const [id, holdMs, seconds, dist, ...accents] of SPELLS) {
   await page.keyboard.press('KeyR');
   await sleep(1500);
   await page.evaluate(([s, d]) => {
@@ -76,8 +80,7 @@ for (const [id, holdMs, seconds, dist, accent] of SPELLS) {
     w.lookAt(x, g.groundHeight(x, z), z);
   }, [id, dist]);
   await sleep(500);
-  const accentKey = `accent_${accent}`;
-  const accents0 = await page.evaluate((k) => window.__accentStarts[k] ?? 0, accentKey);
+  const before = await accentCounts(accents);
   const played0 = (await page.evaluate(() => window.__wristcast.state().audio)).played;
   // Tap the output after the limiter and record it in the page.
   await page.evaluate(() => {
@@ -115,10 +118,11 @@ for (const [id, holdMs, seconds, dist, accent] of SPELLS) {
   const lra = Number([...err.matchAll(/LRA:\s+(-?[\d.]+) LU/g)].pop()?.[1]);
   const peak = Number([...err.matchAll(/Peak:\s+(-?[\d.]+) dBFS/g)].pop()?.[1]);
   execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', wav, '-lavfi', 'showspectrumpic=s=1200x360:legend=0:scale=log', join(outDir, `${id}.png`)]);
-  const accents = (await page.evaluate((k) => window.__accentStarts[k] ?? 0, accentKey)) - accents0;
-  const ok = accents > 0 && played > 0 && lufs > -45 && peak <= 0;
+  const after = await accentCounts(accents);
+  const starts = after.map((count, i) => count - before[i]);
+  const ok = starts.every((n) => n > 0) && played > 0 && lufs > -45 && peak <= 0;
   if (!ok) failed = true;
-  console.log(`${ok ? 'ok  ' : 'FAIL'} ${id.padEnd(12)} ${String(played).padStart(3)} samples started  ${accents} accent(s)  ${lufs.toFixed(1)} LUFS  range ${lra.toFixed(1)} LU  peak ${peak.toFixed(1)} dBFS  -> ${wav}`);
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${id.padEnd(12)} ${String(played).padStart(3)} samples started  ${accents.map((name, i) => name + '=' + starts[i]).join(' ')}  ${lufs.toFixed(1)} LUFS  range ${lra.toFixed(1)} LU  peak ${peak.toFixed(1)} dBFS  -> ${wav}`);
 }
 console.log(errors.length ? `console errors:\n  ${errors.join('\n  ')}` : 'no console errors');
 await browser.close();

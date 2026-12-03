@@ -11,7 +11,7 @@ import type { VolumeFx } from '../volume';
 import type { Bolts } from '../bolts';
 import type { MoodId } from '../reaction';
 
-export type SpellId = 'fireball' | 'meteor' | 'singularity' | 'tornado' | 'vortex' | 'storm' | 'sunlance' | 'star';
+export type SpellId = 'fireball' | 'meteor' | 'singularity' | 'tornado' | 'vortex' | 'storm' | 'sunlance' | 'star' | 'skyrend' | 'eclipse';
 
 /**
  * How a spell is cast.

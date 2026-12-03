@@ -33,6 +33,11 @@ export const SOUND_SLOTS: SoundSlot[] = [
   { id: 'star.charge', spell: 'star', label: 'Gathering' },
   { id: 'star.cast', spell: 'star', label: 'Throw' },
   { id: 'star.impact', spell: 'star', label: 'Impact' },
+  { id: 'skyrend.cast', spell: 'skyrend', label: 'Trace the cut' },
+  { id: 'skyrend.impact', spell: 'skyrend', label: 'Split the sky' },
+  { id: 'eclipse.charge', spell: 'eclipse', label: 'Wind the dial' },
+  { id: 'eclipse.cast', spell: 'eclipse', label: 'Total eclipse' },
+  { id: 'eclipse.impact', spell: 'eclipse', label: 'Shock wave' },
 ];
 
 export const MAX_NAME = 24;

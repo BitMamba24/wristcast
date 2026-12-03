@@ -16,6 +16,8 @@ interface ManifestEntry {
 
 export interface PlayOptions {
   pos?: THREE.Vector3 | null;
+  /** Full-level radius of this source, in metres. */
+  refDistance?: number;
   gain?: number;
   rate?: number;
   /** Random pitch spread, as a fraction (0.08 = +-8%). */
@@ -71,6 +73,8 @@ export const SLOT_METHODS: Record<string, string> = {
   'storm.charge': 'stormCrackle', 'storm.cast': 'stormStrike',
   'sunlance.charge': 'sunlanceCharge', 'sunlance.cast': 'sunlanceBeam',
   'star.charge': 'starGather', 'star.cast': 'starThrow', 'star.impact': 'starImpact',
+  'skyrend.cast': 'skyRendCall', 'skyrend.impact': 'skyRendCut',
+  'eclipse.charge': 'eclipseCharge', 'eclipse.cast': 'eclipseOpen', 'eclipse.impact': 'eclipseFall',
 };
 
 /** Slots whose sound goes on for as long as the spell does: a custom file there is looped. */
@@ -392,11 +396,11 @@ export class Sfx {
     return this.buffers.get(name)!;
   }
 
-  private panner(pos: THREE.Vector3) {
+  private panner(pos: THREE.Vector3, refDistance = 7) {
     const p = this.ctx!.createPanner();
     p.panningModel = 'HRTF';
     p.distanceModel = 'inverse';
-    p.refDistance = 7;
+    p.refDistance = refDistance;
     p.maxDistance = 400;
     p.rolloffFactor = 1.15;
     p.positionX.value = pos.x;
@@ -422,7 +426,7 @@ export class Sfx {
     const own = this.customNow(false);
     if (own === null) return true;
     // A custom file plays whole, as recorded: no pitch change, no trimming, no muffling.
-    if (own) o = { pos: o.pos, reverb: o.reverb, gain: 0.85, rate: 1, rateVar: 0 };
+    if (own) o = { pos: o.pos, refDistance: o.refDistance, reverb: o.reverb, gain: 0.85, rate: 1, rateVar: 0 };
     let buf = own ?? this.pick(name);
     if (!buf) return false;
     if (this.voices >= MAX_VOICES) return true;
@@ -449,7 +453,7 @@ export class Sfx {
     }
     let node: AudioNode = this.filtered(src, o);
     node = node.connect(g);
-    if (o.pos) node = node.connect(this.panner(o.pos));
+    if (o.pos) node = node.connect(this.panner(o.pos, o.refDistance));
     node.connect(this.dry);
     const send = o.reverb ?? 0.25;
     if (send > 0) {
@@ -550,6 +554,8 @@ export class Sfx {
 
   /** Puts the master chain back as it was (R, respawn). */
   calm() {
+    for (const stop of this.spellTails.values()) stop(0.06);
+    this.spellTails.clear();
     if (!this.ctx || !this.duck || !this.muffle) return;
     const t = this.ctx.currentTime;
     this.duck.gain.cancelScheduledValues(t);
@@ -579,7 +585,7 @@ export class Sfx {
     const ctx = this.ctx;
     const own = ctx ? this.customNow(true) : undefined;
     if (own === null) return DEAD_LOOP;
-    if (own) o = { pos: o.pos, reverb: o.reverb, gain: 0.8, rate: 1 };
+    if (own) o = { pos: o.pos, refDistance: o.refDistance, reverb: o.reverb, gain: 0.8, rate: 1 };
     const buf = own ?? (ctx ? this.pick(name) : null);
     if (!ctx || !buf || !this.dry || !this.wet) return DEAD_LOOP;
     const vol = this.volumeNow();
@@ -588,7 +594,7 @@ export class Sfx {
     out.gain.setTargetAtTime((o.gain ?? 1) * vol, ctx.currentTime, 0.15);
     let pan: PannerNode | null = null;
     let node: AudioNode = own ? out : this.filtered(out, o);
-    if (o.pos) node = node.connect((pan = this.panner(o.pos)));
+    if (o.pos) node = node.connect((pan = this.panner(o.pos, o.refDistance)));
     node.connect(this.dry);
     if ((o.reverb ?? 0.15) > 0) {
       const s = ctx.createGain();
@@ -1338,6 +1344,39 @@ export class Sfx {
     this.play('gathering_star', { pos, gain: 0.6, rate: 1.6, reverb: 0.9 });
     this.play('stone_crumble', { pos, gain: 0.8, delay: 0.5, rate: 0.7, reverb: 0.5 });
     this.tone('sine', 40, 18, 3, 0.85 * this.dist(pos), 0.02);
+  }
+
+  // These long events have distinct phases. Release, interruption and world reset can
+  // cut off a previous phase, including a player-supplied replacement file.
+  private spellTails = new Map<string, (fade?: number) => void>();
+
+  private score(name: string, options: PlayOptions) {
+    this.spellTails.get(name)?.(0.04);
+    const stop = this.playStop(`accent_${name}`, { rateVar: 0.008, ...options });
+    this.spellTails.set(name, stop);
+    return stop;
+  }
+
+  skyRendCall(pos: THREE.Vector3) {
+    this.score('skyrend_call', { pos, gain: 0.83, refDistance: 30, reverb: 0.20 });
+  }
+
+  skyRendCut(pos: THREE.Vector3) {
+    this.spellTails.get('skyrend_call')?.(0.025);
+    this.score('skyrend_cut', { pos, gain: 1.10, refDistance: 42, reverb: 0.36 });
+  }
+
+  eclipseCharge() {
+    return this.score('eclipse_charge', { gain: 0.53, reverb: 0.16 });
+  }
+
+  eclipseOpen(pos: THREE.Vector3) {
+    this.score('eclipse_open', { pos, gain: 0.89, refDistance: 56, reverb: 0.40 });
+  }
+
+  eclipseFall(pos: THREE.Vector3) {
+    this.spellTails.get('eclipse_open')?.(0.045);
+    this.score('eclipse_fall', { pos, gain: 1.18, refDistance: 54, reverb: 0.32 });
   }
 
   cast(pos?: THREE.Vector3 | null) {

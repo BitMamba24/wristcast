@@ -112,7 +112,7 @@ class GroundMarker {
   }
 }
 
-const STAT_KEYS = ['explosions', 'fireballs', 'casts', 'meteors', 'singularities', 'tornadoes', 'vortexes', 'storms', 'sunlances', 'stars', 'consumed', 'kills', 'kills_golem', 'damageDealt', 'damageTaken', 'treesFelled', 'trampled', 'hitStops', 'impactFrames'];
+const STAT_KEYS = ['explosions', 'fireballs', 'casts', 'meteors', 'singularities', 'tornadoes', 'vortexes', 'storms', 'sunlances', 'stars', 'skyrends', 'eclipses', 'consumed', 'kills', 'kills_golem', 'damageDealt', 'damageTaken', 'treesFelled', 'trampled', 'hitStops', 'impactFrames'];
 
 export class Game implements SpellContext {
   readonly renderer: THREE.WebGLRenderer;
@@ -901,7 +901,7 @@ export class Game implements SpellContext {
     this.charging = source;
     this.charge = 0;
     this.chargeSound?.stop(0.1);
-    this.chargeSound = this.sfx.chargeLoop();
+    this.chargeSound = this.spell === 'eclipse' ? null : this.sfx.chargeLoop();
   }
 
   private stopCharge() {
