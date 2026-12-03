@@ -68,6 +68,58 @@ function riftMesh() {
   return mesh;
 }
 
+// Fragments of the two lips peel away like sheets of glass. Their facets catch
+// light from inside the wound and become thin silhouettes as they turn edge-on.
+function glassSplinters() {
+  const pos: number[] = [];
+  const anchors: number[] = [];
+  const facet: number[] = [];
+  for (let i = 0; i < 38; i++) {
+    const seed = Math.sin(i * 83.19 + 1.7) * 43758.5;
+    const k = seed - Math.floor(seed);
+    const x = ((i + k) / 38 * 2 - 1) * HALF_WIDTH;
+    const side = i % 2 === 0 ? 1 : -1;
+    const size = 0.26 + k * k * 1.8;
+    const points = [[-1.6, 0, 0], [1.9, 0.5 * side, 0], [0.18, 1.0 * side, 0.2], [0.1, 0.5 * side, 0.75]];
+    for (const [a, b, c, value] of [[0, 1, 3, 0.18], [1, 2, 3, 0.85], [2, 0, 3, 0.48], [2, 1, 0, 0.04]]) {
+      for (const j of [a, b, c]) {
+        pos.push(...points[j].map(v => v * size));
+        anchors.push(x, side, k);
+        facet.push(value);
+      }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('aAnchor', new THREE.Float32BufferAttribute(anchors, 3));
+  geo.setAttribute('aFacet', new THREE.Float32BufferAttribute(facet, 1));
+  const mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
+    uniforms: { uOpen: { value: 0 }, uAge: { value: 0 } },
+    vertexShader: `
+      attribute vec3 aAnchor; attribute float aFacet;
+      uniform float uOpen, uAge;
+      varying vec3 vTint;
+      void main() {
+        float s = aAnchor.z;
+        float turn = s * 6.28 + uAge * (0.8+s) * aAnchor.y;
+        vec3 p = position;
+        p.yz = mat2(cos(turn),sin(turn),-sin(turn),cos(turn))*p.yz;
+        p *= uOpen;
+        float taper = max(0.0,1.0-pow(aAnchor.x / ${HALF_WIDTH.toFixed(1)}, 2.0));
+        p += vec3(aAnchor.x+uOpen*sin(turn),aAnchor.y*uOpen*taper*(5.2+6.6*s),0.7+uOpen*s*2.7);
+        vec3 rim = aAnchor.y>0.0 ? vec3(2.4,1.0,0.2) : vec3(0.24,1.5,2.1);
+        vTint = mix(vec3(0.016,0.023,0.070),rim,aFacet*(0.68+0.32*cos(turn)));
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p,1.0);
+      }`,
+    fragmentShader: `varying vec3 vTint; void main() { gl_FragColor=vec4(vTint,0.95); }`,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 10;
+  return mesh;
+}
+
 export class SkyRend implements Spell {
   readonly id = 'skyrend';
   readonly name = 'Sky Rend';
@@ -79,6 +131,7 @@ export class SkyRend implements Spell {
 
   private readonly root = new THREE.Group();
   private readonly rift = riftMesh();
+  private readonly glass = glassSplinters();
   private readonly seal = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), runeCircleMaterial(new THREE.Color(2.3, 1.2, 0.32), 42, 8));
   private readonly plane = new THREE.Plane();
   private readonly across = new THREE.Vector3();
@@ -91,7 +144,7 @@ export class SkyRend implements Spell {
 
   constructor() {
     this.seal.renderOrder = 9;
-    this.root.add(this.rift, this.seal);
+    this.root.add(this.rift, this.glass, this.seal);
     this.root.visible = false;
   }
 
@@ -143,6 +196,8 @@ export class SkyRend implements Spell {
     const u = this.rift.material.uniforms;
     u.uAge.value = t;
     u.uOpen.value = spread * (1 - close);
+    this.glass.material.uniforms.uOpen.value = u.uOpen.value;
+    this.glass.material.uniforms.uAge.value = t;
     u.uFade.value = 1 - THREE.MathUtils.smoothstep(t, 2.95, LIFE);
     const seal = this.seal.material.uniforms;
     seal.uReveal.value = Math.min(1, t / 0.60);
