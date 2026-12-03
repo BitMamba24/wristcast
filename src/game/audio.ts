@@ -74,11 +74,13 @@ export const SLOT_METHODS: Record<string, string> = {
   'sunlance.charge': 'sunlanceCharge', 'sunlance.cast': 'sunlanceBeam',
   'star.charge': 'starGather', 'star.cast': 'starThrow', 'star.impact': 'starImpact',
   'skyrend.cast': 'skyRendCall', 'skyrend.impact': 'skyRendCut',
+  'sunfall.grab': 'sunfallGrab', 'sunfall.hold': 'sunfallHold',
+  'sunfall.cast': 'sunfallThrow', 'sunfall.impact': 'sunfallImpact',
   'eclipse.charge': 'eclipseCharge', 'eclipse.cast': 'eclipseOpen', 'eclipse.impact': 'eclipseFall',
 };
 
 /** Slots whose sound goes on for as long as the spell does: a custom file there is looped. */
-export const LOOP_SLOTS = ['singularity.cast', 'tornado.cast', 'vortex.charge', 'storm.charge'];
+export const LOOP_SLOTS = ['singularity.cast', 'tornado.cast', 'vortex.charge', 'storm.charge', 'sunfall.hold'];
 
 export class Sfx {
   private ctx: AudioContext | null = null;
@@ -325,7 +327,7 @@ export class Sfx {
     // Loops and held sounds are let go after a moment.
     if (out && typeof out === 'object' && 'stop' in out) setTimeout(() => (out as LoopHandle).stop(0.3), 2600);
     else if (typeof out === 'function') setTimeout(() => (out as (f?: number) => void)(0.3), 4500);
-    return this.played > before;
+    return this.played > before || !!(out && typeof out === 'object' && 'alive' in out && out.alive);
   }
 
   setMuted(m: boolean) {
@@ -554,6 +556,7 @@ export class Sfx {
 
   /** Puts the master chain back as it was (R, respawn). */
   calm() {
+    this.sunHum.stop(0.06);
     for (const stop of this.spellTails.values()) stop(0.06);
     this.spellTails.clear();
     if (!this.ctx || !this.duck || !this.muffle) return;
@@ -1377,6 +1380,28 @@ export class Sfx {
   eclipseFall(pos: THREE.Vector3) {
     this.spellTails.get('eclipse_open')?.(0.045);
     this.score('eclipse_fall', { pos, gain: 1.18, refDistance: 54, reverb: 0.32 });
+  }
+
+  private sunHum: LoopHandle = DEAD_LOOP;
+
+  sunfallGrab(pos: THREE.Vector3) {
+    return this.score('sunfall_grab', { pos, gain: 0.88, refDistance: 96, reverb: 0.24 });
+  }
+
+  sunfallHold(pos: THREE.Vector3) {
+    this.sunHum.stop(0.10);
+    this.sunHum = this.loop('accent_sunfall_hold', { pos, gain: 0.34, refDistance: 8, reverb: 0.18 });
+    return this.sunHum;
+  }
+
+  sunfallThrow(pos: THREE.Vector3) {
+    this.sunHum.stop(0.08);
+    this.score('sunfall_throw', { pos, gain: 0.87, refDistance: 24, reverb: 0.22 });
+  }
+
+  sunfallImpact(pos: THREE.Vector3) {
+    this.spellTails.get('sunfall_throw')?.(0.045);
+    this.score('sunfall_impact', { pos, gain: 1.24, refDistance: 78, reverb: 0.32 });
   }
 
   cast(pos?: THREE.Vector3 | null) {

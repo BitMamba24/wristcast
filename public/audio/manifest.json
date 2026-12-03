@@ -497,6 +497,30 @@
       "duration": 3.25,
       "loop": false,
       "channels": 1
+    },
+    "accent_sunfall_grab": {
+      "file": "accent_sunfall_grab.m4a",
+      "duration": 1.42,
+      "loop": false,
+      "channels": 1
+    },
+    "accent_sunfall_hold": {
+      "file": "accent_sunfall_hold.m4a",
+      "duration": 3.2,
+      "loop": true,
+      "channels": 1
+    },
+    "accent_sunfall_throw": {
+      "file": "accent_sunfall_throw.m4a",
+      "duration": 1.12,
+      "loop": false,
+      "channels": 1
+    },
+    "accent_sunfall_impact": {
+      "file": "accent_sunfall_impact.m4a",
+      "duration": 4.52,
+      "loop": false,
+      "channels": 1
     }
   }
 }

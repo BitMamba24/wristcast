@@ -29,6 +29,7 @@ const SPELLS = [
   ['star', 4100, 9, 30, 'spirit_bomb'],
   ['skyrend', 0, 6, 34, 'skyrend_call', 'skyrend_cut'],
   ['eclipse', 2600, 9, 34, 'eclipse_charge', 'eclipse_open', 'eclipse_fall'],
+  ['sunfall', 0, 9, 34, 'sunfall_grab', 'sunfall_hold', 'sunfall_throw', 'sunfall_impact'],
 ].filter(([id]) => !only.length || only.includes(id));
 if (!SPELLS.length) throw new Error('No matching spells');
 
@@ -56,6 +57,14 @@ await page.evaluate(() => {
   const sfx = window.__wristcast.game.sfx;
   const start = sfx.start.bind(sfx);
   window.__accentStarts = {};
+  const loop = sfx.loop.bind(sfx);
+  sfx.loop = (name, options) => {
+    const handle = loop(name, options);
+    if (handle.alive && name.startsWith('accent_')) {
+      window.__accentStarts[name] = (window.__accentStarts[name] ?? 0) + 1;
+    }
+    return handle;
+  };
   sfx.start = (name, options) => {
     const before = sfx.played;
     const ok = start(name, options);
@@ -94,7 +103,25 @@ for (const [id, holdMs, seconds, dist, ...accents] of SPELLS) {
     rec.start();
   });
   await sleep(300);
-  if (holdMs) {
+  if (id === 'sunfall') {
+    await page.evaluate(() => {
+      const w = window.__wristcast, g = w.game;
+      const direction = g.env.sun.position.clone().sub(g.env.sun.target.position).normalize();
+      const p = g.camera.position.clone().addScaledVector(direction, 100);
+      w.lookAt(p.x, p.y, p.z);
+    });
+    await sleep(180);
+    await page.mouse.click(640, 360);
+    await page.waitForFunction(() => window.__wristcast.game.current.phase === 'held', null, { timeout: 8000 });
+    await sleep(1250);
+    await page.evaluate((distance) => {
+      const w = window.__wristcast, g = w.game, p = g.player.pos, yaw = g.player.view.yaw;
+      const x = p.x - Math.sin(yaw) * distance, z = p.z - Math.cos(yaw) * distance;
+      w.lookAt(x, g.groundHeight(x, z), z);
+    }, dist);
+    await sleep(180);
+    await page.mouse.click(640, 360);
+  } else if (holdMs) {
     await page.mouse.down();
     await sleep(holdMs);
     await page.mouse.up();
