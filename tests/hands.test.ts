@@ -7,12 +7,13 @@ import { synthHand, toImageSpace } from '../src/tracking/synth';
 const state = (o: Partial<{ charge: number; cast: number; appear: number; time: number }> = {}) => ({ charge: 0, cast: 0, appear: 1, time: 0, ...o });
 
 describe('bare hands', () => {
-  it('the four newest spells are cast with bare hands, the rest with the staff', () => {
-    expect(SPELL_ORDER.filter((id) => bareHands(id) > 0)).toEqual(['vortex', 'storm', 'sunlance', 'star']);
+  it('the hand spells are cast with bare hands, the rest with the staff', () => {
+    expect(SPELL_ORDER.filter((id) => bareHands(id) > 0)).toEqual(['vortex', 'storm', 'sunlance', 'star', 'sunfall']);
     expect(bareHands('vortex')).toBe(1);
     expect(bareHands('storm')).toBe(1);
     expect(bareHands('sunlance')).toBe(2);
     expect(bareHands('star')).toBe(2);
+    expect(bareHands('sunfall')).toBe(1);
     expect(spellHandPoses('fireball', state())).toEqual([]);
   });
 

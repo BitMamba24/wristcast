@@ -12,7 +12,7 @@ import type { VolumeFx } from '../volume';
 import type { Bolts } from '../bolts';
 import type { MoodId } from '../reaction';
 
-export type SpellId = 'fireball' | 'meteor' | 'singularity' | 'tornado' | 'vortex' | 'storm' | 'sunlance' | 'star' | 'skyrend' | 'eclipse';
+export type SpellId = 'fireball' | 'meteor' | 'singularity' | 'tornado' | 'vortex' | 'storm' | 'sunlance' | 'star' | 'skyrend' | 'eclipse' | 'sunfall';
 
 /**
  * How a spell is cast.
@@ -71,6 +71,7 @@ export interface GrassApi {
 }
 
 export interface SpellContext {
+  setSunTaken(amount: number): void;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   time: number;
@@ -163,7 +164,7 @@ export interface Spell {
   /** The charge was dropped without a cast. */
   chargeCancel?(ctx: SpellContext): void;
   /** Instant and charge spells. `power` is 0..1 (1 for instant spells). */
-  cast?(ctx: SpellContext, aim: Aim, power: number): void;
+  cast?(ctx: SpellContext, aim: Aim, power: number): boolean | void;
   update(ctx: SpellContext, dt: number): void;
   /** Removes everything in flight (R key, respawn). */
   reset(ctx: SpellContext): void;

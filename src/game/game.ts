@@ -13,6 +13,7 @@ import { FireLights } from './lights';
 import { GrassFires } from './fires';
 import { MoodMixer, shakeAt, type MoodId } from './reaction';
 import { SUN_DIR } from './environment';
+import { Sunfall, aimsAtSun } from './spells/sunfall';
 import { createSpells, DwellSelector, type Aim, type Spell, type SpellContext, type SpellId, type SpellTarget } from './spells';
 import { clearBlasts, updateBlasts } from './spells/explosion';
 import type { GatheringStar } from './spells/star';
@@ -113,7 +114,7 @@ class GroundMarker {
   }
 }
 
-const STAT_KEYS = ['explosions', 'fireballs', 'casts', 'meteors', 'singularities', 'tornadoes', 'vortexes', 'storms', 'sunlances', 'stars', 'skyrends', 'eclipses', 'consumed', 'kills', 'kills_golem', 'damageDealt', 'damageTaken', 'treesFelled', 'trampled', 'hitStops', 'impactFrames'];
+const STAT_KEYS = ['explosions', 'fireballs', 'casts', 'meteors', 'singularities', 'tornadoes', 'vortexes', 'storms', 'sunlances', 'stars', 'skyrends', 'eclipses', 'sunsTaken', 'sunsThrown', 'sunbursts', 'consumed', 'kills', 'kills_golem', 'damageDealt', 'damageTaken', 'treesFelled', 'trampled', 'hitStops', 'impactFrames'];
 
 export class Game implements SpellContext {
   readonly renderer: THREE.WebGLRenderer;
@@ -142,6 +143,10 @@ export class Game implements SpellContext {
   readonly fires = new GrassFires();
   readonly moods = new MoodMixer();
   readonly spells: Spell[] = createSpells();
+  readonly sunfall = this.spells.find((sp): sp is Sunfall => sp instanceof Sunfall)!;
+  sunTaken = 0;
+  private pointingAtSunSince = -1;
+  private lastSunLock = -Infinity;
   post!: PostFX;
   player!: Player;
   monsterMgr!: Monsters;
@@ -348,6 +353,8 @@ export class Game implements SpellContext {
       this.post.kick(0.3);
     };
     pl.onDeath = () => {
+      this.sunfall.cancelHeld(this);
+      this.clearSunInput();
       this.swipe.reset();
       this.sfx.death();
       this.stopCharge();
@@ -499,6 +506,8 @@ export class Game implements SpellContext {
   setSpell(s: SpellId) {
     if (s === this.spell || !this.spells.some((sp) => sp.id === s)) return;
     this.stopCharge();
+    this.sunfall.cancelHeld(this);
+    this.clearSunInput();
     this.swipe.reset();
     if (s === 'skyrend') this.aimSmooth.reset();
     this.spell = s;
@@ -515,6 +524,7 @@ export class Game implements SpellContext {
 
   /** R: rebuild the world as it was, with full health and a clean score. */
   reset() {
+    this.clearSunInput();
     this.swipe.reset();
     this.stopCharge();
     this.destructibles.clear();
@@ -694,7 +704,7 @@ export class Game implements SpellContext {
     this.fireLights.update(dt, this.camera.position);
     this.updateMood(dt);
     const fog = this.scene.fog as THREE.FogExp2 | null;
-    this.vol.update(sim, this.time, this.camera, SUN_DIR, fog, 1 - 0.35 * this.storm);
+    this.vol.update(sim, this.time, this.camera, SUN_DIR, fog, (1 - 0.35 * this.storm) * (1 - 0.65 * this.sunTaken));
     this.bolts.update(sim, this.camera);
     const f = forward(pl.view);
     this.env.update(this.time, sim, this.camera, new THREE.Vector3(pl.pos.x + f.x * 16, pl.pos.y, pl.pos.z + f.z * 16));
@@ -711,7 +721,7 @@ export class Game implements SpellContext {
     this.shards.render(alpha);
     // Sun shafts show while the sun is on (or just off) screen.
     const sunUv = this.uvOf(this.sunTmp.copy(this.camera.position).addScaledVector(SUN_DIR, 500));
-    this.post.setSun(sunUv.u, sunUv.v, sunUv.strength * (1 - this.storm));
+    this.post.setSun(sunUv.u, sunUv.v, sunUv.strength * (1 - this.storm) * (1 - this.sunTaken));
     const look = this.impactFrame.step(dt);
     this.post.setImpact(look.amount, look.inverted);
     // Speed lines: while a charge builds, and through a dash (the widened view).
@@ -899,7 +909,8 @@ export class Game implements SpellContext {
         this.hand2.hide();
         return;
       }
-      const poses = spellHandPoses(this.spell, { charge: this.charging ? this.charge : 0, cast: this.thrust, appear: this.bare, time: this.time });
+      const cuppingSun = this.spell === 'sunfall' && this.sunfall.phase === 'held';
+      const poses = spellHandPoses(this.spell, { charge: cuppingSun ? 1 : this.charging ? this.charge : 0, cast: this.thrust, appear: this.bare, time: this.time });
       const hands = [this.hand, this.hand2];
       poses.forEach((p, i) => {
         hands[i].forceChirality(p.right);
@@ -931,8 +942,46 @@ export class Game implements SpellContext {
     this.events.onCharge(0);
   }
 
+  setSunTaken(amount: number) {
+    this.sunTaken = THREE.MathUtils.clamp(amount, 0, 1);
+    this.env.setSunTaken(this.sunTaken);
+  }
+
+  private clearSunInput() {
+    this.pointingAtSunSince = -1;
+    this.lastSunLock = -Infinity;
+    this.push.reset();
+  }
+
+  /** A wall or tree between the eye and the solar disc blocks the grab. */
+  private seesSun(dir: THREE.Vector3) {
+    if (!aimsAtSun(dir)) return false;
+    const ray = new RAPIER.Ray(this.camera.position, SUN_DIR);
+    return !this.destructibles.world.castRay(ray, 400, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+      undefined, this.player.collider);
+  }
+
+  sunHint() {
+    const spell = this.sunfall;
+    if (spell.phase === 'held') return this.mode === 'camera' ? 'Aim and push an open palm to throw' : 'Aim and click to throw';
+    if (spell.phase === 'pulling') return 'Drawing the sun into your hand';
+    if (spell.phase === 'flying') return 'Sun in flight';
+    if (spell.cooldownLeft() > 0) return `Sunfall is resting: ${Math.ceil(spell.cooldownLeft())} s`;
+    if (this.seesSun(this.aim.dir)) return this.mode === 'camera' ? 'Close your fist to take the sun' : 'Click to take the sun';
+    if (aimsAtSun(this.aim.dir)) return 'Find a clear view of the sun';
+    const local = this.sunTmp.copy(SUN_DIR).transformDirection(this.camera.matrixWorldInverse);
+    const horizontal = Math.abs(local.x) > 0.13 || local.z > 0 ? (local.x < 0 ? 'left' : 'right') : '';
+    const vertical = Math.abs(local.y) > 0.13 ? (local.y > 0 ? 'up' : 'down') : '';
+    const where = [vertical, horizontal].filter(Boolean).join(' and ');
+    return where ? `Look ${where} for the sun` : 'Put the reticle on the sun';
+  }
+
   private applyGesture(s: RecognizerState, img: Vec3[] | null, now: number) {
     const label = s.label;
+    if (!img || s.lost) {
+      this.pointingAtSunSince = -1;
+      this.lastSunLock = -Infinity;
+    }
     if (label === 'none') {
       // Hand gone past the grace period: drop whatever was in progress.
       if (this.charging === 'hand') this.stopCharge();
@@ -942,12 +991,38 @@ export class Game implements SpellContext {
     }
     if (s.lost || this.player.dead) return; // inside the grace period: hold state, do nothing new
 
-    // Spell selection by dwell (never in the middle of a cast).
-    const busy = this.charging !== null;
+    // The sky gives the pointing gesture a second meaning: point at the sun to select Sunfall.
+    // A short lock lets the tracked fingers curl without switching to Sky Rend.
+    const carryingSun = this.sunfall.phase === 'held' || this.sunfall.phase === 'pulling';
+    const solarPoint = label === 'point' && !this.charging && this.sunfall.phase === 'idle' &&
+      this.sunfall.cooldownLeft() === 0 && this.seesSun(this.rayDir(this.aimNdc));
+    if (solarPoint) {
+      if (this.pointingAtSunSince < 0) this.pointingAtSunSince = now;
+      const progress = Math.min(1, (now - this.pointingAtSunSince) / 400);
+      if (this.spell !== 'sunfall' && progress === 1) this.setSpell('sunfall');
+      this.lastSunLock = now;
+      this.events.onDwell(this.spell === 'sunfall' ? null : 'sunfall', progress);
+      this.action = 'Close your fist to take the sun';
+      return;
+    }
+    this.pointingAtSunSince = -1;
+    const seekingSun = this.spell === 'sunfall' && label === 'point' && now - this.lastSunLock < 550;
+    const busy = this.charging !== null || carryingSun || seekingSun;
     const dwell = this.selector.update(label, s.heldMs, s.changed, this.spell, busy, this.spells.map((sp) => sp.id));
     if (dwell.select) this.setSpell(dwell.select);
     this.events.onDwell(dwell.target, dwell.progress);
     const spell = this.current;
+    if (spell.id === 'sunfall') {
+      if (this.sunfall.phase === 'idle' && this.sunfall.cooldownLeft() === 0 && label === 'fist') {
+        this.castNow(1);
+      } else if (this.sunfall.phase === 'held' && img) {
+        if (this.push.update(label === 'open', palmScale(img, this.videoAspect), now)) this.castNow(1);
+      } else {
+        this.push.reset();
+      }
+      this.action = this.sunHint();
+      return;
+    }
     if (spell.id === 'skyrend') {
       const cooldown = spell.cooldownLeft?.() ?? 0;
       if (this.mode !== 'camera' || !img || (label !== 'open' && label !== 'point') || cooldown > 0) {
@@ -1154,14 +1229,28 @@ export class Game implements SpellContext {
 
   private castNow(power: number, stroke?: SkyRendStroke) {
     if (this.player.dead) return;
-    this.castInCharge = true;
-    if (bareHands(this.spell)) this.castAge = 0;
     this.destructibles.snap();
     this.updateAim();
     // The release of a charged spell punches the view in.
     if (this.current.style === 'charge' && power > 0.45) this.zoom.kick(power, this.spell === 'star' || this.spell === 'meteor' ? 10 : 7);
     const aim: Aim = { eye: this.aim.eye.clone(), dir: this.aim.dir.clone(), origin: this.aim.origin.clone(), point: this.aim.point.clone(), ground: this.aim.ground.clone() };
     if (stroke) this.aimAlongSwipe(aim, stroke);
+    if (this.current === this.sunfall) {
+      if (this.sunfall.phase === 'idle') {
+        // Closing the fist can shift the tracked knuckles. Briefly retain an explicit solar lock.
+        if (this.mode === 'camera' && performance.now() - this.lastSunLock < 550) aim.dir.copy(SUN_DIR);
+        if (!this.seesSun(aim.dir)) return;
+      }
+      if (!this.sunfall.cast(this, aim)) return;
+      this.push.reset();
+      if (this.sunfall.phase === 'flying') {
+        this.castAge = 0;
+        this.stats.casts++;
+      }
+      return;
+    }
+    this.castInCharge = true;
+    if (bareHands(this.spell)) this.castAge = 0;
     this.current.cast?.(this, aim, power);
     const direction = stroke ? new THREE.Vector2((stroke.end.x - stroke.start.x) * this.camera.aspect, stroke.end.y - stroke.start.y).normalize() : undefined;
     this.afterCast(0.6 + power * 0.6, direction);

@@ -9,12 +9,13 @@ import { StormEdge } from './storm';
 import { Sunlance } from './sunlance';
 import { GatheringStar } from './star';
 import { SkyRend } from './skyRend';
+import { Sunfall } from './sunfall';
 import { EclipseGate } from './eclipseGate';
 import { SPELL_ORDER } from './select';
 import type { Spell } from './types';
 
 export function createSpells(): Spell[] {
-  const all: Spell[] = [new Fireball(), new Meteor(), new Singularity(), new Tornado(), new VortexOrb(), new StormEdge(), new Sunlance(), new GatheringStar(), new SkyRend(), new EclipseGate()];
+  const all: Spell[] = [new Fireball(), new Meteor(), new Singularity(), new Tornado(), new VortexOrb(), new StormEdge(), new Sunlance(), new GatheringStar(), new SkyRend(), new EclipseGate(), new Sunfall()];
   return SPELL_ORDER.map((id) => all.find((s) => s.id === id)).filter((s): s is Spell => !!s);
 }
 

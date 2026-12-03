@@ -53,6 +53,7 @@ html, body {
 .spell .cd { position: absolute; inset: 0; border-radius: 50%; display: none; place-items: center; background: rgba(10, 6, 20, 0.74); color: #fff; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .spell.cooling .cd { display: grid; }
 #spell-name { font-family: Cinzel, serif; font-size: 11px; font-weight: 600; letter-spacing: 0.2em; text-transform: uppercase; color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.75); margin: 4px 0 0 2px; min-height: 13px; }
+#sun-hint { max-width: min(250px, 62vw); font: 600 12px/1.35 Inter, sans-serif; color: #ffe2a7; text-shadow: 0 1px 3px #241621; }
 #vitals { display: flex; align-items: center; gap: 7px; margin-left: 2px; font-size: 11px; font-weight: 600; color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8); font-variant-numeric: tabular-nums; }
 #vitals .hp { width: 150px; height: 7px; border-radius: 4px; background: rgba(10, 6, 20, 0.6); border: 1px solid rgba(255, 255, 255, 0.3); overflow: hidden; }
 #vitals .hp .fill { height: 100%; width: 100%; background: linear-gradient(90deg, #e8503e, #f2a13d 45%, #72dd5c); background-size: 150px 100%; transition: width 0.25s var(--ease); }
@@ -60,13 +61,13 @@ html, body {
 #vitals .slain svg { width: 11px; height: 11px; }
 
 /* The giant's health: one slim line at the top, only while a giant is alive */
-#boss { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); width: min(380px, calc(100vw - 836px)); min-width: 180px; opacity: 0; transition: opacity 0.6s var(--ease); pointer-events: none; }
+#boss { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); width: min(380px, calc(100vw - 910px)); min-width: 180px; opacity: 0; transition: opacity 0.6s var(--ease); pointer-events: none; }
 #boss.on { opacity: 1; }
 #boss .name { font-family: Cinzel, serif; font-weight: 600; font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; text-align: center; color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8); margin-bottom: 3px; }
 #boss .name span { font-family: Inter, system-ui, sans-serif; font-weight: 500; letter-spacing: 0; text-transform: none; opacity: 0.85; margin-left: 5px; }
 #boss .bar { height: 5px; border-radius: 3px; background: rgba(10, 6, 20, 0.6); border: 1px solid rgba(255, 255, 255, 0.3); overflow: hidden; }
 #boss .fill { height: 100%; width: 100%; background: linear-gradient(90deg, #e8503e, #f2a13d 45%, #72dd5c); background-size: 380px 100%; transition: width 0.3s var(--ease); }
-@media (max-width: 1000px) { #boss { top: auto; bottom: 14px; width: min(380px, calc(100vw - 32px)); } }
+@media (max-width: 1070px) { #boss { top: auto; bottom: 14px; width: min(380px, calc(100vw - 32px)); } }
 
 /* Top right: help and settings, two small round buttons */
 #corner { position: absolute; top: 12px; right: 12px; display: flex; gap: 6px; align-items: flex-start; pointer-events: auto; }
@@ -229,7 +230,7 @@ html, body {
   .controls td:nth-child(3), .controls th:nth-child(3) { display: none; }
   #help .sheet { padding: 16px; }
 }
-@media (max-width: 430px) {
-  #spellbar { display: grid; grid-template-columns: repeat(5, 30px); row-gap: 8px; }
+@media (max-width: 470px) {
+  #spellbar { display: grid; grid-template-columns: repeat(6, 30px); row-gap: 8px; }
 }
 .credits { font-size: 11px; color: var(--muted); opacity: 0.75; margin: 10px 0 0; line-height: 1.45; }

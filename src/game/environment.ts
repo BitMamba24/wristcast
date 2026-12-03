@@ -193,7 +193,9 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
           col = mix(col, horizon * 0.95, smoothstep(0.0, -0.2, h));
           float sd = max(dot(d, sunDir), 0.0);
           col += uDaylight * sunColor * (pow(sd, 8.0) * 0.16 + pow(sd, 64.0) * 0.4);
-          col += uDaylight * sunColor * smoothstep(0.9993, 0.9997, sd) * 9.0;
+          // Hand the bright disc to the moving mesh before it visibly leaves this point.
+          float disc = smoothstep(0.90, 1.0, uDaylight);
+          col += disc * sunColor * smoothstep(0.9993, 0.9997, sd) * 9.0;
           // Place stars on the celestial sphere. The cloud banks are painted in front of them.
           if (uDaylight < 0.99 && h > 0.035) {
             vec2 field = d.xz / (1.0 + h) * 132.0;

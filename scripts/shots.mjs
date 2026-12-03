@@ -80,7 +80,7 @@ if (only.includes('staff')) {
   const names = await ev('window.__wristcast.game.spells.map((s) => s.name)');
   const tiles = [];
   for (let i = 0; i < names.length; i++) {
-    await page.keyboard.press(`Digit${(i + 1) % 10}`);
+    await page.keyboard.press(i === 10 ? 'KeyF' : `Digit${(i + 1) % 10}`);
     await sleep(900);
     const style = await ev('window.__wristcast.game.current.style');
     if (style === 'charge') await page.mouse.down();
