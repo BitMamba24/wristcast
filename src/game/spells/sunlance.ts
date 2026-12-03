@@ -4,6 +4,7 @@
 // drives monsters back and knocks walls apart.
 
 import * as THREE from 'three';
+import { spellRibbons } from './ribbons';
 import { glowTexture } from '../effects';
 import type { Aim, Spell, SpellContext } from './types';
 import type { LoopHandle } from '../audio';
@@ -63,6 +64,7 @@ export class Sunlance implements Spell {
   readonly chargeTime = 2.2;
   readonly hint = { hand: 'Press your wrists together, one hand above the other, to gather light; part them to fire', mouse: 'Hold to gather light, let go to fire the beam', ready: 'Press your wrists together, one hand above the other' };
   private group: THREE.Group | null = null;
+  private fronts: ReturnType<typeof spellRibbons>[] = [];
   private sheath!: THREE.Mesh;
   private core!: THREE.Mesh;
   private orb!: THREE.Sprite;
@@ -86,7 +88,7 @@ export class Sunlance implements Spell {
   warmUp(ctx: SpellContext) {
     if (this.group) return [];
     const group = (this.group = new THREE.Group());
-    const geo = new THREE.CylinderGeometry(1, 1, 1, 24, 1, true);
+    const geo = new THREE.CylinderGeometry(1, 1, 1, 24, 18, true);
     geo.translate(0, 0.5, 0);
     geo.rotateX(Math.PI / 2);
     const mat = (core: number) => {
@@ -99,7 +101,17 @@ export class Sunlance implements Spell {
     const sprite = (r: number, g: number, b: number) => new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: new THREE.Color(r, g, b), blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true }));
     this.orb = sprite(0.9, 0.7, 0.32);
     this.splash = sprite(1.2, 0.75, 0.25);
-    group.add(this.sheath, this.core);
+    // Three hollow bow waves race from the palms down the beam. A gap in each
+    // wave and a cooler trailing edge keep them legible against the golden core.
+    const front = spellRibbons(2, 28, '#ffab3d', (strand, u) => {
+      const a = strand * Math.PI + u * 2.75;
+      const r = 1.03 + 0.3 * Math.sin(Math.PI * u);
+      const width = 0.22 * Math.sin(Math.PI * u);
+      const x = Math.cos(a), y = Math.sin(a);
+      return [[x * (r - width), y * (r - width), 0.28], [x * r, y * r, -width]];
+    });
+    this.fronts = [front, front.clone(), front.clone()];
+    group.add(this.sheath, this.core, ...this.fronts);
     ctx.scene.add(group, this.orb, this.splash);
     for (const o of [this.sheath, this.core, this.orb, this.splash]) {
       o.frustumCulled = false;
@@ -191,6 +203,21 @@ export class Sunlance implements Spell {
       m.uniforms.uFade.value = this.fade;
       m.uniforms.uLen.value = len;
     }
+    const elapsed = this.total - this.left;
+    for (let i = 0; i < this.fronts.length; i++) {
+      const wave = this.fronts[i];
+      const travel = Math.max(0, elapsed * 27 - i * 6);
+      const distance = (travel % 18) + 1;
+      const birth = THREE.MathUtils.smoothstep(travel, 0, 0.7);
+      const envelope = Math.sin(Math.PI * (distance - 1) / 18);
+      const radius = R * this.fade * birth * envelope * 1.85;
+      wave.visible = birth > 0 && distance < len - 0.3;
+      wave.position.z = distance;
+      wave.scale.setScalar(radius);
+      wave.rotation.z = i * 1.9 + elapsed * 1.4;
+    }
+    this.fronts[0].material.uniforms.uTime.value = elapsed;
+    this.fronts[0].material.uniforms.uFade.value = this.fade * 0.9;
     this.orb.visible = true;
     this.orb.position.copy(from);
     this.orb.scale.setScalar(0.3 * this.fade * pulse);

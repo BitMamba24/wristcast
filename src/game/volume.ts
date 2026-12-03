@@ -89,10 +89,10 @@ const FRAG = /* glsl */ `
     else if (pal < 2.5) { c1 = vec3(0.16, 0.03, 0.36); c2 = vec3(0.62, 0.16, 1.3); c3 = vec3(1.35, 0.6, 1.9); c4 = vec3(2.2, 1.9, 2.4); }
     else { c1 = vec3(0.42, 0.07, 0.2); c2 = vec3(1.15, 0.32, 0.5); c3 = vec3(1.8, 1.05, 0.85); c4 = vec3(2.3, 2.1, 1.7); }
     vec3 c = cold;
-    c = mix(c, c1, smoothstep(0.20, 0.26, T));
-    c = mix(c, c2, smoothstep(0.42, 0.48, T));
-    c = mix(c, c3, smoothstep(0.68, 0.74, T));
-    c = mix(c, c4, smoothstep(1.0, 1.08, T));
+    c = mix(c, c1, smoothstep(0.14, 0.34, T));
+    c = mix(c, c2, smoothstep(0.32, 0.58, T));
+    c = mix(c, c3, smoothstep(0.60, 0.83, T));
+    c = mix(c, c4, smoothstep(0.92, 1.20, T));
     return c;
   }
   void main() {
@@ -116,7 +116,9 @@ const FRAG = /* glsl */ `
     np.y -= uTime * (0.22 + flame * 2.2 + min(heat, 1.0) * 0.5);
     float n2 = vn(np);
     #ifdef FINE
-    n2 = n2 * 0.65 + vn(np * 2.3 + 11.0) * 0.35;
+    // Bend the finer folds around the rising lobe. Both scales move with the plume.
+    vec2 fold = np * 2.8 + vec2(n2, -n2) * 2.6;
+    n2 = n2 * 0.58 + vn(fold + 11.0) * 0.42;
     #endif
     float cut = 1.0 - d - erode * (0.5 + n2) * 2.0;
     if (cut < 0.0) discard;
@@ -131,7 +133,9 @@ const FRAG = /* glsl */ `
     // Fire lights the smoke around it from inside.
     smoke += ramp(0.45, vB.a, vec3(0.0)) * 0.22 * min(heat, 1.0) * (1.0 - d * 0.6);
     smoke = mix(smoke, uFogColor, vFog);
-    float T = heat * (1.18 - 0.6 * d) + (n2 - 0.5) * 0.75 * min(heat, 1.0);
+    // Hot seams travel across the shell, while the smoke deepens in the folds.
+    float seam = 1.0 - smoothstep(0.025, 0.14, abs(n2 - 0.53));
+    float T = heat * (1.18 - 0.6 * d) + ((n2 - 0.5) * 0.92 + 0.18 * seam) * min(heat, 1.0);
     vec3 col = ramp(T, vB.a, smoke);
     gl_FragColor = vec4(col, clamp(cut / max(fwidth(cut), 1e-4), 0.0, 1.0));
   }`;

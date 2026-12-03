@@ -5,6 +5,7 @@
 // caster floats back down, and the spell then needs a long rest.
 
 import * as THREE from 'three';
+import { spellRibbons } from './ribbons';
 import { Shockwave } from '../effects';
 import { Levitation } from '../levitate';
 import { runeCircleMaterial } from '../runes';
@@ -178,6 +179,7 @@ export class GatheringStar implements Spell {
   readonly hint = { hand: 'Raise both hands and hold them up while the light gathers; push both hands toward the screen to throw', mouse: 'Hold for four seconds while the light gathers, let go to throw', ready: 'Raise both hands above your head' };
   private sphere: THREE.Mesh | null = null;
   private halo!: THREE.Sprite;
+  private corona!: ReturnType<typeof spellRibbons>;
   private mat!: THREE.ShaderMaterial;
   private stopGather: ((fade?: number) => void) | null = null;
   private level = 0;
@@ -225,6 +227,19 @@ export class GatheringStar implements Spell {
     });
     this.sphere = new THREE.Mesh(new THREE.SphereGeometry(1, 36, 24), this.mat);
     this.sphere.userData.noAO = true;
+    // Solar prominences rise out of the surface and dip back into it. Three unequal
+    // arches give the silhouette a direction as the star rotates and falls.
+    this.corona = spellRibbons(3, 48, '#ff739f', (strand, u) => {
+      const a = strand * 2.15 + u * (1.45 + strand * 0.14);
+      const arch = Math.sin(Math.PI * u);
+      const r = 0.87 + arch * (0.42 + strand * 0.05);
+      const latitude = 0.14 * Math.sin(a * 2.0) + (strand - 1) * 0.31 + arch * 0.24;
+      const edge = (radius: number): [number, number, number] => [
+        radius * Math.cos(latitude) * Math.cos(a), radius * Math.sin(latitude), radius * Math.cos(latitude) * Math.sin(a),
+      ];
+      return [edge(r - 0.065 * arch), edge(r)];
+    });
+    this.sphere.add(this.corona);
     this.halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: rayTexture(), color: new THREE.Color(0.11, 0.08, 0.11), blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true }));
     for (const o of [this.sphere, this.halo]) {
       o.frustumCulled = false;
@@ -282,16 +297,19 @@ export class GatheringStar implements Spell {
       depthWrite: false,
       side: THREE.DoubleSide,
       fog: false,
-      uniforms: { uFade: { value: 0 } },
+      uniforms: { uFade: { value: 0 }, uAge: { value: 0 } },
       vertexShader: /* glsl */ `varying vec3 vN; varying vec3 vV; varying float vH; void main() { vH = position.y; vN = normalize(normalMatrix * normal); vec4 mv = modelViewMatrix * vec4(position, 1.0); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
       fragmentShader: /* glsl */ `
-        uniform float uFade; varying vec3 vN; varying vec3 vV; varying float vH;
+        uniform float uFade, uAge; varying vec3 vN; varying vec3 vV; varying float vH;
         void main() {
           float rim = 1.0 - abs(dot(normalize(vN), normalize(vV)));
           float edge = smoothstep(0.35, 1.0, rim);
           float foot = smoothstep(0.3, 0.0, vH);
           vec3 col = mix(vec3(1.0, 0.72, 0.5), vec3(1.0, 0.95, 0.85), edge);
-          gl_FragColor = vec4(col, (0.1 + 0.5 * edge + 0.25 * foot) * uFade);
+          // A rose compression front climbs the shell after the ground wave.
+          float front = 1.0 - smoothstep(0.012, 0.07, abs(vH - uAge * 1.32));
+          col = mix(col, vec3(1.7, 0.50, 0.85), front * 0.85);
+          gl_FragColor = vec4(col, (0.06 + 0.47 * edge + 0.23 * foot + 0.67 * front) * uFade);
         }`,
     });
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 14, 0, Math.PI * 2, 0, Math.PI / 2), this.domeMat);
@@ -313,6 +331,8 @@ export class GatheringStar implements Spell {
     this.halo.position.copy(this.pos);
     this.halo.scale.setScalar(r * 3.0);
     this.halo.material.rotation = this.time * 0.08;
+    this.corona.rotation.set(0.35, this.time * 0.7, -0.43);
+    this.corona.material.uniforms.uTime.value = this.time;
     this.mat.uniforms.uTime.value = this.time;
   }
 
@@ -471,6 +491,7 @@ export class GatheringStar implements Spell {
       this.domeT += dt / DOME_LIFE;
       const k = Math.min(1, this.domeT);
       this.dome.scale.setScalar(this.domeR * DOME_REACH * (1 - Math.pow(1 - k, 3)));
+      this.domeMat.uniforms.uAge.value = k;
       this.domeMat.uniforms.uFade.value = Math.pow(1 - k, 1.5);
       if (k >= 1) {
         this.domeT = -1;

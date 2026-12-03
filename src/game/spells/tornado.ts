@@ -8,6 +8,7 @@ import type { Aim, Spell, SpellContext } from './types';
 import type { LoopHandle } from '../audio';
 import { runeCircleMaterial } from '../runes';
 import { groundNormal } from './meteor';
+import { spellRibbons } from './ribbons';
 
 /** Height the physics reaches: lift on building pieces and monsters stops here. */
 const HEIGHT = 15;
@@ -143,6 +144,7 @@ interface Twister {
   pos: THREE.Vector3;
   heading: THREE.Vector2;
   group: THREE.Group;
+  inflow: ReturnType<typeof spellRibbons>;
   mats: THREE.ShaderMaterial[];
   rune: THREE.Mesh;
   circles: THREE.Mesh[];
@@ -198,6 +200,19 @@ export class Tornado implements Spell {
       group.add(m);
       mats.push(mat);
     }
+    // Long gusts skim the field, wrap into the foot, and climb the column.
+    const inflow = spellRibbons(3, 48, '#afcad4', (strand, t) => {
+      const close = 1 - t;
+      const radius = 2.8 + (9.5 + strand * 1.8) * close * close;
+      const angle = strand * Math.PI * 2 / 3 + t * (4.4 + t * 1.3);
+      const y = 0.65 + t * t * (6 + strand * 0.9);
+      const width = Math.sin(t * Math.PI) * (0.65 + 0.24 * strand);
+      return [
+        [Math.cos(angle) * radius, y, Math.sin(angle) * radius],
+        [Math.cos(angle) * (radius + width), y + width * (0.4 + t), Math.sin(angle) * (radius + width)],
+      ];
+    });
+    group.add(inflow);
     group.visible = false;
     // The circle it rises from, drawn on the ground first and carried along under it.
     const rune = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), runeCircleMaterial(new THREE.Color(2.2, 0.7, 0.14), 23, 5));
@@ -227,7 +242,7 @@ export class Tornado implements Spell {
     cloud.frustumCulled = false;
     cloud.visible = false;
     cloud.userData.noAO = true;
-    return { active: false, t: 0, pos: new THREE.Vector3(), heading: new THREE.Vector2(), group, mats, rune, circles, cloud, struck: false, flash: 0, nextFlash: 0, wind: null, fire: null, carry: [0, 0, 0, 0] };
+    return { active: false, t: 0, pos: new THREE.Vector3(), heading: new THREE.Vector2(), group, mats, inflow, rune, circles, cloud, struck: false, flash: 0, nextFlash: 0, wind: null, fire: null, carry: [0, 0, 0, 0] };
   }
 
   warmUp(ctx: SpellContext) {
@@ -317,6 +332,11 @@ export class Tornado implements Spell {
         m.uniforms.uFade.value = Math.max(0, fade) * grow;
         m.uniforms.uFire.value = fireK;
       }
+      t.inflow.rotation.y = -tl * 1.55;
+      const gust = t.inflow.material.uniforms;
+      gust.uTime.value = tl;
+      gust.uFade.value = k * (0.59 + 0.12 * Math.sin(tl * 1.8));
+      (gust.uColor.value as THREE.Color).setRGB(0.44 + fireK * 0.58, 0.63 - fireK * 0.20, 0.76 - fireK * 0.58);
       t.wind?.setPos(t.pos);
       t.fire?.setPos(t.pos);
       t.wind?.setGain(k, 0.15);

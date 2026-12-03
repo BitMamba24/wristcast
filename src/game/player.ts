@@ -177,14 +177,6 @@ export class Player {
     const k = 1 - Math.exp(-dt * (this.grounded ? 12 : 2.5));
     this.vel.x += (mx * top - this.vel.x) * k;
     this.vel.z += (mz * top - this.vel.z) * k;
-    if (this.dashT > 0) {
-      // Dashing: the dash owns the horizontal speed, and hands back a walking pace at the end.
-      const v = Math.min(this.dashSpeed, this.dashT / Math.max(dt, 1e-4));
-      this.dashT -= v * dt;
-      if (this.dashT < 0.01) this.dashT = 0;
-      this.vel.x = this.dashV.x * v;
-      this.vel.z = this.dashV.z * v;
-    }
     this.vel.y -= GRAVITY * dt;
     if (input.jump && this.grounded) {
       this.vel.y = JUMP;
@@ -192,6 +184,14 @@ export class Player {
       this.onJump?.();
     }
     const want = { x: this.vel.x * dt, y: this.vel.y * dt, z: this.vel.z * dt };
+    if (this.dashT > 0) {
+      // The dash owns this displacement only. Walking velocity must not inherit the
+      // 70 m/s lunge or the caster slides through the target after reaching the stop.
+      const step = Math.min(this.dashT, this.dashSpeed * dt);
+      want.x = this.dashV.x * step;
+      want.z = this.dashV.z * step;
+      this.dashT -= step;
+    }
     // Loose rubble never blocks the player; the capsule pushes it aside in the physics step.
     this.controller.computeColliderMovement(this.collider, want, RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC | RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
     const mv = this.controller.computedMovement();

@@ -1,9 +1,9 @@
-// Records what each staff spell sounds like, as the player hears it (after the limiter),
+// Records what each spell sounds like, as the player hears it (after the limiter),
 // to one WAV per spell, and prints its loudness and peak. For tuning levels and for
 // comparing two builds by ear or by number. Nobody listens in a headless run: the numbers
 // say that sound comes out, how loud, and for how long, not whether it is good.
 //
-// Usage: node scripts/sound.mjs <url> --out <dir> [--only fireball,meteor,singularity,tornado,vortex]
+// Usage: node scripts/sound.mjs <url> --out <dir> [--only fireball,storm,star]
 import { chromium } from 'playwright-core';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -13,18 +13,22 @@ const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
 const url = args.find((a) => a.startsWith('http')) ?? 'http://localhost:4317/';
 const outDir = opt('--out', 'e2e-out/sound');
-const only = opt('--only', 'fireball,meteor,singularity,tornado,vortex').split(',');
+const only = opt('--only', '').split(',').filter(Boolean);
 mkdirSync(outDir, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// spell, how it is cast (hold ms; 0 = click), seconds recorded, metres to the target
+// Spell, hold (ms; 0 = click), recording (seconds), target distance (m), expected mix accent.
 const SPELLS = [
-  ['fireball', 0, 6, 30],
-  ['meteor', 1250, 14, 40],
-  ['singularity', 1050, 14, 34],
-  ['tornado', 0, 14, 34],
-  ['vortex', 900, 8, 30],
-].filter(([id]) => only.includes(id));
+  ['fireball', 0, 6, 30, 'fireball'],
+  ['meteor', 1250, 14, 40, 'meteor'],
+  ['singularity', 1050, 14, 34, 'singularity'],
+  ['tornado', 0, 14, 34, 'tornado'],
+  ['vortex', 900, 8, 30, 'rasengan'],
+  ['storm', 0, 5, 15, 'chidori'],
+  ['sunlance', 1050, 6, 25, 'kamehameha'],
+  ['star', 4100, 9, 30, 'spirit_bomb'],
+].filter(([id]) => !only.length || only.includes(id));
+if (!SPELLS.length) throw new Error('No matching spells');
 
 const browser = await chromium.launch({ headless: true, args: ['--ignore-gpu-blocklist', '--enable-gpu-rasterization', '--use-angle=metal', '--autoplay-policy=no-user-gesture-required', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
@@ -45,8 +49,23 @@ for (let i = 0; i < 60; i++) {
 const audio = await page.evaluate(() => window.__wristcast.state().audio);
 console.log(`samples decoded: ${audio.loaded}/${audio.total}`);
 
+// Count successful starts for each new accent. Ambient audio alone can also pass a loudness check.
+await page.evaluate(() => {
+  const sfx = window.__wristcast.game.sfx;
+  const start = sfx.start.bind(sfx);
+  window.__accentStarts = {};
+  sfx.start = (name, options) => {
+    const before = sfx.played;
+    const ok = start(name, options);
+    if (name.startsWith('accent_') && sfx.played > before) {
+      window.__accentStarts[name] = (window.__accentStarts[name] ?? 0) + 1;
+    }
+    return ok;
+  };
+});
+
 let failed = false;
-for (const [id, holdMs, seconds, dist] of SPELLS) {
+for (const [id, holdMs, seconds, dist, accent] of SPELLS) {
   await page.keyboard.press('KeyR');
   await sleep(1500);
   await page.evaluate(([s, d]) => {
@@ -57,6 +76,8 @@ for (const [id, holdMs, seconds, dist] of SPELLS) {
     w.lookAt(x, g.groundHeight(x, z), z);
   }, [id, dist]);
   await sleep(500);
+  const accentKey = `accent_${accent}`;
+  const accents0 = await page.evaluate((k) => window.__accentStarts[k] ?? 0, accentKey);
   const played0 = (await page.evaluate(() => window.__wristcast.state().audio)).played;
   // Tap the output after the limiter and record it in the page.
   await page.evaluate(() => {
@@ -94,9 +115,10 @@ for (const [id, holdMs, seconds, dist] of SPELLS) {
   const lra = Number([...err.matchAll(/LRA:\s+(-?[\d.]+) LU/g)].pop()?.[1]);
   const peak = Number([...err.matchAll(/Peak:\s+(-?[\d.]+) dBFS/g)].pop()?.[1]);
   execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', wav, '-lavfi', 'showspectrumpic=s=1200x360:legend=0:scale=log', join(outDir, `${id}.png`)]);
-  const ok = played > 0 && lufs > -45 && peak <= 0;
+  const accents = (await page.evaluate((k) => window.__accentStarts[k] ?? 0, accentKey)) - accents0;
+  const ok = accents > 0 && played > 0 && lufs > -45 && peak <= 0;
   if (!ok) failed = true;
-  console.log(`${ok ? 'ok  ' : 'FAIL'} ${id.padEnd(12)} ${String(played).padStart(3)} samples started  ${lufs.toFixed(1)} LUFS  range ${lra.toFixed(1)} LU  peak ${peak.toFixed(1)} dBFS  -> ${wav}`);
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${id.padEnd(12)} ${String(played).padStart(3)} samples started  ${accents} accent(s)  ${lufs.toFixed(1)} LUFS  range ${lra.toFixed(1)} LU  peak ${peak.toFixed(1)} dBFS  -> ${wav}`);
 }
 console.log(errors.length ? `console errors:\n  ${errors.join('\n  ')}` : 'no console errors');
 await browser.close();

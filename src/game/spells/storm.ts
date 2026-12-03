@@ -4,6 +4,7 @@
 // near. Short range, high damage.
 
 import * as THREE from 'three';
+import { spellRibbons } from './ribbons';
 import type { Aim, Spell, SpellContext, SpellTarget } from './types';
 import type { LoopHandle } from '../audio';
 
@@ -27,13 +28,15 @@ export interface DashPlan {
  */
 export function planDash(eye: THREE.Vector3, dir: THREE.Vector3, obstacle: number, monsters: { pos: THREE.Vector3; radius: number; alive: boolean }[]): DashPlan {
   let target = -1;
-  let best = DASH_RANGE + 2.5;
+  let best = Infinity;
   for (let i = 0; i < monsters.length; i++) {
     const m = monsters[i];
     if (!m.alive) continue;
     const rel = m.pos.clone().sub(eye);
     const along = rel.dot(dir);
-    if (along < 0 || along > best) continue;
+    // A giant can have its front within dash reach while its centre is several
+    // metres beyond it. Keep the existing small-target reach.
+    if (along < 0 || along > best || along > DASH_RANGE + Math.max(2.5, m.radius)) continue;
     if (rel.addScaledVector(dir, -along).length() > m.radius + 1.0) continue;
     best = along;
     target = i;
@@ -49,6 +52,18 @@ interface Pending {
   from: THREE.Vector3;
   dir: THREE.Vector3;
   distance: number;
+}
+
+// The bright hooked edge and its shorter echo share a strike plane. The tips trail
+// behind the centre in depth so the cut still reads when the hand aims off-axis.
+function lightningCut() {
+  return spellRibbons(2, 48, '#ffbe3d', (strand, u) => {
+    const x = (u - 0.5) * (strand ? 1.65 : 2);
+    const bow = 0.31 * (1 - 4 * (u - 0.5) ** 2) - strand * 0.11;
+    const width = (strand ? 0.018 : 0.095) * Math.sin(Math.PI * u) ** 0.75;
+    const z = 0.2 * x * x;
+    return [[x, bow - width, z], [x, bow + width, z]];
+  });
 }
 
 export class StormEdge implements Spell {
@@ -67,6 +82,17 @@ export class StormEdge implements Spell {
   private glow = 0;
   private after = 0;
   private afterAt = new THREE.Vector3();
+  private cut: ReturnType<typeof lightningCut> | null = null;
+  private cutAge = 0;
+  private cutRadius = 1;
+
+  warmUp(ctx: SpellContext) {
+    if (!this.cut) {
+      this.cut = lightningCut();
+      ctx.scene.add(this.cut);
+    }
+    return [];
+  }
 
   cooldownLeft() {
     return this.cool;
@@ -104,7 +130,7 @@ export class StormEdge implements Spell {
     ctx.post.punch(0.6, 0.5, 0.5);
     ctx.post.kick(0.4);
     ctx.addShake(0.3);
-    ctx.sfx.stormStrike(target ? target.pos : null);
+    ctx.sfx.stormStrike();
     ctx.stats.storms++;
   }
 
@@ -117,6 +143,14 @@ export class StormEdge implements Spell {
     if (this.after > 0) {
       this.after -= dt;
       ctx.mood('spark', Math.min(1, this.after / 0.35), this.afterAt);
+    }
+    if (this.cut?.visible) {
+      this.cutAge += dt;
+      const t = Math.min(1, this.cutAge / 0.38);
+      this.cut.scale.setScalar(this.cutRadius * (0.25 + 0.75 * (1 - (1 - t) ** 3)));
+      this.cut.material.uniforms.uFade.value = 1 - t * t;
+      this.cut.material.uniforms.uTime.value = this.cutAge;
+      if (t >= 1) this.cut.visible = false;
     }
     const p = this.pending;
     if (!p) return;
@@ -132,8 +166,22 @@ export class StormEdge implements Spell {
     const rnd = () => (Math.random() - 0.5) * 2;
     const hand = ctx.aim.origin.clone();
     const t = p.target && p.target.alive ? p.target : null;
-    const at = t ? t.pos.clone() : hand.clone().addScaledVector(ctx.aim.dir, 2.2);
+    const at = t
+      ? t.pos.clone().addScaledVector(hand.clone().sub(t.pos).normalize(), t.radius)
+      : hand.clone().addScaledVector(ctx.aim.dir, 2.2);
     if (!t) at.y = Math.max(at.y - 0.6, ctx.groundHeight(at.x, at.z) + 0.2);
+    ctx.sfx.stormContact(at);
+    if (!this.cut) this.warmUp(ctx);
+    const cut = this.cut!;
+    // Set the plane once in world space. A solid target can occlude its far edge.
+    cut.position.copy(at).addScaledVector(p.dir, -0.15);
+    cut.quaternion.copy(ctx.camera.quaternion);
+    cut.rotateZ(-0.3);
+    this.cutAge = 0;
+    this.cutRadius = t ? Math.max(2.2, t.radius * 1.8) : 1.6;
+    cut.scale.setScalar(this.cutRadius * 0.25);
+    cut.material.uniforms.uFade.value = 1;
+    cut.visible = true;
     // The main discharge: several thick bolts from the hand into the target.
     // Drawn from the target back to the hand: a bolt tapers toward its far end, and the thin end
     // belongs next to the eye.
@@ -184,6 +232,7 @@ export class StormEdge implements Spell {
 
   reset() {
     this.pending = null;
+    if (this.cut) this.cut.visible = false;
     this.cool = 0;
     this.after = 0;
     this.crackle?.stop(0.1);

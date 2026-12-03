@@ -317,6 +317,7 @@ export class Sfx {
     const before = this.played;
     const at = { ...this.ears } as unknown as THREE.Vector3;
     const out = (this as unknown as Record<string, (...a: unknown[]) => unknown>)[method](at, 2);
+    if (slot === 'storm.cast') this.stormContact(at, 0.14);
     // Loops and held sounds are let go after a moment.
     if (out && typeof out === 'object' && 'stop' in out) setTimeout(() => (out as LoopHandle).stop(0.3), 2600);
     else if (typeof out === 'function') setTimeout(() => (out as (f?: number) => void)(0.3), 4500);
@@ -687,6 +688,7 @@ export class Sfx {
     if (!this.ctx || !this.dry || !this.noiseBuf) return;
     if (this.slot && this.custom.has(this.slot)) return;
     gain *= this.volumeNow();
+    if (gain <= 0) return;
     const t = this.ctx.currentTime + delay;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuf;
@@ -840,6 +842,7 @@ export class Sfx {
     // The synthesized layers belong to the default sound: silent under a custom file.
     if (this.slot && this.custom.has(this.slot)) return;
     gain *= this.volumeNow();
+    if (gain <= 0) return;
     const t = this.ctx.currentTime + delay;
     const o = this.ctx.createOscillator();
     o.type = type;
@@ -890,7 +893,14 @@ export class Sfx {
     this.throttled('rattle', 0.9, 'debris_rattle', { pos, gain: 0.25 + size * 0.15, rateVar: 0.15 });
   }
 
+  /** Original short accents rendered by scripts/assets/spell-accents.py. The main layer owns a custom slot. */
+  private accent(name: string, pos: THREE.Vector3 | null | undefined, gain: number, delay = 0) {
+    if (this.slot && this.custom.has(this.slot)) return;
+    this.play(`accent_${name}`, { pos, gain, delay, rateVar: 0.025, reverb: 0.22 });
+  }
+
   fireLaunch(pos?: THREE.Vector3 | null) {
+    this.accent('fireball', pos, 0.55);
     const d = this.dist(pos);
     // A burst of fire rushing away, a hiss that falls in pitch behind it, and a thump under both.
     if (this.play('sn_swoosh', { pos, gain: 1.1, rate: 1.05, reverb: 0.3, shape: [[0, 1], [0.8, 0.25], [1.7, 0.001]] })) {
@@ -1020,6 +1030,7 @@ export class Sfx {
    * seconds, and at last what it broke coming down.
    */
   meteorImpact(pos: THREE.Vector3) {
+    this.accent('meteor', pos, 0.9, 0.16);
     if (!this.has('sn_boom')) {
       this.explosion(pos, 2);
       this.play('rock_impact', { pos, gain: 1.2, rate: 0.8, reverb: 0.6 });
@@ -1137,6 +1148,7 @@ export class Sfx {
    * the ears.
    */
   singularityCollapse(pos: THREE.Vector3) {
+    this.accent('singularity', pos, 0.88, 0.15);
     if (!this.has('sn_boom')) {
       this.play('suction_2', { pos, gain: 0.9, rate: 2.2, reverb: 0.3 });
       this.play('thump_deep', { pos, gain: 1.3, rate: 0.7, delay: 0.3, reverb: 0.6 });
@@ -1196,6 +1208,7 @@ export class Sfx {
   /** Three circles written in the air before a whirlwind comes down. */
   tornadoCall(pos: THREE.Vector3) {
     this.inSlot('tornado.cast', () => {
+      this.accent('tornado', pos, 0.85);
       const d = this.dist(pos);
       for (let i = 0; i < 3; i++) this.swish(1 + 2 * i, i * 0.12, 0.45 * d);
       this.noise(0.6, 'bandpass', 300, 2600, 0.3 * d, 1.2, 0.5);
@@ -1252,6 +1265,7 @@ export class Sfx {
 
   /** The orb leaves the hand. -13.6 LUFS file, target -19. */
   vortexThrow(pos: THREE.Vector3): LoopHandle {
+    this.accent('rasengan', pos, 0.62);
     this.play('vortex_orb', { pos, gain: 0.54, reverb: 0.35, rateVar: 0.03 });
     this.play('magic_whoosh', { pos, gain: 0.35, rate: 0.8 });
     return this.loop('vortex_orb_loop', { pos, gain: 0.5, rate: 1.3, reverb: 0.25 });
@@ -1274,13 +1288,21 @@ export class Sfx {
     return this.loop('storm_edge_loop', { gain: 0.23, reverb: 0.15 });
   }
 
-  /** The dash and the strike. -11.3 LUFS file, target -17. */
-  stormStrike(pos: THREE.Vector3 | null) {
+  /** Lightning leaves the hand when the dash starts. */
+  stormStrike() {
+    this.accent('chidori', null, 0.62);
     this.play('storm_edge_strike', { gain: 0.52, reverb: 0.4, rateVar: 0.03 });
     this.play('magic_whoosh', { gain: 0.5, rate: 1.4 });
-    this.play('explosion_sub', { pos, gain: 0.7, rate: 1.35, delay: 0.14, reverb: 0.3 });
-    this.play('rock_hit', { pos, gain: 0.5, rate: 1.3, delay: 0.14, reverb: 0.5 });
-    this.tone('sine', 140, 45, 0.35, 0.35, 0.12);
+  }
+
+  /** The low hit belongs to the contact frame. A short dash reaches it earlier. */
+  stormContact(pos: THREE.Vector3, delay = 0) {
+    if (this.hasOverride('storm.cast')) return;
+    this.inSlot('storm.cast', () => {
+      this.play('explosion_sub', { pos, gain: 0.7, rate: 1.35, delay, reverb: 0.3 });
+      this.play('rock_hit', { pos, gain: 0.5, rate: 1.3, delay, reverb: 0.5 });
+      this.tone('sine', 140, 45, 0.35, 0.35 * this.dist(pos), delay);
+    });
   }
 
   /** Sunlance building: the last 2.8 s of the rise. -13.4 LUFS file, target -20. Returns its stop. */
@@ -1290,6 +1312,7 @@ export class Sfx {
 
   /** The beam itself, for about two seconds. -11.9 LUFS file, target -16: the loudest thing but a blast. */
   sunlanceBeam(pos: THREE.Vector3, seconds: number): LoopHandle {
+    this.accent('kamehameha', pos, 0.70);
     this.play('sunlance_beam', { gain: 0.62, reverb: 0.45, duration: seconds + 0.5, rateVar: 0 });
     this.play('fire_whoosh', { pos, gain: 0.6, rate: 0.55, reverb: 0.4 });
     this.tone('sine', 62, 48, seconds, 0.3);
@@ -1309,6 +1332,7 @@ export class Sfx {
   }
 
   starImpact(pos: THREE.Vector3) {
+    this.accent('spirit_bomb', pos, 0.95, 0.34);
     this.explosion(pos, 2.6);
     this.play('explosion_big', { pos, gain: 1.2, rate: 0.7, delay: 0.08, reverb: 0.7 });
     this.play('gathering_star', { pos, gain: 0.6, rate: 1.6, reverb: 0.9 });

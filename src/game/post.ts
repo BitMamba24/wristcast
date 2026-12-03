@@ -34,6 +34,8 @@ const GradeShader = {
     uCap: { value: 1.1 },
     /** Impact frame: amount (0..1), 1 = inverted. */
     uImpact: { value: new THREE.Vector2(0, 0) },
+    uStrikeUV: { value: new THREE.Vector2(0.5, 0.5) },
+    uStrikeColor: { value: new THREE.Vector3(1, 0.8, 0.5) },
     /** Speed lines at the screen edges (0..1). */
     uSpeed: { value: 0 },
     /** The sun on screen (uv) and how strongly its shafts show. */
@@ -46,7 +48,8 @@ const GradeShader = {
     uniform sampler2D tDiffuse;
     uniform float uAberration, uVignette, uTime, uGrain, uExposure, uCap, uSpeed;
     uniform vec3 uFlash, uTint, uBlur, uSun;
-    uniform vec2 uImpact;
+    uniform vec2 uImpact, uStrikeUV;
+    uniform vec3 uStrikeColor;
     uniform float uSat, uHaze;
     uniform vec4 uLens;
     varying vec2 vUv;
@@ -147,11 +150,22 @@ const GradeShader = {
         float line = step(0.62, n) * smoothstep(taper * 0.9, taper * 0.9 - 0.25, across) * taper;
         col = mix(col, vec3(1.0), clamp(line, 0.0, 1.0) * uSpeed);
       }
-      // Impact frame: for an instant the picture is pure ink and paper.
+      // Stamp an ink burst at contact. Keep the surrounding valley visible for scale.
       if (uImpact.x > 0.003) {
-        float bw = smoothstep(0.5, 0.58, l + (hash(floor(vUv * vec2(240.0, 150.0))) - 0.5) * 0.04);
-        if (uImpact.y > 0.5) bw = 1.0 - bw;
-        col = mix(col, vec3(bw), uImpact.x);
+        vec2 delta = (vUv - uStrikeUV) * vec2(uLens.w, 1.0);
+        float radius = length(delta);
+        float angle = atan(delta.y, delta.x + 0.00001);
+        float sector = (angle / 6.283185 + 0.5) * 32.0;
+        float seed = hash(vec2(floor(sector), 7.0));
+        float taper = 1.0 - smoothstep(0.035, 0.18 + 0.22 * seed, radius);
+        float edge = abs(fract(sector) - 0.5);
+        float ray = (1.0 - smoothstep(0.035 * taper, 0.12 * taper + 0.01, edge)) * taper;
+        float cut = smoothstep(0.5, 0.58, l);
+        if (uImpact.y > 0.5) cut = 1.0 - cut;
+        vec3 paper = mix(vec3(1.0), uStrikeColor, 0.40);
+        vec3 ink = mix(uStrikeColor * 0.11, paper, max(cut, ray));
+        float weight = max(1.0 - smoothstep(0.12, 0.46, radius), ray);
+        col = mix(col, ink, uImpact.x * weight);
       }
       // Vignette
       float v = smoothstep(0.9, 0.25, length(c * vec2(1.15, 1.0)));
@@ -307,6 +321,12 @@ export class PostFX {
   private sunV = 0.5;
   private sunK = 0;
   private rays = true;
+
+  /** Anchor the ink drawing to the hit that triggered it, even if another blast fires during the freeze. */
+  aimImpact(u: number, v: number, color: [number, number, number]) {
+    this.grade.uniforms.uStrikeUV.value.set(u, v);
+    this.grade.uniforms.uStrikeColor.value.set(...color);
+  }
 
   /** The impact frame for this render: `amount` 0..1, black on white or white on black. */
   setImpact(amount: number, inverted: boolean) {
