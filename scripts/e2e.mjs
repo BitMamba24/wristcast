@@ -89,7 +89,7 @@ await page.evaluate(() => window.__wristcast.ready());
 await sleep(1200);
 await shot('01-start.jpg');
 // First visit: the start card spells the controls out; nothing else stands between it and play.
-check(await page.evaluate(() => document.querySelector('#first-run').open && document.querySelectorAll('#first-run .controls tbody tr').length === 10), 'first run: the start card shows the controls, one row per spell');
+check(await page.evaluate(() => document.querySelector('#first-run').open && document.querySelectorAll('#first-run .controls tbody tr').length === 11), 'first run: the start card shows the controls, one row per spell');
 check(!(await page.evaluate(() => window.__wristcast.state().hud.helpSeen)), 'first run: nothing is stored about the controls yet');
 await page.click('#btn-mouse');
 await sleep(1500);
@@ -111,7 +111,7 @@ check(hudBoxes.hpW <= 170 && hudBoxes.hpH <= 10, `the health bar is small (${Mat
 await page.keyboard.press('?');
 await sleep(250);
 s = await state();
-check(s.hud.help && (await page.locator('#help:not([hidden]) .controls tbody tr').count()) === 10, 'the ? key opens the controls sheet');
+check(s.hud.help && (await page.locator('#help:not([hidden]) .controls tbody tr').count()) === 11, 'the ? key opens the controls sheet');
 await page.keyboard.press('Digit3');
 await sleep(150);
 check((await state()).spell === 'fireball', 'keys do not reach the game while the sheet is up');
@@ -135,8 +135,8 @@ if (expectBuild) check(s.build === expectBuild, `the page is build ${expectBuild
 // ------------------------------------------------------------------ the world
 check(initialPieces > 1000, `village, castle, windmill, bridge, fences, camps and ruins are built (${initialPieces} pieces in ${s.world.buildings} buildings)`);
 check(worldAtStart.baked === worldAtStart.buildings, `every untouched building is drawn as one mesh (${worldAtStart.baked} of ${worldAtStart.buildings})`);
-check(s.spells.join(',') === 'fireball,meteor,singularity,tornado,vortex,storm,sunlance,star,skyrend,eclipse', `ten spells in the book, in order (${s.spells.join(', ')})`);
-check((await page.locator('#spellbar .spell').count()) === 10 && (await page.locator('#spellbar .spell .key').allTextContents()).join('') === '1234567890', 'the spell row shows ten numbered icons');
+check(s.spells.join(',') === 'fireball,meteor,singularity,tornado,vortex,storm,sunlance,star,skyrend,eclipse,sunfall', `eleven spells in the book, in order (${s.spells.join(', ')})`);
+check((await page.locator('#spellbar .spell').count()) === 11 && (await page.locator('#spellbar .spell .key').allTextContents()).join('') === '1234567890F', 'the spell row shows eleven shortcuts');
 check(await page.evaluate(() => { const b = document.querySelector('#spellbar').getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth; }), 'the spell bar fits the window');
 const finalSpellNames = (await page.locator('#spellbar .spell .name').allTextContents()).slice(4, 8);
 check(finalSpellNames.join(',') === 'Rasengan,Chidori,Kamehameha,Spirit Bomb', `keys 5 to 8 show the renamed spells (${finalSpellNames.join(', ')})`);
@@ -277,6 +277,60 @@ s = await until(st => st.skyrends === 1 && st.pieces > initialPieces, 4000, 40);
 check(s.spell === 'skyrend' && s.skyrends === 1 && s.pieces > initialPieces,
   'a horizontal hand swipe splits the cottage and casts Sky Rend once');
 check(strokeUI.visibleDuringSwipe && strokeUI.hiddenAfter, 'the swipe guide tracks the hand and clears on release');
+await w('clearHand');
+await w('enter', 'mouse');
+await page.keyboard.press('KeyR');
+await page.keyboard.press('Digit1');
+await w('clearMonsters');
+await w('god', true);
+await recenter();
+
+// Use the directional light as the real sky target and ordinary inputs for both activations.
+await w('teleport', -34, 46, 0.5);
+await page.keyboard.press('KeyF');
+await page.mouse.click(mouse.x, mouse.y);
+check((await state()).sunsTaken === 0, 'clicking the valley cannot steal the sun');
+const faceSun = () => page.evaluate(() => {
+  const g = window.__wristcast.game;
+  const dir = g.env.sun.position.clone().sub(g.env.sun.target.position).normalize();
+  const target = g.camera.position.clone().addScaledVector(dir, 130);
+  g.lookAt(target.x, target.y, target.z);
+});
+await faceSun();
+await sleep(150);
+await page.mouse.click(mouse.x, mouse.y);
+s = await until(st => st.sunfall.phase === 'held', 6000);
+check(s.sunsTaken === 1 && s.sunfall.taken === 1, 'grabbing the solar disc removes daylight and holds the sun');
+await page.keyboard.press('Digit1');
+s = await state();
+check(s.sunfall.taken === 0 && s.sunfall.phase === 'idle' && s.sunbursts === 0,
+  'changing spells with the sun in hand restores daylight without a blast');
+
+await page.keyboard.press('Escape');
+await w('enter', 'camera');
+await faceSun();
+const solarHand = (pose, ms, from = 0.17, to = from) => page.evaluate(async ([pose, ms, from, to]) => {
+  const start = performance.now();
+  let t = 0;
+  while (t < 1) {
+    t = Math.min(1, (performance.now() - start) / ms);
+    window.__wristcast.inject(pose, 0.5, 0.60, from + t * (to - from), 4);
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+}, [pose, ms, from, to]);
+await solarHand('point', 1000);
+check((await state()).spell === 'sunfall', 'pointing at the actual sun selects Sunfall directly');
+await solarHand('fist', 1700);
+s = await state();
+check(s.sunsTaken === 2 && s.sunfall.phase === 'held' && s.sunfall.taken === 1, 'a fist plucks the sun from the sky');
+await w('teleport', 0, 28, 0);
+await w('lookAtBuilding', 'Tower', 0.5);
+await solarHand('open', 600, 0.14);
+check((await state()).sunsThrown === 0, 'an open hand can aim the held sun without throwing it');
+await solarHand('open', 300, 0.14, 0.30);
+s = await until(st => st.sunbursts === 1 && st.sunfall.phase === 'idle', 9000, 60);
+check(s.sunsThrown === 1 && s.sunbursts === 1 && s.sunfall.taken === 0 && s.world.baked < s.world.buildings &&
+  s.grassArea.burnt > 100 && s.errors.length === 0 && errors.length === 0, 'a palm throw blasts the village and returns daylight');
 await w('clearHand');
 await w('enter', 'mouse');
 await page.keyboard.press('KeyR');
@@ -787,13 +841,12 @@ s = await state();
 check(s.player.yaw < SPOT[2] - 0.15, `a hand at the screen edge turns the view that way (yaw ${SPOT[2]} -> ${s.player.yaw})`);
 await hold('open', 300);
 // Every spell has a select gesture.
-for (const [pose, id] of [['rock', 'meteor'], ['pinky', 'singularity'], ['side', 'tornado'], ['twoSide', 'vortex'], ['threeSide', 'storm'], ['rockSide', 'sunlance'], ['pinkySide', 'star'], ['point', 'skyrend'], ['three', 'eclipse'], ['two', 'fireball']]) {
+for (const [pose, id] of [['rock', 'meteor'], ['pinky', 'singularity'], ['side', 'tornado'], ['twoSide', 'vortex'], ['threeSide', 'storm'], ['rockSide', 'sunlance'], ['pinkySide', 'star'], ['point', 'skyrend'], ['three', 'eclipse'], ['down', 'sunfall'], ['two', 'fireball']]) {
   await hold(pose, 1100);
   s = await state();
   check(s.spell === id, `holding the "${pose}" gesture selects ${id} (${s.spell})`);
 }
-await hold('down', 700);
-check((await state()).spell === 'fireball', 'a downward gesture keeps the current spell');
+
 // A staff spell shows the staff alone: the tracked hand is not drawn with it.
 await hold('open', 500);
 s = await state();
@@ -1169,7 +1222,7 @@ await page.keyboard.press('Backquote');
 await page.waitForSelector('#dev.open', { timeout: 5000 });
 s = await state();
 check(s.dev.open && (await page.evaluate(() => document.pointerLockElement === null)), 'backquote opens developer mode and frees the mouse');
-check((await page.locator('#dev .slot').count()) >= 15 && (await page.locator('#dev input[data-name]').count()) === 10, 'it lists every spell with a name field and its sound slots');
+check((await page.locator('#dev .slot').count()) >= 15 && (await page.locator('#dev input[data-name]').count()) === 11, 'it lists every spell with a name field and its sound slots');
 /** A 0.4 s 880 Hz tone as a 16-bit mono WAV. */
 const testWav = (() => {
   const rate = 22050, n = Math.floor(rate * 0.4);

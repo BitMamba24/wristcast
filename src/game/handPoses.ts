@@ -61,6 +61,13 @@ const SHAPES = (['ext', 'half', 'curl'] as const).map((f) => {
 
 /** How each bare-hand spell holds its hands. */
 export const HAND_SCRIPTS: Partial<Record<SpellId, Script>> = {
+  // The hand reaches into the sky, then cups the stolen sun and opens on the throw.
+  sunfall: {
+    hands: 1,
+    rest: { ndc: [0.38, -0.5], size: 0.145, rot: [-40, 4, 125], curl: 0.12 },
+    charged: { ndc: [0.39, -0.55], size: 0.17, rot: [-80, -10, 178], curl: 0.29 },
+    cast: { ndc: [0.10, -0.24], size: 0.12, rot: [-25, 4, 6], curl: 0.05 },
+  },
   // An open palm turned up, the orb sitting in it; thrown with a push forward.
   vortex: {
     hands: 1,

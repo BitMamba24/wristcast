@@ -45,6 +45,7 @@ const boss = $<HTMLDivElement>('#boss');
 const bossFill = $<HTMLDivElement>('#boss-fill');
 const bossDist = $<HTMLSpanElement>('#boss-dist');
 const spellName = $<HTMLDivElement>('#spell-name');
+const sunHint = $<HTMLDivElement>('#sun-hint');
 const helpEl = $<HTMLDivElement>('#help');
 const settingsEl = $<HTMLDivElement>('#settings');
 const settingsBtn = $<HTMLButtonElement>('#settings-btn');
@@ -62,6 +63,7 @@ const ICONS: Record<SpellId, string> = {
   vortex: '<circle cx="24" cy="24" r="6.5" fill="currentColor"/><g fill="none" stroke="currentColor" stroke-linecap="round"><path d="M24 11 A13 13 0 0 1 37 24" stroke-width="3"/><path d="M24 37 A13 13 0 0 1 11 24" stroke-width="3"/><path d="M40 12 A20 20 0 0 1 43 30" stroke-width="2" opacity="0.6"/><path d="M8 36 A20 20 0 0 1 5 18" stroke-width="2" opacity="0.6"/><path d="M14 7 A20 20 0 0 1 31 5" stroke-width="2" opacity="0.45"/><path d="M34 41 A20 20 0 0 1 17 43" stroke-width="2" opacity="0.45"/></g>',
   storm: '<path d="M30 4 L15 25 H24 L18 44 L35 21 H26 Z" fill="currentColor"/><g stroke="currentColor" stroke-width="2.2" stroke-linecap="round" opacity="0.55"><path d="M4 14 H13"/><path d="M3 24 H10"/><path d="M5 34 H14"/></g>',
   sunlance: '<circle cx="11" cy="24" r="7" fill="currentColor"/><path d="M18 19 H45 V29 H18 Z" fill="currentColor" opacity="0.8"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.55"><path d="M22 13 H44"/><path d="M22 35 H44"/><path d="M11 10 V13"/><path d="M11 35 V38"/></g>',
+  sunfall: '<circle cx="24" cy="24" r="10" fill="currentColor"/><path d="M24 2v7m0 30v7M2 24h7m30 0h7M8 8l5 5m22 22 5 5M8 40l5-5m22-22 5-5" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"/>',
   skyrend: '<path d="M3 36 22 17l-2 8L45 8 26 31l2-10Z" fill="currentColor"/><path d="m8 39 12-9m12-16 8-7" fill="none" stroke="currentColor" stroke-width="1.7"/>',
   eclipse: '<circle cx="24" cy="24" r="13" fill="none" stroke="currentColor" stroke-width="2"/><path d="M31 11a13 13 0 0 1-3 25c7-8 9-16 3-25Z" fill="currentColor"/><path d="M24 3v5m0 32v5M3 24h5m32 0h5M9 9l4 4m22 22 4 4M9 39l4-4m22-22 4-4" stroke="currentColor" stroke-width="2"/>',
   star: '<path d="M24 5 L28 20 L43 24 L28 28 L24 43 L20 28 L5 24 L20 20 Z" fill="currentColor"/><g fill="currentColor" opacity="0.65"><circle cx="9" cy="9" r="2"/><circle cx="40" cy="10" r="1.6"/><circle cx="39" cy="39" r="2"/><circle cx="8" cy="38" r="1.6"/></g>',
@@ -87,6 +89,8 @@ const game = new Game(canvas, {
     pipGesture.classList.toggle('live', label !== 'none' && !state.lost);
     pipGesture.classList.toggle('lost', state.lost);
     if (game.mode !== 'camera') return;
+    // A successful solar grab already demonstrates tracking before the first open palm.
+    if (game.spell === 'sunfall' && game.sunfall.phase === 'pulling') calibrated = true;
     if (!calibrated) {
       if (label === 'open') {
         if (!calibrateSince) calibrateSince = performance.now();
@@ -171,7 +175,7 @@ function controlsHtml() {
   return `<dl>
     <dt>Turn</dt><dd><b>Mouse or ←/→ to turn</b> (A and D turn too). Click the scene to take the mouse, or hold the button and drag; Esc frees it</dd>
     <dt>Walk</dt><dd>W S or ↑/↓ forward and back, so W with D walks while turning right · Q E step sideways · Shift sprint · Space jump</dd>
-    <dt>1–9, 0</dt><dd>pick a spell · R puts the valley back · M sound · H webcam preview · ? this page</dd>
+    <dt>1–9, 0, F</dt><dd>pick a spell · R puts the valley back · M sound · H webcam preview · ? this page</dd>
     <dt>Webcam</dt><dd>hold your hand up, palm to the screen, and move it to aim; a hand held near the edge of the picture turns the view that way (the edge lights up); hold a gesture half a second to pick a spell</dd>
   </dl>
   <table><thead><tr><th></th><th>Spell</th><th>With the mouse</th><th class="cam-only">With your hand</th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -542,6 +546,8 @@ requestAnimationFrame(hudFrame);
 setInterval(() => {
   if (game.mode === 'none' || !game.player) return;
   const pl = game.player;
+  sunHint.hidden = game.spell !== 'sunfall' || pl.dead || (game.mode === 'camera' && hudState.preview && calibrated);
+  if (!sunHint.hidden) sunHint.textContent = game.sunHint();
   hpFill.style.width = `${Math.max(0, (pl.hp / pl.maxHp) * 100)}%`;
   hpText.textContent = String(Math.ceil(pl.hp));
   hpEl.setAttribute('aria-valuenow', String(Math.ceil(pl.hp)));
@@ -613,6 +619,7 @@ window.__wristcast = {
     handsTogether: game.handsTogether,
     handsRaised: game.handsRaised,
     star: game.starDebug(),
+    sunfall: { phase: game.sunfall.phase, taken: game.sunTaken },
     handsStacked: game.handsStacked,
     arms: [game.hand, game.hand2].map((h) => ({ shown: h.arm.group.visible && h.group.visible, elbow: [round(h.arm.elbow.x, 1000), round(h.arm.elbow.y, 1000), round(h.arm.elbow.z, 1000)], shoulder: [round(h.arm.shoulder.x, 1000), round(h.arm.shoulder.y, 1000), round(h.arm.shoulder.z, 1000)], wrist: [round(h.joints[0].x, 1000), round(h.joints[0].y, 1000), round(h.joints[0].z, 1000)] })),
     hands: { bare: round(game.bare), shown: [game.hand, game.hand2].filter((h) => h.visibleTarget && !h.suppressed).length, staff: game.staff.visible, palms: game.palms.length },

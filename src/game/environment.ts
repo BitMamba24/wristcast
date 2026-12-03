@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeHills, makeRocks, makeTrees, type Obstacle, type TreeSpot } from './scenery';
+import { sharedUniforms } from './materials';
 import { glowTexture } from './effects';
 import type { QualitySettings } from './quality';
 import { buildWorld, CELL, GRID, HALF, LAKE, lakeDistance, noise, RIVER, RIVER_HALF, smooth, WATER_LEVEL, WORLD_SIZE, type World } from './world/heightmap';
@@ -28,6 +29,8 @@ export interface Environment {
   setQuality(s: QualitySettings): void;
   /** Spell weather: pulls the sky, the fog and the daylight toward `tint` (amount 0..1). */
   setStorm(amount: number, r: number, g: number, b: number): void;
+  /** 0 draws the normal sun. At 1 the sun is in the caster's hand. */
+  setSunTaken(amount: number): void;
   /** Grass blades currently drawn (for tests and the HUD). */
   grassCount(): number;
   /** Terrain chunks per level of detail right now (for tests). */
@@ -67,6 +70,7 @@ const wind = {
   uWind: { value: new THREE.Vector2(0.85, 0.5).normalize() },
   uCamPos: { value: new THREE.Vector3() },
   uSunV: { value: new THREE.Vector3() },
+  uDaylight: sharedUniforms.uDaylight,
   uHeightTex: { value: null as THREE.Texture | null },
   uMaskTex: { value: null as THREE.Texture | null },
   uStateTex: { value: null as THREE.Texture | null },
@@ -87,6 +91,9 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
   const zenith = new THREE.Color('#1763d6');
   const horizon = new THREE.Color('#9ad2ff');
   const fogColor = new THREE.Color('#b4dcff');
+  const dayZenith = zenith.clone(), dayHorizon = horizon.clone();
+  const nightZenith = new THREE.Color('#10142d'), nightHorizon = new THREE.Color('#374267');
+  wind.uDaylight.value = 1;
   const sunColor = new THREE.Color('#fff1d8');
   scene.fog = new THREE.FogExp2(fogColor, 0.0024);
   scene.background = horizon;
@@ -117,7 +124,7 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
-      uniforms: { zenith: { value: zenith }, horizon: { value: horizon }, sunColor: { value: sunColor }, sunDir: { value: SUN_DIR }, uTime: wind.uTime, uStorm: { value: 0 }, uStormTint: { value: new THREE.Color(1, 1, 1) } },
+      uniforms: { zenith: { value: zenith }, horizon: { value: horizon }, sunColor: { value: sunColor }, sunDir: { value: SUN_DIR }, uTime: wind.uTime, uDaylight: wind.uDaylight, uStorm: { value: 0 }, uStormTint: { value: new THREE.Color(1, 1, 1) } },
       vertexShader: /* glsl */ `
         varying vec3 vDir;
         void main() {
@@ -127,7 +134,7 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
         }`,
       fragmentShader: /* glsl */ `
         uniform vec3 zenith, horizon, sunColor, sunDir;
-        uniform float uTime, uStorm;
+        uniform float uTime, uStorm, uDaylight;
         uniform vec3 uStormTint;
         varying vec3 vDir;
         ${NOISE_GLSL}
@@ -185,8 +192,21 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
           vec3 col = mix(horizon, zenith, pow(smoothstep(-0.02, 0.62, h), 0.62));
           col = mix(col, horizon * 0.95, smoothstep(0.0, -0.2, h));
           float sd = max(dot(d, sunDir), 0.0);
-          col += sunColor * (pow(sd, 8.0) * 0.16 + pow(sd, 64.0) * 0.4);
-          col += sunColor * smoothstep(0.9993, 0.9997, sd) * 9.0; // sun disc
+          col += uDaylight * sunColor * (pow(sd, 8.0) * 0.16 + pow(sd, 64.0) * 0.4);
+          // Hand the bright disc to the moving mesh before it visibly leaves this point.
+          float disc = smoothstep(0.90, 1.0, uDaylight);
+          col += disc * sunColor * smoothstep(0.9993, 0.9997, sd) * 9.0;
+          // Place stars on the celestial sphere. The cloud banks are painted in front of them.
+          if (uDaylight < 0.99 && h > 0.035) {
+            vec2 field = d.xz / (1.0 + h) * 132.0;
+            vec2 cell = floor(field);
+            float mag = wHash(cell);
+            vec2 offset = vec2(wHash(cell + 17.0), wHash(cell + 83.0)) * 0.66 + 0.17;
+            float radius = length(fract(field) - offset);
+            float star = 1.0 - smoothstep(0.025, 0.095 + mag * 0.045, radius);
+            col += vec3(0.53, 0.64, 0.91) * star * smoothstep(0.83, 1.0, mag)
+                 * smoothstep(0.035, 0.25, h) * (1.0 - uDaylight);
+          }
           if (h > -0.02) {
             vec2 sp = vec2(atan(d.z, d.x), asin(clamp(h, -1.0, 1.0)));
             float sunAz = atan(sunDir.z, sunDir.x);
@@ -194,14 +214,15 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
             // Thin high streaks, then three ranks of cumulus: far and small on the horizon, huge overhead.
             vec2 uv = d.xz / (h + 0.25);
             float wisp = smoothstep(0.55, 0.85, wFbm(uv * vec2(0.5, 1.6) + uTime * 0.003)) * smoothstep(0.12, 0.5, h);
-            col = mix(col, vec3(1.0), wisp * 0.22);
-            paint(col, cumulus(sp, 17.0, 0.04, 0.06, 3.0, uTime * 0.0012), vec3(1.0), 0.45);
-            paint(col, cumulus(sp, 11.0, 0.15, 0.11, 11.0, uTime * 0.002), vec3(1.0), 0.15);
-            paint(col, cumulus(sp, 8.0, 0.33, 0.17, 23.0, uTime * 0.003), vec3(1.0), 0.0);
+            vec3 cloudTint = mix(vec3(0.021, 0.028, 0.067), vec3(1.0), uDaylight);
+            col = mix(col, cloudTint, wisp * 0.22);
+            paint(col, cumulus(sp, 17.0, 0.04, 0.06, 3.0, uTime * 0.0012), cloudTint, 0.45);
+            paint(col, cumulus(sp, 11.0, 0.15, 0.11, 11.0, uTime * 0.002), cloudTint, 0.15);
+            paint(col, cumulus(sp, 8.0, 0.33, 0.17, 23.0, uTime * 0.003), cloudTint, 0.0);
           }
           // Spell weather: the whole sky sinks toward one brooding colour, clouds and all.
           float lum = dot(min(col, vec3(1.6)), vec3(0.2126, 0.7152, 0.0722));
-          col = mix(col, uStormTint * (0.25 + lum * 0.95), uStorm);
+          col = mix(col, uStormTint * (mix(0.025, 0.25, uDaylight) + lum * 0.95), uStorm);
           gl_FragColor = vec4(col, 1.0);
         }`,
     }),
@@ -212,7 +233,8 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
 
   // ---------------------------------------------------------------- lights
   const hemi = new THREE.HemisphereLight('#cfe4ff', '#74a34a', HEMI);
-  const hemiSky = hemi.color.clone();
+  const hemiSky = hemi.color.clone(), hemiGround = hemi.groundColor.clone();
+  const nightFill = new THREE.Color('#99ace7'), nightGround = new THREE.Color('#5b5270');
   const fogBase = fogColor.clone();
   const sunBase = sunColor.clone();
   const stormColor = new THREE.Color();
@@ -248,7 +270,8 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
   const trees = makeTrees(world, obstacles, wind);
   scene.add(trees.group);
   scene.add(makeRocks(world, obstacles));
-  scene.add(makeHills(SUN_DIR));
+  const hills = makeHills(SUN_DIR);
+  scene.add(hills.group);
 
   // ---------------------------------------------------------------- pollen in the light
   const pollen = makePollen();
@@ -258,20 +281,40 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
   const fwd = new THREE.Vector3();
   const tmp = new THREE.Vector3();
 
+  let storm = 0, taken = 0;
+  const fogTint = new THREE.Color();
+  function lightValley() {
+    const daylight = 1 - taken;
+    const fog = scene.fog as THREE.FogExp2;
+    fog.color.copy(fogBase).lerp(fogTint.copy(stormColor).multiplyScalar(0.8), storm * 0.8).lerp(nightHorizon, taken);
+    sun.color.copy(sunBase).lerp(stormColor, storm * 0.55);
+    sun.intensity = SUN * (1 - 0.42 * storm) * daylight;
+    hemi.color.copy(hemiSky).lerp(stormColor, storm * 0.6).lerp(nightFill, taken);
+    hemi.groundColor.copy(hemiGround).lerp(nightGround, taken);
+    hemi.intensity = HEMI * (1 - 0.25 * storm) * (1 - 0.76 * taken);
+  }
+
   return {
     sun,
     world,
-    setStorm(amount: number, r: number, g: number, b: number) {
-      const k = THREE.MathUtils.clamp(amount, 0, 1);
-      const su = (sky.material as THREE.ShaderMaterial).uniforms;
-      su.uStorm.value = k;
+    setStorm(amount, r, g, b) {
+      storm = THREE.MathUtils.clamp(amount, 0, 1);
+      const su = sky.material.uniforms;
+      su.uStorm.value = storm;
       su.uStormTint.value.setRGB(r, g, b);
       stormColor.setRGB(r, g, b);
-      (scene.fog as THREE.FogExp2).color.copy(fogBase).lerp(stormColor.clone().multiplyScalar(0.8), k * 0.8);
-      sun.color.copy(sunBase).lerp(stormColor, k * 0.55);
-      sun.intensity = SUN * (1 - 0.42 * k);
-      hemi.color.copy(hemiSky).lerp(stormColor, k * 0.6);
-      hemi.intensity = HEMI * (1 - 0.25 * k);
+      lightValley();
+    },
+    setSunTaken(amount) {
+      const t = THREE.MathUtils.clamp(amount, 0, 1);
+      if (t === taken) return;
+      taken = t;
+      wind.uDaylight.value = 1 - t;
+      zenith.copy(dayZenith).lerp(nightZenith, t);
+      horizon.copy(dayHorizon).lerp(nightHorizon, t);
+      hills.setSunTaken(t);
+      pollen.points.material.opacity = 0.55 * (1 - t);
+      lightValley();
     },
     grassState,
     obstacles,
@@ -577,7 +620,7 @@ function foliageMaterial(kind: 'grass' | 'flower', tile: number, center: { value
       .replace(
         '#include <common>',
         `#include <common>
-        uniform vec3 uSunV; uniform float uTime; varying float vT; varying float vGust; varying vec4 vState; varying float vPatch;`,
+        uniform vec3 uSunV; uniform float uTime, uDaylight; varying float vT; varying float vGust; varying vec4 vState; varying float vPatch;`,
       )
       .replace(
         '#include <color_fragment>',
@@ -608,7 +651,7 @@ function foliageMaterial(kind: 'grass' | 'flower', tile: number, center: { value
         `#include <emissivemap_fragment>
         // Translucency: tips glow warm when the sun is behind them, plus a little scatter.
         float back = pow(max(dot(-normalize(vViewPosition), uSunV), 0.0), 3.0);
-        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.9, 1.0, 0.55) * vT * (0.08 + back * 0.4);
+        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.9, 1.0, 0.55) * vT * (0.08 + back * 0.4) * uDaylight;
         // Burning stubble glows at the tips while the embers last; frost glints.
         totalEmissiveRadiance += vec3(1.7, 0.45, 0.06) * vState.a * vState.r * (0.25 + 0.75 * vT);
         totalEmissiveRadiance += vec3(0.35, 0.6, 0.9) * vState.g * pow(vT, 3.0) * 0.5;`,
@@ -792,6 +835,7 @@ function makeWater(zenith: THREE.Color, horizon: THREE.Color, sunColor: THREE.Co
 
   const uniforms = {
     ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+    uDaylight: wind.uDaylight,
     uTime: { value: 0 },
     sunDir: { value: SUN_DIR },
     sunColor: { value: sunColor },
@@ -817,7 +861,7 @@ function makeWater(zenith: THREE.Color, horizon: THREE.Color, sunColor: THREE.Co
           #include <fog_vertex>
         }`,
       fragmentShader: /* glsl */ `
-        uniform float uTime, uFlow; uniform vec3 sunDir, sunColor, zenith, horizon, deep, shallow;
+        uniform float uTime, uFlow, uDaylight; uniform vec3 sunDir, sunColor, zenith, horizon, deep, shallow;
         varying vec3 vW; varying vec2 vUv2;
         #include <fog_pars_fragment>
         ${NOISE_GLSL}
@@ -840,12 +884,14 @@ function makeWater(zenith: THREE.Color, horizon: THREE.Color, sunColor: THREE.Co
           float acr = abs(vUv2.y - 0.5) * 2.0;
           vec3 body = mix(deep, shallow, smoothstep(uFlow > 0.5 ? 0.2 : 0.55, 1.0, acr));
           body *= 0.55 + 0.45 * max(sunDir.y, 0.0) + (waves(p * 0.7) - 0.4) * 0.25;
-          vec3 col = mix(body, sky, fres * 0.85) + sunColor * spec;
+          body *= mix(vec3(0.024, 0.039, 0.080), vec3(1.0), uDaylight);
+          vec3 col = mix(body, sky, fres * 0.85) + sunColor * (uDaylight * spec);
           // Shoreline foam: broken bands near the banks.
           float fn = wFbm3(vec2(vUv2.x * 1.4 - uTime * 0.7 * uFlow, vUv2.y * 8.0) + (uFlow > 0.5 ? vec2(0.0) : vW.xz * 0.3));
           float edge = uFlow > 0.5 ? acr : 1.0 - (1.0 - acr) * 9.0;
           float foam = smoothstep(0.7, 0.95, edge + (fn - 0.5) * 0.35) * (0.6 + 0.4 * sin(vUv2.x * 2.0 - uTime * 2.0));
-          col = mix(col, vec3(0.95, 0.97, 0.98), clamp(foam, 0.0, 1.0) * 0.8);
+          vec3 foamColor = mix(vec3(0.08, 0.1, 0.16), vec3(0.95, 0.97, 0.98), uDaylight);
+          col = mix(col, foamColor, clamp(foam, 0.0, 1.0) * 0.8);
           float alpha = mix(0.93, 0.7, smoothstep(0.85, 1.0, edge));
           gl_FragColor = vec4(col, alpha);
           #include <fog_fragment>

@@ -163,11 +163,54 @@ def eclipse_fall(s):
     for i, at in enumerate([.45, .68, 1.04, 1.57]):
         s.air(at, .33, 1900-200*i, 270, .76/(1+.38*i), .008, .098)
 
+def sunfall_grab(s):
+    # A thin thread catches overhead. It stretches into a broad downward shear as the sun falls.
+    for i, pitch in enumerate([478, 715, 1082, 1660]):
+        s.tone(i * .037, 1.25, pitch, pitch * .21, .5 / sqrt(i + 1), .80, .16 + .035 * i, .6)
+    s.air(0, .86, 540, 4700, 1.15, .41, .56)
+    s.air(.49, .85, 4800, 360, .98, .04, .30, 11)
+    s.tone(.67, .67, 185, 49, .96, .24, .025)
+
+
+def sunfall_hold(s):
+    # A slow pair of beating partials under a ring of turbulent hot air.
+    for pitch, gain in [(73, .63), (75, .32), (146, .25), (220, .22), (365, .09)]:
+        s.tone(0, 3.2, pitch, pitch, gain, 24, .12, .29)
+    s.air(0, 3.2, 920, 1430, .65, .25, 16, 5)
+    s.air(0, 3.2, 1920, 1250, .36, .34, 15, 3)
+
+
+def sunfall_throw(s):
+    # The pitch rises with the arm, then drops through the listener as the sphere leaves.
+    s.tone(0, .17, 162, 550, .68, .18, .043)
+    s.air(0, .22, 730, 5800, 1.15, .072, .13)
+    for i, pitch in enumerate([520, 780, 1030]):
+        s.tone(.10 + .012 * i, .72, pitch, pitch * .135, .58 / sqrt(i + 1), .22, .009, .6)
+    s.air(.10, 1.0, 5700, 260, 1.26, .018, .34, 25)
+
+
+def sunfall_impact(s):
+    # A short ion crack, two expanding pressure fronts and falling semitones in their wake.
+    s.air(0, .16, 8200, 1300, 1.6, .001, .037)
+    s.tone(.008, .29, 715, 126, .68, .069, .003)
+    s.tone(.035, 1.55, 144, 31, 1.65, .46, .009)
+    s.air(.06, 1.75, 2350, 110, 1.60, .027, .53, 14)
+    s.tone(.22, 1.75, 90, 38, .86, .65, .047)
+    s.air(.39, 2.85, 1190, 88, 1.46, .15, .90)
+    for i, freq in enumerate([155.56, 233.08, 293.66, 369.99]):
+        at = .44 + i * .12
+        s.tone(at, 3.52, freq * 1.05946, freq, .60 / sqrt(i + 1), 1.29, .20, .36)
+        s.tone(at, 2.42, freq * 2.021, freq * 2, .22 / sqrt(i + 1), .86, .28)
+    for i, at in enumerate([.79, 1.18, 1.70, 2.32]):
+        s.air(at, .70, 2200 / (1 + i*.27), 230, .85 / (1 + i*.30), .065, .19)
+
+
 def main():
     voices = [(fireball, .54), (meteor, 1.18), (singularity, .82), (tornado, .81),
               (rasengan, .78), (chidori, .60), (kamehameha, .83), (spirit_bomb, 2.75),
               (skyrend_call, .85), (skyrend_cut, 2.1), (eclipse_charge, 2.6),
-              (eclipse_open, 3.05), (eclipse_fall, 3.25)]
+              (eclipse_open, 3.05), (eclipse_fall, 3.25),
+              (sunfall_grab, 1.42), (sunfall_hold, 3.20), (sunfall_throw, 1.12), (sunfall_impact, 4.52)]
     manifest_path = OUT / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
     for render, duration in voices:
@@ -181,7 +224,7 @@ def main():
                         "-ar", str(RATE), "-i", "pipe:0", "-c:a", "aac", "-b:a", "96k",
                         "-movflags", "+faststart", str(OUT / f"{name}.m4a")],
                        input=pcm.tobytes(), check=True)
-        manifest["files"][name] = dict(file=f"{name}.m4a", duration=duration, loop=False, channels=1)
+        manifest["files"][name] = dict(file=f"{name}.m4a", duration=duration, loop=(render is sunfall_hold), channels=1)
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
 
 

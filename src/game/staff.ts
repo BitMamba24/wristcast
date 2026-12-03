@@ -135,6 +135,7 @@ const STYLES: Record<SpellId, OrbStyle> = {
       fx.sparks.emit({ count: 1, pos, spread: 0.1, color: '#ffffff', color2: '#ffdf8a', intensity: 3.6, size: 0.02 + k * 0.02, life: 0.7, speed: 0.08, gravity: -0.5 });
     },
   },
+  sunfall: { emit() {} }, // Cast with an empty hand.
   skyrend: {
     emit(fx, pos, k, time) {
       const t = Math.sin(time * 16);

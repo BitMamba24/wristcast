@@ -27,6 +27,7 @@ const fallback = (srgb: boolean, rgba: [number, number, number, number]) => {
 };
 
 export const sharedUniforms = {
+  uDaylight: { value: 1 },
   uAlb: { value: fallback(true, [255, 255, 255, 255]) as THREE.DataArrayTexture },
   uNor: { value: fallback(false, [128, 128, 255, 255]) as THREE.DataArrayTexture },
   uLum: { value: new Array(8).fill(1) as number[] },
@@ -182,7 +183,7 @@ export function makeSurfaceMaterial(): THREE.MeshStandardMaterial {
         `#include <common>
         precision highp sampler2DArray;
         uniform sampler2DArray uAlb; uniform sampler2DArray uNor;
-        uniform float uLum[8]; uniform float uTexOn; uniform float uTime;
+        uniform float uLum[8]; uniform float uTexOn; uniform float uTime, uDaylight;
         varying vec2 vAUv; varying vec3 vTanV; varying float vLayer;
         float surfHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         const float ROUGH[8] = float[8](${LAYER_ROUGH.map((r) => r.toFixed(2)).join(',')});`,
@@ -219,7 +220,7 @@ export function makeSurfaceMaterial(): THREE.MeshStandardMaterial {
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         // A little self-light: walls in shade stay the colour they were painted.
-        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.3, 0.27, 0.22);
+        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.3, 0.27, 0.22) * uDaylight;
         if (li == ${LAYER.glass}) {
           // Warm window glow with a slow candle flicker; bright enough to bloom.
           float flick = 0.85 + 0.15 * sin(uTime * 5.0 + surfHash(floor(vAUv * 0.5)) * 30.0) * sin(uTime * 2.3 + vAUv.x * 3.0);
