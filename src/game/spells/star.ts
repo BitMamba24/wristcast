@@ -292,7 +292,6 @@ export class GatheringStar implements Spell {
     this.scorch = new THREE.Mesh(sg, this.scorchMat);
     this.scorch.renderOrder = 3;
     this.scorch.frustumCulled = false;
-    this.scorch.visible = false;
     ctx.scene.add(this.scorch);
     // The dome of the blast: a thin shell, brightest at its edge and near the ground.
     this.domeMat = new THREE.ShaderMaterial({
@@ -317,13 +316,19 @@ export class GatheringStar implements Spell {
     });
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 14, 0, Math.PI * 2, 0, Math.PI / 2), this.domeMat);
     this.dome.renderOrder = 8;
-    for (const o of [this.circle, this.dome]) {
-      o.frustumCulled = false;
-      o.visible = false;
-    }
+    // The circle, the dome and the scorch stay on show (their fade is 0) until the reset that
+    // follows the warm-up: the renderer only compiles what is visible, and hidden here they
+    // were compiled in the middle of the first blast.
+    for (const o of [this.circle, this.dome]) o.frustumCulled = false;
     ctx.scene.add(this.sphere, this.halo, this.circle, this.dome);
     this.sphere.scale.setScalar(0.01);
     return [];
+  }
+
+  /** Built outside the game's warm-up (no reset follows): hide what that reset would hide. */
+  private build(ctx: SpellContext) {
+    this.warmUp(ctx);
+    this.circle.visible = this.dome.visible = this.scorch.visible = false;
   }
 
   private place(r: number) {
@@ -373,7 +378,7 @@ export class GatheringStar implements Spell {
 
   /** The sphere growing above and ahead of the caster, and the valley's light streaming in. */
   charging(ctx: SpellContext, aim: Aim, level: number, dt: number) {
-    if (!this.sphere) this.warmUp(ctx);
+    if (!this.sphere) this.build(ctx);
     if (this.flight || this.cool > 0) return;
     if (!this.gathering) {
       this.gathering = true;
@@ -427,7 +432,7 @@ export class GatheringStar implements Spell {
   }
 
   cast(ctx: SpellContext, aim: Aim, power: number) {
-    if (!this.sphere) this.warmUp(ctx);
+    if (!this.sphere) this.build(ctx);
     if (this.flight || this.cool > 0) return;
     this.gathering = false;
     this.stopGather = null; // the gather sound runs out by itself under the throw
