@@ -111,6 +111,7 @@ const game = new Game(canvas, {
   onHit(amount, lethal, at) {
     // `at` is the giant's own position vector: it is turned into a screen point here and now.
     combat.hit(amount, lethal, game.screenOf(at), performance.now() / 1000);
+    game.sfx.hitConfirm(lethal);
   },
   onDash(readyIn) {
     combat.dash(readyIn, performance.now() / 1000);
@@ -125,6 +126,17 @@ const bar = new SpellBar(spellbar, game.spells, SPELL_KEYS, spellTitle, (id, b) 
   game.setSpell(id);
   b.blur(); // or Space (jump) would press the focused button again
   syncSound();
+}, () => game.sfx.cooldownReady());
+
+// Buttons tick under the pointer and click when pressed (the spell medallions have their own sound).
+let hovered: Element | null = null;
+document.addEventListener('pointerover', (e) => {
+  const b = (e.target as Element).closest?.('button') ?? null;
+  if (b && b !== hovered) game.sfx.uiHover();
+  hovered = b;
+});
+document.addEventListener('click', (e) => {
+  if ((e.target as Element).closest?.('button:not(.spell)')) game.sfx.uiClick();
 });
 const combat = new CombatFeedback(reticle, $<HTMLDivElement>('#dmg'), $<HTMLDivElement>('#felled'), $<HTMLElement>('#dash-pip'));
 const vitals = new Vitals({

@@ -247,6 +247,33 @@ check(s.skyrends === 0 && s.eclipses === 0 && s.cooldowns.skyrend === 0 && s.coo
   s.world.baked === s.world.buildings && s.errors.length === 0 && errors.length === 0,
   'both new spells reset cleanly after casting on the village');
 
+// Almighty Push: the caster rises over the village, lets go, and the wave takes it apart as it travels.
+await w('teleport', 0, 28, 0);
+await recenter();
+await page.keyboard.press('KeyG');
+{
+  const before = await state();
+  await page.mouse.down();
+  await sleep(900);
+  const rising = await state();
+  await sleep(2600);
+  await page.mouse.up();
+  const cast = await until(st => st.pushes === 1, 3000, 50);
+  check(cast.spell === 'push' && rising.player.hovering && rising.player.y > before.player.y + 4 && cast.pushes === 1 && cast.cooldowns.push > 0,
+    `G selects Almighty Push; holding lifts the caster (${(rising.player.y - before.player.y).toFixed(1)} m after 0.9 s) and letting go casts it once`);
+  const early = await until(st => st.pushBlocks > 0, 4000, 30);
+  const done = await until(st => st.pushBlocks > 100 && !st.player.hovering && st.player.grounded, 16000, 100);
+  check(early.pushBlocks > 0 && early.pushBlocks < done.pushBlocks * 0.6,
+    `the wave breaks the village as it travels, not all at once (${early.pushBlocks} blocks at first, ${done.pushBlocks} in the end)`);
+  check(done.pushBlocks > 100 && done.pushTrees > 0 && done.world.baked < before.world.baked && !done.player.hovering && done.player.grounded && done.player.hp === before.player.hp,
+    `it flattens buildings and trees and sets the caster down unhurt (${done.pushBlocks} blocks, ${done.pushTrees} trees, ${done.player.hp} hp)`);
+  await page.keyboard.press('KeyR');
+  await page.keyboard.press('Digit1');
+  s = await state();
+  check(s.pushes === 0 && s.cooldowns.push === 0 && s.world.baked === s.world.buildings && s.errors.length === 0 && errors.length === 0,
+    'R puts the village back after the push and nothing is left resting');
+}
+
 // A hand stroke ends over grass, but crosses the cottage. Its cap must come from the
 // crossed wall, and the guide must disappear as soon as the spell fires.
 await page.keyboard.press('Escape');
@@ -447,6 +474,29 @@ await page.keyboard.press('Space');
 await sleep(250);
 a = (await state()).player;
 check(!a.grounded && a.y > b.y + 0.5, `Space jumps (${(a.y - b.y).toFixed(2)} m up)`);
+s = await until((st) => st.player.grounded, 3000);
+check(s.player.grounded && Math.abs(await w('groundError')) < 0.1, 'and lands back on the ground');
+// A tap on Shift dashes; Space again in the air is a second jump.
+await w('teleport', -34, 46, 0.5);
+await sleep(300);
+b = (await state()).player;
+await page.keyboard.press('ShiftLeft');
+await sleep(450);
+a = (await state()).player;
+{
+  const dashed = Math.hypot(a.x - b.x, a.z - b.z);
+  check(dashed > 4 && dashed < 8.5 && a.dashReadyIn > 0.3, `a tap on Shift dashes (${dashed.toFixed(1)} m, ready again in ${a.dashReadyIn} s)`);
+}
+s = await until((st) => st.player.grounded && st.player.dashReadyIn === 0, 3000, 50);
+b = s.player;
+await page.keyboard.press('Space');
+await sleep(240);
+const hop1 = (await state()).player;
+await page.keyboard.press('Space');
+await sleep(240);
+const hop2 = (await state()).player;
+check(!hop1.grounded && hop1.airJumpsLeft === 1 && hop2.airJumpsLeft === 0 && hop2.y > hop1.y + 0.2 && hop2.y > b.y + 1.2,
+  `Space in the air jumps a second time (${(hop1.y - b.y).toFixed(2)} m, then ${(hop2.y - b.y).toFixed(2)} m up)`);
 s = await until((st) => st.player.grounded, 3000);
 check(s.player.grounded && Math.abs(await w('groundError')) < 0.1, 'and lands back on the ground');
 // Walking into a wall stops the player: the tower is solid.
@@ -978,6 +1028,19 @@ for (let i = 0; i < 12; i++) {
 await hold('open', 500, 0.5, 0.6, 0.25);
 s = await state();
 check(s.fireballs === n0 + 1, `a palm push throws a fireball (${s.fireballs - n0} thrown)`);
+// Almighty Push by hand: two fingers pointed down pick it, a fist rises and gathers, an open hand lets go.
+await hold('open', 400);
+await hold('twoDown', 1100);
+n0 = (await state()).pushes;
+await hold('fist', 3300);
+const aloftByHand = (await state()).player;
+await hold('open', 500);
+s = await until((st) => st.pushes === n0 + 1, 3000, 50);
+check(s.spell === 'push' && aloftByHand.hovering && s.pushes === n0 + 1, `a fist lifts the caster and an open hand releases the push (${s.pushes - n0} cast, hovering ${aloftByHand.hovering})`);
+await hold('open', 300);
+s = await until((st) => !st.player.hovering && st.player.grounded, 16000, 100);
+check(!s.player.hovering && s.player.grounded && s.player.hp === 100, `and the caster is set down again unhurt (${s.player.hp} hp)`);
+await until((st) => st.vfx.puffs < 30, 30000, 250);
 await w('clearHand');
 await sleep(500);
 s = await state();

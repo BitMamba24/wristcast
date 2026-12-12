@@ -14,6 +14,7 @@
 import type * as THREE from 'three';
 import { ambienceMix, chargeFromRate, CHARGE_FULL, dipDepth, EARS_UP, fearAfter, fearDecay, giantFresh, giantNearness, landMix, selectRate, shimmerMix, softClipCurve, sprinting, stepMix, surfaceAt, type Surface } from './audioMix';
 import { buildWorld, WATER_LEVEL } from './world/heightmap';
+import { PUSH_STILL } from './spells/pushWave';
 
 interface ManifestEntry {
   file: string;
@@ -79,7 +80,7 @@ const MAX_VOICES = 64;
  * holds still this long after it calls `pushRelease` (its PUSH_STILL) and then lets the
  * wave leave with a flash: the two must stay equal, so the blow lands on the flash.
  */
-export const PUSH_BEAT = 0.3;
+export const PUSH_BEAT = PUSH_STILL;
 const DEAD_LOOP: LoopHandle = { setGain() {}, setRate() {}, setPos() {}, stop() {}, alive: false };
 
 /**

@@ -37,6 +37,8 @@ export class SpellBar {
     private keys: readonly string[],
     private title: (sp: Spell, key: string) => string,
     onPick: (id: SpellId, button: HTMLButtonElement) => void,
+    /** Told when a resting spell is ready again. */
+    private onReady?: (id: SpellId) => void,
   ) {
     spells.forEach((sp, i) => {
       const b = document.createElement('button');
@@ -112,7 +114,10 @@ export class SpellBar {
         m.cooling = cooling;
         m.el.classList.toggle('cooling', cooling);
         // Ready again: one bright blink on the rim.
-        if (!cooling && m.cdShown !== '') replay(m.el, 'ready');
+        if (!cooling && m.cdShown !== '') {
+          replay(m.el, 'ready');
+          this.onReady?.(m.spell.id);
+        }
       }
       const rest = Math.round(this.rings.update(m.spell.id, left) * 500) / 500;
       if (rest !== m.restShown) {

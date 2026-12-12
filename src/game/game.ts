@@ -583,7 +583,7 @@ export class Game implements SpellContext {
     if (s === 'skyrend') this.aimSmooth.reset();
     this.spell = s;
     this.announceSpell();
-    this.sfx.select();
+    this.sfx.select(this.spells.findIndex((sp) => sp.id === s));
   }
 
   announceSpell() {
