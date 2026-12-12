@@ -43,6 +43,8 @@ export interface PlayOptions {
   bend?: [number, number];
   /** Plays it backwards, so that it swells and ends `reverse` seconds after it starts. */
   reverse?: number;
+  /** Plain left-right panning instead of HRTF: for many small far sounds at once. */
+  flat?: boolean;
 }
 
 export interface LoopHandle {
@@ -57,7 +59,12 @@ export interface LoopHandle {
 
 const VOLUME_KEY = 'wristcast.volume';
 const MUTE_KEY = 'wristcast.muted';
-const MAX_VOICES = 56;
+const MAX_VOICES = 64;
+/**
+ * Almighty Push: seconds of true silence between the release and its blow. The spell can
+ * let its wave leave this long after it calls `pushRelease`, so picture and sound agree.
+ */
+export const PUSH_BEAT = 0.26;
 const DEAD_LOOP: LoopHandle = { setGain() {}, setRate() {}, setPos() {}, stop() {}, alive: false };
 
 /**
@@ -89,6 +96,8 @@ export class Sfx {
   /** Between the master and the limiter: a gap of silence before a great blast, and the muffled ears after it. */
   private duck: GainNode | null = null;
   private muffle: BiquadFilterNode | null = null;
+  /** A high-pass ahead of the duck: raised, it takes the body out of the world (the push gathering). */
+  private thinner: BiquadFilterNode | null = null;
   private post: AudioNode | null = null;
   private reversed = new Map<AudioBuffer, AudioBuffer>();
   private clickBuf: AudioBuffer | null = null;
@@ -165,7 +174,12 @@ export class Sfx {
     this.muffle.type = 'lowpass';
     this.muffle.frequency.value = 20000;
     this.muffle.Q.value = 0.5;
-    this.master.connect(this.duck).connect(this.muffle).connect(limiter).connect(ctx.destination);
+    this.thinner = ctx.createBiquadFilter();
+    this.thinner.type = 'highpass';
+    this.thinner.frequency.value = 10;
+    this.thinner.Q.value = 0.5;
+    // The thinner sits before the duck: a filter moved fast rings low for a moment, and a gap must stay silent.
+    this.master.connect(this.thinner).connect(this.duck).connect(this.muffle).connect(limiter).connect(ctx.destination);
     this.post = limiter;
     // A 40 ms click of noise: one grain of crackle.
     this.clickBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.04), ctx.sampleRate);
@@ -399,9 +413,9 @@ export class Sfx {
     return this.buffers.get(name)!;
   }
 
-  private panner(pos: THREE.Vector3, refDistance = 7) {
+  private panner(pos: THREE.Vector3, refDistance = 7, flat = false) {
     const p = this.ctx!.createPanner();
-    p.panningModel = 'HRTF';
+    p.panningModel = flat ? 'equalpower' : 'HRTF';
     p.distanceModel = 'inverse';
     p.refDistance = refDistance;
     p.maxDistance = 400;
@@ -456,7 +470,7 @@ export class Sfx {
     }
     let node: AudioNode = this.filtered(src, o);
     node = node.connect(g);
-    if (o.pos) node = node.connect(this.panner(o.pos, o.refDistance));
+    if (o.pos) node = node.connect(this.panner(o.pos, o.refDistance, o.flat));
     node.connect(this.dry);
     const send = o.reverb ?? 0.25;
     if (send > 0) {
@@ -526,10 +540,57 @@ export class Sfx {
     const t = this.ctx.currentTime;
     const g = this.duck.gain;
     g.cancelScheduledValues(t);
-    g.setValueAtTime(1, t);
+    // From where the level is now: a world already thinned must not jump back up first.
+    g.setValueAtTime(Math.max(0, Math.min(1, g.value)), t);
     g.linearRampToValueAtTime(0, t + 0.006);
     g.setValueAtTime(0, t + seconds - 0.004);
     g.linearRampToValueAtTime(1, t + seconds);
+    this.gapEnds = t + seconds;
+  }
+
+  /** When the gap now running ends (audio clock). It comes back to full level by itself. */
+  private gapEnds = 0;
+  private thinOff: ((fade?: number) => void) | null = null;
+
+  /**
+   * The world thins: in the last third of `seconds` everything loses its body and sinks
+   * to `floor`, and stays there. Returns what puts it back. It also comes back by
+   * itself ten seconds later, so a spell that never lets go cannot leave the game quiet.
+   */
+  private thin(seconds: number, floor = 0.12): (fade?: number) => void {
+    const ctx = this.ctx;
+    if (!ctx || !this.duck || !this.thinner || ctx.state !== 'running' || (this.slot && this.custom.has(this.slot))) return () => {};
+    this.thinOff?.(0.02);
+    const t = ctx.currentTime;
+    const g = this.duck.gain, f = this.thinner.frequency;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(Math.max(floor, Math.min(1, g.value)), t);
+    g.linearRampToValueAtTime(1, t + 0.05);
+    g.setValueAtTime(1, t + seconds * 0.66);
+    g.exponentialRampToValueAtTime(floor, t + seconds);
+    g.setValueAtTime(floor, t + seconds + 9);
+    g.linearRampToValueAtTime(1, t + seconds + 10);
+    f.cancelScheduledValues(t);
+    f.setValueAtTime(10, t);
+    f.setValueAtTime(10, t + seconds * 0.66);
+    f.exponentialRampToValueAtTime(520, t + seconds);
+    f.setValueAtTime(520, t + seconds + 9);
+    f.exponentialRampToValueAtTime(10, t + seconds + 10);
+    let done = false;
+    const off = (fade = 0.12) => {
+      if (done) return;
+      done = true;
+      if (this.thinOff === off) this.thinOff = null;
+      const now = ctx.currentTime;
+      f.cancelScheduledValues(now);
+      f.setTargetAtTime(10, now, Math.max(0.05, fade / 3));
+      // A gap that is running ends at full level by itself: leave it its silence.
+      if (now < this.gapEnds) return;
+      g.cancelScheduledValues(now);
+      g.setTargetAtTime(1, now, Math.max(0.005, fade / 3));
+    };
+    this.thinOff = off;
+    return off;
   }
 
   /** Ears stunned: everything is muffled to `hz` after `delay`, held, then clears over `back` seconds. */
@@ -547,6 +608,16 @@ export class Sfx {
     f.exponentialRampToValueAtTime(20000, t + 0.4 + hold + back);
   }
 
+  /** The muffle follows `points` ([seconds from now, Hz]) and ends open: ears dulled in stages. */
+  private dull(points: [number, number][]) {
+    if (!this.ctx || !this.muffle || this.ctx.state !== 'running' || (this.slot && this.custom.has(this.slot))) return;
+    const now = this.ctx.currentTime;
+    const f = this.muffle.frequency;
+    f.cancelScheduledValues(now);
+    f.setValueAtTime(Math.max(300, Math.min(20000, f.value)), now);
+    for (const [at, hz] of points) f.exponentialRampToValueAtTime(Math.max(300, Math.min(20000, hz)), now + at);
+  }
+
   /** Eases the muffle toward `hz` (20000 = open): held while a singularity is open. */
   private muffleTo(hz: number, time = 0.3) {
     if (!this.ctx || !this.muffle) return;
@@ -560,8 +631,13 @@ export class Sfx {
     this.sunHum.stop(0.06);
     for (const stop of this.spellTails.values()) stop(0.06);
     this.spellTails.clear();
+    this.thinOff = null;
+    this.gapEnds = 0;
+    this.pushLands = 0;
     if (!this.ctx || !this.duck || !this.muffle) return;
     const t = this.ctx.currentTime;
+    this.thinner?.frequency.cancelScheduledValues(t);
+    this.thinner?.frequency.setTargetAtTime(10, t, 0.02);
     this.duck.gain.cancelScheduledValues(t);
     this.duck.gain.setTargetAtTime(1, t, 0.02);
     this.muffle.frequency.cancelScheduledValues(t);
@@ -694,7 +770,7 @@ export class Sfx {
 
   // ------------------------------------------------------------------ synthesized stand-ins
 
-  private noise(dur: number, filter: BiquadFilterType, f0: number, f1: number, gain: number, q = 1, attack = 0.005, delay = 0) {
+  private noise(dur: number, filter: BiquadFilterType, f0: number, f1: number, gain: number, q = 1, attack = 0.005, delay = 0, wet = true) {
     if (!this.ctx || !this.dry || !this.noiseBuf) return;
     if (this.slot && this.custom.has(this.slot)) return;
     gain *= this.volumeNow();
@@ -713,7 +789,7 @@ export class Sfx {
     g.gain.exponentialRampToValueAtTime(gain, t + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     src.connect(f).connect(g).connect(this.dry);
-    if (this.wet) g.connect(this.wet);
+    if (this.wet && wet) g.connect(this.wet);
     src.start(t, Math.random());
     src.stop(t + dur + 0.05);
   }
@@ -1383,18 +1459,122 @@ export class Sfx {
     this.score('eclipse_fall', { pos, gain: 1.18, refDistance: 54, reverb: 0.32 });
   }
 
-  // Almighty Push. Placeholder sounds until its own are made: the gather while the caster
-  // rises (returns a stop function), the release at the caster, the wave where it lands.
-  pushGather() {
-    return this.score('eclipse_charge', { gain: 0.5, reverb: 0.2 });
+  // ------------------------------------------------------------------ Almighty Push
+  // Its own sounds are made in code (scripts/assets/spell-accents.py) and laid over wind,
+  // stone and timber from the library. The caster is the listener: the world thins while
+  // the push gathers, stops dead for a beat at the release, and comes back dulled.
+
+  /** When the blow of the last release lands (audio clock): the wave waits for it. */
+  private pushLands = 0;
+
+  /** A place `r` metres from the ears in a random direction, `down` metres below them. */
+  private around(r: number, down = 0): THREE.Vector3 {
+    const a = Math.random() * Math.PI * 2;
+    return { x: this.ears.x + Math.cos(a) * r, y: this.ears.y - down, z: this.ears.z + Math.sin(a) * r } as unknown as THREE.Vector3;
   }
 
+  /**
+   * The gather, while the caster rises for about three seconds: air drawn in, a pressure
+   * tone that climbs, and the world thinning to almost nothing at full charge (the gather
+   * with it, down to one thread). Returns what stops it and gives the world back.
+   */
+  pushGather(): (fade?: number) => void {
+    const seconds = 3.2;
+    const own = this.score('push_gather', { gain: 0.7, reverb: 0.12, rateVar: 0 });
+    // Recorded air under the made one: a dark riser, a swell that ends at full charge, and wind rising.
+    const riser = this.playStop('suction', { gain: 0.26, rate: 1.05, reverb: 0.3, rateVar: 0, lowpass: 4200 });
+    const swell = this.playStop('suction_2', { gain: 0.26, rate: 0.9, reverb: 0.4, rateVar: 0, delay: seconds - 2.75 });
+    const wind = this.playStop(this.has('sn_wind') ? 'sn_wind' : 'wind_howl_loop', { gain: 0.6, rate: 1.3, highpass: 380, reverb: 0.3, rateVar: 0.03, offset: Math.random() * 5, shape: [[0, 0.02], [seconds * 0.8, 1], [seconds, 0.5], [seconds + 0.25, 0.001]] });
+    const back = this.thin(seconds);
+    return (fade = 0.12) => {
+      own(fade);
+      riser(fade);
+      swell(fade);
+      wind(fade);
+      back(fade);
+    };
+  }
+
+  /**
+   * The release, at the caster: a beat of true silence (PUSH_BEAT), then one huge dry blow
+   * far below the wind and stone that follow, with a crack of pressure on its front edge.
+   */
   pushRelease(pos: THREE.Vector3) {
-    this.score('eclipse_open', { pos, gain: 0.9, refDistance: 80, reverb: 0.4 });
+    const ctx = this.ctx;
+    const custom = !!(this.slot && this.custom.has(this.slot));
+    // The gather may not have been let go: the world comes back here in any case.
+    this.thinOff?.(0.02);
+    this.spellTails.get('push_gather')?.(0.03);
+    const at = custom ? 0 : PUSH_BEAT;
+    this.gap(at);
+    this.pushLands = ctx ? ctx.currentTime + at : 0;
+    const d = this.dist(pos);
+    const dry = { pos, refDistance: 80, reverb: 0, delay: at };
+    this.score('push_release', { ...dry, gain: 1.3, rateVar: 0 });
+    this.play('explosion_sub', { ...dry, gain: 1.0, rate: 0.8, rateVar: 0.02, duration: 1.1 });
+    this.play('thump_deep', { ...dry, gain: 0.9, rate: 0.72, rateVar: 0.02, duration: 0.9 });
+    if (this.has('sn_slam')) {
+      this.play('sn_slam', { ...dry, gain: 1.1, rate: 0.45, bass: 9, rateVar: 0.02 });
+      this.play('sn_deep', { ...dry, gain: 1.0, rate: 0.5, bass: 9, rateVar: 0.02, shape: [[0, 1], [0.5, 0.35], [1.2, 0.001]] });
+    } else this.play('explosion', { ...dry, gain: 0.8, rate: 0.6, lowpass: 900, duration: 0.8 });
+    // The crack, with no echo of its own, and the weight below what a recording holds.
+    this.noise(0.05, 'highpass', 2600, 2600, 0.9 * d, 0.5, 0.001, at, false);
+    this.noise(0.13, 'bandpass', 1500, 420, 0.55 * d, 0.7, 0.002, at + 0.004, false);
+    this.tone('sine', 84, 26, 1.3, 1.0 * d, at);
+    this.tone('sine', 55, 24, 1.6, 0.8 * d, at + 0.005);
+    this.tone('triangle', 150, 46, 0.3, 0.6 * d, at);
   }
 
+  /**
+   * The wave crossing the valley, and what it leaves: a wall of wind and grinding stone
+   * that swells, passes over and drops in pitch as it goes, timber and masonry breaking a
+   * long way off on every side, and then a long quiet in which pieces still come down. Ears
+   * are dulled from the blow and clear slowly. Called with the release or after it: the
+   * wave waits for the blow to land.
+   */
   pushWave(pos: THREE.Vector3) {
-    this.score('eclipse_fall', { pos, gain: 1.2, refDistance: 90, reverb: 0.34 });
+    const ctx = this.ctx;
+    const t = ctx ? Math.max(0, this.pushLands - ctx.currentTime) : 0;
+    const sn = this.has('sn_gusts');
+    const wide = { pos, refDistance: 90 };
+    const pass: [number, number][] = [[0, 0.04], [0.4, 1], [1.3, 0.7], [2.5, 0.18], [4.4, 0.001]];
+    // The blow stuns a little, so the wall keeps its roar; as it leaves, the world is left dull, and clears slowly.
+    this.dull([[t + 0.08, 20000], [t + 0.5, 3600], [t + 2.5, 1150], [t + 3.5, 1150], [t + 8.5, 20000]]);
+    this.score('push_wave', { ...wide, delay: t + 0.03, gain: 1.15, reverb: 0.3, rateVar: 0 });
+    if (sn) {
+      this.play('sn_gusts', { ...wide, delay: t, gain: 1.5, rate: 0.78, bend: [1.7, 2.6], bass: 6, reverb: 0.35, rateVar: 0.03, offset: Math.random() * 6, shape: pass });
+      this.play('sn_wind', { ...wide, delay: t, gain: 1.1, rate: 0.6, bend: [1.6, 2.4], reverb: 0.35, rateVar: 0.03, offset: Math.random() * 6, shape: [[0, 0.04], [0.5, 1], [1.7, 0.6], [3.3, 0.1], [5.2, 0.001]] });
+      this.play('sn_grind', { ...wide, delay: t + 0.05, gain: 0.8, rate: 0.5, bass: 4, reverb: 0.3, rateVar: 0.03, offset: Math.random() * 5, shape: [[0, 0.04], [0.5, 1], [1.9, 0.55], [3.6, 0.001]] });
+      this.play('sn_quake', { ...wide, delay: t, gain: 1.2, rate: 0.8, lowpass: 240, reverb: 0.2, rateVar: 0.02, shape: [[0, 0.1], [0.4, 1], [2, 0.5], [4, 0.1], [6, 0.001]] });
+    } else {
+      this.play('wind_howl_loop', { ...wide, delay: t, gain: 1.7, rate: 0.7, bend: [1.6, 2.5], bass: 6, reverb: 0.35, rateVar: 0.03, offset: Math.random() * 5, shape: pass });
+      this.play('amb_wind_loop', { ...wide, delay: t, gain: 1.5, rate: 0.5, reverb: 0.3, rateVar: 0.03, offset: Math.random() * 5, shape: [[0, 0.04], [0.5, 1], [1.7, 0.6], [3.3, 0.1], [5.2, 0.001]] });
+      this.play('stone_crumble_3', { ...wide, delay: t + 0.1, gain: 0.55, rate: 0.5, lowpass: 1500, reverb: 0.3, shape: [[0, 1], [1.8, 0.6], [3.6, 0.001]] });
+      this.play('drone_low', { ...wide, delay: t, gain: 0.7, rate: 0.8, lowpass: 220, reverb: 0.2, rateVar: 0.02, shape: [[0, 0.1], [0.4, 1], [2, 0.5], [4, 0.08], [5.5, 0.001]] });
+    }
+    this.noise(2.6, 'lowpass', 3000, 140, 0.4, 0.6, 0.35, t);
+    this.tone('sine', 62, 27, 2.6, 0.7, t);
+    // Timber and masonry breaking in the distance, all round, as the wall reaches them.
+    const far = (r: number): PlayOptions => ({ pos: this.around(r, 12), refDistance: 34, lowpass: 2800, reverb: 0.6, flat: true });
+    for (const [at, r] of [[0.5, 45], [0.95, 70], [1.5, 100]]) this.play('wood_break', { ...far(r), delay: t + at + Math.random() * 0.15, gain: 0.9, rate: 0.85, rateVar: 0.12 });
+    for (const at of [0.7, 1.25]) this.play('wood_creak', { ...far(55), delay: t + at + Math.random() * 0.2, gain: 0.6, rate: 0.6, rateVar: 0.1 });
+    if (sn) {
+      this.play('sn_bricks', { ...far(50), delay: t + 0.7, gain: 0.8 });
+      this.play('sn_rubble', { ...far(75), delay: t + 1.1, gain: 0.9, rate: 0.9 });
+      this.play('sn_dust', { ...far(60), delay: t + 2, gain: 0.7 });
+      this.play('sn_rubble', { ...far(95), delay: t + 2.4, gain: 0.5, rate: 0.75 });
+    } else {
+      for (const [at, r] of [[0.75, 50], [1.3, 80]]) this.play('rock_impact', { ...far(r), delay: t + at, gain: 0.8, rate: 0.8, rateVar: 0.1 });
+      for (const [at, r, take] of [[0.9, 60, 1], [1.6, 85, 2], [2.3, 100, 1]]) this.play(`stone_crumble_${take}`, { ...far(r), delay: t + at, gain: 1.3, rate: 0.8, rateVar: 0.1 });
+    }
+    // The long quiet after: the last pieces coming down, fewer and further apart.
+    this.score('push_tail', { ...wide, delay: t + 2.6, gain: 0.8, reverb: 0.35, rateVar: 0.02 });
+    for (let i = 0, at = 3; i < 7; i++) {
+      this.play('rock_hit', { ...far(25 + Math.random() * 50), delay: t + at, gain: 0.55 - 0.05 * i, rateVar: 0.25, lowpass: 3400 });
+      at += 0.5 + Math.random() * 0.5 + i * 0.22;
+    }
+    this.play('debris_rattle', { ...far(30), delay: t + 3.1, gain: 0.8 });
+    this.play('debris_rattle', { ...far(55), delay: t + 5.4, gain: 0.55, rate: 0.9 });
   }
 
   private sunHum: LoopHandle = DEAD_LOOP;
