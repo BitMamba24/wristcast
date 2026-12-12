@@ -1,0 +1,8 @@
+Spell icons (fireball, meteor, singularity, tornado, vortex, storm, sunlance, star, skyrend,
+eclipse, sunfall, push: 256 x 256 WebP each).
+
+Generated for this game on 2026-12-12 with Google's Nano Banana 3 image model
+(gemini-nano-banana-3) in Google AI Studio, from our own written descriptions of each spell.
+Two generated sheets were cut into single icons and their edges repainted by script, so each
+icon is a full dark square that the HUD clips to a round medallion. No third-party art, logos
+or characters were used as input.
