@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { addOutline, outlineMaterial } from './toon';
+import { cloudsOver } from './shade';
 import { fbm, HALF, lakeDistance, noise, RIVER, RIVER_HALF, riverDistance, SITES, smooth, SPAWN, WORLD_SIZE, type World } from './world/heightmap';
 
 export interface Obstacle {
@@ -129,7 +130,7 @@ export function treeParts(kind: TreeKindName, seed = 1): TreeParts {
   const rnd = rng(seed * 7919 + 13);
   const lumps: TreeParts['lumps'] = [];
   if (kind === 'oak') {
-    const greens = ['#3d9a35', '#4aa838', '#57b53f', '#35903a'];
+    const greens = ['#3f8c38', '#4c9a3b', '#5ea743', '#37823c'];
     lumps.push({ x: 0, y: 4.9, z: 0, r: 2.15, color: greens[1] });
     for (let i = 0; i < 5; i++) {
       const a = (i / 5) * Math.PI * 2 + rnd();
@@ -149,12 +150,12 @@ export function treeParts(kind: TreeKindName, seed = 1): TreeParts {
     return { trunkH: 2.7, trunkR: 0.22, bark: '#5b3d33', lumps };
   }
   if (kind === 'birch') {
-    const greens = ['#8ccf3c', '#a2d94a', '#78c238'];
+    const greens = ['#8cbb42', '#a0c74e', '#7aae3d'];
     for (let i = 0; i < 4; i++) lumps.push({ x: (rnd() - 0.5) * 0.5, y: 3.6 + i * 1.25, z: (rnd() - 0.5) * 0.5, r: 1.35 - i * 0.2, color: greens[i % 3] });
     return { trunkH: 4.4, trunkR: 0.17, bark: '#e9e2d2', lumps };
   }
   if (kind === 'bush') {
-    const greens = ['#3f9a3a', '#4fae3f', '#5cba48'];
+    const greens = ['#3f8a3c', '#4f9b41', '#5ca84a'];
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2 + rnd();
       lumps.push({ x: Math.cos(a) * 0.55, y: 0.5 + rnd() * 0.2, z: Math.sin(a) * 0.55, r: 0.7 + rnd() * 0.3, color: greens[i] });
@@ -217,16 +218,30 @@ function treeMaterial(wind: Wind) {
         '#include <color_fragment>',
         `#include <color_fragment>
         // Painted leaf clumps: two flat tones dabbed over the canopy.
-        float dab = smoothstep(0.5, 0.56, tNoise(vObj * 2.4)) * 0.6 + smoothstep(0.6, 0.64, tNoise(vObj * 5.5 + 3.0)) * 0.4;
-        diffuseColor.rgb *= mix(1.0, 0.9 + 0.22 * dab, step(0.3, vLeaf));`,
+        // Clumps that catch the sun go yellow-green, the hollows between them blue-green.
+        float dab = smoothstep(0.44, 0.56, tNoise(vObj * 1.6)) * 0.6 + smoothstep(0.56, 0.64, tNoise(vObj * 4.4 + 3.0)) * 0.4;
+        diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.72, 0.85, 0.9), vec3(1.17, 1.13, 0.8), dab), step(0.3, vLeaf));`,
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        totalEmissiveRadiance += diffuseColor.rgb * 0.1 * vLeaf * uDaylight;`,
+        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.07, 0.1, 0.13) * vLeaf * uDaylight;`,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        #if NUM_DIR_LIGHTS > 0
+        {
+          // A rim of light where the sunlit edge of the crown turns away from the eye.
+          float lit = clamp(dot(reflectedLight.directDiffuse, vec3(1.0)) / max(dot(diffuseColor.rgb * directionalLights[0].color, vec3(1.0)) * RECIPROCAL_PI * 0.5, 1e-5), 0.0, 1.0);
+          float rim = pow(1.0 - max(dot(geometryNormal, geometryViewDir), 0.0), 3.0) * step(0.3, vLeaf);
+          reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * vec3(1.0, 0.96, 0.7) * (rim * lit * 0.2);
+        }
+        #endif`,
       );
+    cloudsOver(sh);
   };
-  m.customProgramCacheKey = () => 'tree-blob';
+  m.customProgramCacheKey = () => 'tree-blob2';
   return m;
 }
 
@@ -433,6 +448,8 @@ export function makeRocks(world: World, obstacles: Obstacle[]) {
   }
   const group = new THREE.Group();
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
+  mat.onBeforeCompile = (sh) => cloudsOver(sh);
+  mat.customProgramCacheKey = () => 'rock';
   const ink = outlineMaterial({ width: 0.0022, min: 3, far: 110 });
   for (const geos of buckets.values()) {
     const mesh = new THREE.Mesh(mergeGeometries(geos)!, mat);
@@ -442,7 +459,7 @@ export function makeRocks(world: World, obstacles: Obstacle[]) {
     addOutline(mesh, ink, true);
     group.add(mesh);
   }
-  return group;
+  return { group, stones: spots.map(([x, z, r]) => ({ x, z, r })) };
 }
 
 // ------------------------------------------------------------------ hills and mountains
@@ -455,12 +472,15 @@ export function makeRocks(world: World, obstacles: Obstacle[]) {
 export function makeHills(sunDir: THREE.Vector3) {
   const group = new THREE.Group();
   const rings = [
-    { r0: 318, r1: 500, h: 62, base: 6, freq: 2.3, seed: 3, lit: '#4fae3e', shade: '#2f8250', haze: 0.12, snow: 9 },
-    { r0: 470, r1: 700, h: 150, base: 20, freq: 1.7, seed: 17, lit: '#57a787', shade: '#3d8590', haze: 0.34, snow: 9 },
-    { r0: 640, r1: 980, h: 320, base: 40, freq: 1.25, seed: 41, lit: '#8fb6ea', shade: '#6f97d8', haze: 0.5, snow: 0.6 },
+    // Each ring further off is paler and bluer than the one in front: the air between does that.
+    { r0: 318, r1: 500, h: 62, base: 6, freq: 2.3, seed: 3, lit: '#5fa052', shade: '#34726c', haze: 0.26, snow: 9 },
+    { r0: 470, r1: 700, h: 150, base: 20, freq: 1.7, seed: 17, lit: '#6a9fb4', shade: '#4274a8', haze: 0.44, snow: 9 },
+    { r0: 640, r1: 980, h: 320, base: 40, freq: 1.25, seed: 41, lit: '#a4bbea', shade: '#7391d8', haze: 0.56, snow: 0.6 },
   ];
-  const hazeC = new THREE.Color('#a9d4ff');
-  const snowC = new THREE.Color('#fbfdff'), snowShade = new THREE.Color('#c9dcf7');
+  const hazeBase = new THREE.Color('#b7d9f2'), hazeWarm = new THREE.Color('#f0dcb4');
+  const hazeC = new THREE.Color();
+  const sunFlat = new THREE.Vector2(sunDir.x, sunDir.z).normalize();
+  const snowC = new THREE.Color('#fff4e2'), snowShade = new THREE.Color('#c2d2ee');
   const mat = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide });
   const SEG = 360, ROWS = 14;
   for (const ring of rings) {
@@ -502,7 +522,9 @@ export function makeHills(sunDir: THREE.Vector3) {
         const top = y / (ring.h * 1.4);
         c.copy(shade).lerp(lit, light);
         if (top > ring.snow * 0.9) c.lerp(light > 0.5 ? snowC : snowShade, smooth(ring.snow, ring.snow + 0.07, top + (noise(a * 40, r * 0.05) - 0.5) * 0.16));
-        // Distance haze: thick at the foot, thinner toward the crests.
+        // Distance haze: thick at the foot, thinner toward the crests, warm under the sun.
+        const toSun = Math.max(0, Math.cos(a) * sunFlat.x + Math.sin(a) * sunFlat.y);
+        hazeC.copy(hazeBase).lerp(hazeWarm, toSun * toSun * toSun * 0.6);
         c.lerp(hazeC, ring.haze + (1 - ring.haze) * 0.5 * (1 - smooth(0, 0.5, top)) * ring.haze * 2);
         col.set([c.r, c.g, c.b], k * 3);
         if (i < SEG && j < ROWS) idx.push(k, k + 1, k + ROWS + 1, k + 1, k + ROWS + 2, k + ROWS + 1);
@@ -518,19 +540,31 @@ export function makeHills(sunDir: THREE.Vector3) {
     group.add(mesh);
   }
   // The floor of the world beyond the valley's edge.
-  const floor = new THREE.Mesh(new THREE.RingGeometry(300, 1000, 64), new THREE.MeshBasicMaterial({ color: new THREE.Color('#4fae3e').lerp(hazeC, 0.15), fog: false }));
+  const floor = new THREE.Mesh(new THREE.RingGeometry(300, 1000, 64), new THREE.MeshBasicMaterial({ color: new THREE.Color('#5b9c49').lerp(hazeBase, 0.5), fog: false }));
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -1.5;
   floor.userData.noAO = true;
   group.add(floor);
   const dayFloor = floor.material.color.clone();
   const nightTint = new THREE.Color(0.042, 0.06, 0.13);
+  const stormTint = new THREE.Color(1, 1, 1);
+  let taken = 0, storm = 0;
+  // The mountain rings use baked sunlight in their vertex colours: one tint darkens them all.
+  const tint = () => {
+    mat.color.setRGB(1, 1, 1).lerp(stormTint, storm * 0.8).lerp(nightTint, taken);
+    floor.material.color.copy(dayFloor).multiply(mat.color);
+  };
   return {
     group,
     setSunTaken(amount: number) {
-      // The mountain rings use baked sunlight in their vertex colors.
-      mat.color.setRGB(1, 1, 1).lerp(nightTint, amount);
-      floor.material.color.copy(dayFloor).multiply(mat.color);
+      taken = amount;
+      tint();
+    },
+    /** Spell weather reaches the mountains too. */
+    setStorm(amount: number, color: THREE.Color) {
+      storm = amount;
+      stormTint.copy(color).multiplyScalar(0.85);
+      tint();
     },
   };
 }

@@ -12,9 +12,12 @@ import { glowTexture } from './effects';
 import type { QualitySettings } from './quality';
 import { buildWorld, CELL, GRID, HALF, LAKE, lakeDistance, noise, RIVER, RIVER_HALF, smooth, WATER_LEVEL, WORLD_SIZE, type World } from './world/heightmap';
 import { GrassState, STATE_SIZE } from './world/grassState';
+import { ShadeMap, SHADE_SIZE, type ShadeCaster } from './world/shadeMap';
+import { cloudAt, SHADE_GLSL, shadeUniforms } from './shade';
+import { toonBand } from './toon';
+import { SUN_DIR } from './sun';
 
-/** Where the sun is (unit vector toward it): high left, a little behind the start view. */
-export const SUN_DIR = new THREE.Vector3(-0.62, 0.72, -0.3).normalize();
+export { SUN_DIR };
 
 export type { Obstacle, TreeSpot };
 
@@ -77,24 +80,52 @@ const wind = {
   /** World xz -> height/mask texture uv: uv = xz * x + y. */
   uGridUv: { value: new THREE.Vector2(1 / (CELL * GRID), (HALF / CELL + 0.5) / GRID) },
   uWorldSize: { value: WORLD_SIZE },
+  ...shadeUniforms,
 };
 
-/** Light levels: a warm clean sun, and sky light strong enough that shade stays colourful. */
+/** Big soft patches across the meadow: dry and yellow here, lush and blue-green there. Needs NOISE_GLSL. */
+const MEADOW_GLSL = /* glsl */ `
+  vec3 meadowTint(vec2 xz) {
+    float n = wNoise(xz * 0.017 + 11.0) * 0.75 + wNoise(xz * 0.06 + 3.0) * 0.25;
+    vec3 tint = mix(vec3(1.0), vec3(1.24, 1.07, 0.64), smoothstep(0.52, 0.8, n));
+    return mix(tint, vec3(0.76, 0.95, 0.92), smoothstep(0.46, 0.2, n) * 0.85);
+  }`;
+
+/**
+ * Light levels: a warm sun, and a cooler, weaker sky light, so what the sun does not reach
+ * sits clearly in blue shade (about a third of the sunlit level on flat ground).
+ */
 const SUN = 2.5;
-const HEMI = 1.35;
+const HEMI = 1.0;
+/** How dark the shadow of a drifting cloud is, and how fast the clouds cross the valley (m/s). */
+const CLOUD_SHADE = 0.42;
+const CLOUD_SPEED = 3.2;
 const CHUNK = 64;
 const CHUNKS = WORLD_SIZE / CHUNK;
 const LOD_STEPS = [1, 2, 4];
 
+/**
+ * The crown of each kind of tree, at scale 1, as the baked shade sees it: radius, height of
+ * its middle, half its height, and the radius of the dark patch at the foot. Same order as TREE_KINDS.
+ */
+const CROWNS = [
+  { r: 3.0, h: 5.0, tall: 2.3, foot: 2.4 }, // oak
+  { r: 1.8, h: 4.4, tall: 3.2, foot: 1.9 }, // pine
+  { r: 2.5, h: 3.8, tall: 1.8, foot: 2.0 }, // blossom
+  { r: 1.3, h: 5.4, tall: 2.6, foot: 1.3 }, // birch
+  { r: 1.25, h: 0.6, tall: 0.7, foot: 1.6 }, // bush
+];
+
 export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Environment {
   const world = buildWorld();
-  const zenith = new THREE.Color('#1763d6');
-  const horizon = new THREE.Color('#9ad2ff');
-  const fogColor = new THREE.Color('#b4dcff');
+  // A painted summer sky: deep but not electric overhead, pale and hazy at the horizon.
+  const zenith = new THREE.Color('#2a6fd0');
+  const horizon = new THREE.Color('#b7d9f2');
+  const fogColor = new THREE.Color('#bcdaf0');
   const dayZenith = zenith.clone(), dayHorizon = horizon.clone();
   const nightZenith = new THREE.Color('#10142d'), nightHorizon = new THREE.Color('#374267');
   wind.uDaylight.value = 1;
-  const sunColor = new THREE.Color('#fff1d8');
+  const sunColor = new THREE.Color('#ffe7c2');
   scene.fog = new THREE.FogExp2(fogColor, 0.0024);
   scene.background = horizon;
 
@@ -164,35 +195,41 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
               float pr = 0.16 + 0.34 * wHash(vec2(idw + fj * 3.3, seed + 5.0)) * mid + 0.1 * mid;
               vec2 pc = vec2((fj - 3.5) * 0.27 + (wHash(vec2(idw + fj * 7.1, seed + 4.0)) - 0.5) * 0.16, pr * (0.8 + 0.9 * mid * wHash(vec2(idw + fj, seed + 6.0))));
               vec2 e = (q - pc) / pr;
-              float a = 1.0 - smoothstep(0.94, 1.0, length(e) + wob);
+              float a = 1.0 - smoothstep(0.84, 1.0, length(e) + wob);
               if (a > 0.0) {
-                float l = e.y * 0.16 + e.x * sunSide * 0.14 + 0.28 + q.y * 0.7;
+                float l = e.y * 0.16 + e.x * sunSide * 0.24 + 0.28 + q.y * 0.7;
                 ll = mix(ll, max(ll, l), a);
                 cc = max(cc, a);
               }
             }
-            cc *= smoothstep(-0.03, 0.03, q.y + wob * 0.3);
+            cc *= smoothstep(-0.05, 0.06, q.y + wob * 0.3);
             if (cc > cover) { cover = cc; light = ll; }
           }
           return vec2(cover, light);
         }
         void paint(inout vec3 col, vec2 c, vec3 tint, float far) {
           if (c.x <= 0.0) return;
-          vec3 shade = mix(vec3(0.56, 0.68, 0.93), col, far);
-          vec3 mid = mix(vec3(0.83, 0.9, 1.0), col, far * 0.8);
-          vec3 lit = mix(vec3(1.0, 1.0, 0.985), col, far * 0.5);
-          vec3 cc = mix(shade, mid, smoothstep(0.36, 0.4, c.y));
-          cc = mix(cc, lit, smoothstep(0.58, 0.62, c.y));
+          // Three tones: a cool violet-grey underside, a soft middle, warm cream where the sun lands.
+          vec3 shade = mix(vec3(0.55, 0.62, 0.82), col, far);
+          vec3 mid = mix(vec3(0.8, 0.84, 0.93), col, far * 0.8);
+          vec3 lit = mix(vec3(0.97, 0.92, 0.8), col, far * 0.5);
+          vec3 cc = mix(shade, mid, smoothstep(0.3, 0.42, c.y));
+          cc = mix(cc, lit, smoothstep(0.52, 0.66, c.y));
           col = mix(col, cc * tint, c.x);
         }
         void main() {
           vec3 d = normalize(vDir);
           float h = d.y;
           // A strong, clear blue: deep overhead, pale and bright at the horizon.
-          vec3 col = mix(horizon, zenith, pow(smoothstep(-0.02, 0.62, h), 0.62));
-          col = mix(col, horizon * 0.95, smoothstep(0.0, -0.2, h));
+          vec3 col = mix(horizon, zenith, pow(smoothstep(-0.02, 0.7, h), 0.55));
           float sd = max(dot(d, sunDir), 0.0);
-          col += uDaylight * sunColor * (pow(sd, 8.0) * 0.16 + pow(sd, 64.0) * 0.4);
+          // The band of haze that lies on the horizon: paler than the sky, warm on the sun's side.
+          float toSun = max(dot(d.xz, sunDir.xz) / max(length(d.xz) * length(sunDir.xz), 1e-4), 0.0);
+          toSun *= toSun * toSun;
+          vec3 haze = mix(horizon, dot(horizon, vec3(0.2126, 0.7152, 0.0722)) * vec3(1.42, 1.16, 0.8), toSun * 0.8 * uDaylight);
+          col = mix(col, haze, exp(-max(h, 0.0) * 9.0) * 0.65);
+          col = mix(col, horizon * 0.95, smoothstep(0.0, -0.2, h));
+          col += uDaylight * sunColor * (pow(sd, 6.0) * 0.12 + pow(sd, 48.0) * 0.4);
           // Hand the bright disc to the moving mesh before it visibly leaves this point.
           float disc = smoothstep(0.90, 1.0, uDaylight);
           col += disc * sunColor * smoothstep(0.9993, 0.9997, sd) * 9.0;
@@ -232,7 +269,7 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
   scene.add(sky);
 
   // ---------------------------------------------------------------- lights
-  const hemi = new THREE.HemisphereLight('#cfe4ff', '#74a34a', HEMI);
+  const hemi = new THREE.HemisphereLight('#b3c8ff', '#6f8f52', HEMI);
   const hemiSky = hemi.color.clone(), hemiGround = hemi.groundColor.clone();
   const nightFill = new THREE.Color('#99ace7'), nightGround = new THREE.Color('#5b5270');
   const fogBase = fogColor.clone();
@@ -243,20 +280,22 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   const sc = sun.shadow.camera;
-  // The shadow box follows the player (see update); grass does not cast.
-  const SHADOW_HALF = 46;
-  sc.left = -SHADOW_HALF; sc.right = SHADOW_HALF; sc.top = SHADOW_HALF; sc.bottom = -SHADOW_HALF; sc.near = 20; sc.far = 260;
+  // The shadow box follows the player (see update); grass does not cast. Its size, and with
+  // it the softness of the shadow edge, comes from the quality tier (setQuality).
+  let shadowHalf = 52, placeBox = true;
+  sc.near = 20; sc.far = 300;
   sun.shadow.bias = -0.0004;
-  sun.shadow.normalBias = 0.05;
-  sun.shadow.radius = 3;
   scene.add(sun, sun.target);
+  // The box moves in whole texels along its own axes, so shadow edges do not crawl as it follows the player.
+  const lightX = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
+  const lightY = new THREE.Vector3().crossVectors(SUN_DIR, lightX).normalize();
 
   // ---------------------------------------------------------------- terrain
   const terrain = makeTerrain(world);
   scene.add(terrain.group);
 
   // ---------------------------------------------------------------- water
-  const water = makeWater(zenith, horizon, sunColor);
+  const water = makeWater(zenith, horizon, sunColor, sky.material.uniforms.uStorm, sky.material.uniforms.uStormTint);
   scene.add(water.river, water.lake);
 
   // ---------------------------------------------------------------- grass + flowers
@@ -269,13 +308,38 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
   const obstacles: Obstacle[] = [];
   const trees = makeTrees(world, obstacles, wind);
   scene.add(trees.group);
-  scene.add(makeRocks(world, obstacles));
+  const rocks = makeRocks(world, obstacles);
+  scene.add(rocks.group);
+
+  // ---------------------------------------------------------------- baked shade
+  // Tree shadows, contact shade and slope light for the whole valley (see world/shadeMap.ts).
+  // Casters are the trees, in the order of `trees.spots`, then the stones.
+  const shade = new ShadeMap(WORLD_SIZE, SUN_DIR, world, toonBand);
+  const casters: ShadeCaster[] = trees.spots.map((sp) => {
+    const c = CROWNS[sp.kind];
+    return { x: sp.x, z: sp.z, r: c.r * sp.sc, h: c.h * sp.sc, tall: c.tall * sp.sc, foot: c.foot * sp.sc, standing: sp.alive };
+  });
+  for (const st of rocks.stones) casters.push({ x: st.x, z: st.z, r: st.r * 0.9, h: st.r > 1.2 ? st.r * 0.45 : 0, tall: st.r * 0.5, foot: st.r * 1.7, standing: true });
+  shade.setCasters(casters);
+  const shadeTex = new THREE.DataTexture(shade.data, SHADE_SIZE, SHADE_SIZE, THREE.RGBAFormat);
+  shadeTex.magFilter = THREE.LinearFilter;
+  shadeTex.minFilter = THREE.LinearMipmapLinearFilter;
+  shadeTex.generateMipmaps = true;
+  shadeTex.needsUpdate = true;
+  shade.dirty = false;
+  shadeUniforms.uShadeTex.value = shadeTex;
+  shadeUniforms.uShade.value.x = 1 / WORLD_SIZE;
   const hills = makeHills(SUN_DIR);
   scene.add(hills.group);
 
   // ---------------------------------------------------------------- pollen in the light
   const pollen = makePollen();
   scene.add(pollen.points);
+
+  // The day starts with the village in the sun: slide the clouds along until the start is clear.
+  let cloudStart = 0;
+  const clear = (off: number) => [[0, 24], [0, 0], [24, -12], [-24, 8], [0, 52], [-30, 40]].every(([x, z]) => cloudAt(x + off, z) < 0.47);
+  while (cloudStart < 800 && !clear(cloudStart)) cloudStart += 25;
 
   let grassShare = 1;
   const fwd = new THREE.Vector3();
@@ -289,6 +353,8 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
     fog.color.copy(fogBase).lerp(fogTint.copy(stormColor).multiplyScalar(0.8), storm * 0.8).lerp(nightHorizon, taken);
     sun.color.copy(sunBase).lerp(stormColor, storm * 0.55);
     sun.intensity = SUN * (1 - 0.42 * storm) * daylight;
+    // Under spell weather the whole sky is one cloud: no separate cloud shadows then.
+    shadeUniforms.uCloud.value.z = CLOUD_SHADE * (1 - storm) * daylight;
     hemi.color.copy(hemiSky).lerp(stormColor, storm * 0.6).lerp(nightFill, taken);
     hemi.groundColor.copy(hemiGround).lerp(nightGround, taken);
     hemi.intensity = HEMI * (1 - 0.25 * storm) * (1 - 0.76 * taken);
@@ -303,6 +369,7 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
       su.uStorm.value = storm;
       su.uStormTint.value.setRGB(r, g, b);
       stormColor.setRGB(r, g, b);
+      hills.setStorm(storm, stormColor);
       lightValley();
     },
     setSunTaken(amount) {
@@ -320,8 +387,15 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
     obstacles,
     treeCount: trees.count,
     trees: trees.spots,
-    fellTree: (i: number) => trees.fell(i),
-    restoreTrees: () => trees.restore(),
+    fellTree: (i: number) => {
+      const fell = trees.fell(i);
+      if (fell) shade.setStanding(i, false);
+      return fell;
+    },
+    restoreTrees: () => {
+      trees.restore();
+      for (let i = 0; i < trees.spots.length; i++) shade.setStanding(i, true);
+    },
     update(t: number, dt: number, camera: THREE.Camera, focus: THREE.Vector3) {
       wind.uTime.value = t;
       wind.uCamPos.value.copy(camera.position);
@@ -339,11 +413,24 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
         grassState.dirty = false;
         stateTex.needsUpdate = true;
       }
-      // Shadows: snap the box to a coarse grid so it moves in steps, not every frame.
-      tmp.set(Math.round(focus.x / 4) * 4, Math.round(focus.y / 4) * 4, Math.round(focus.z / 4) * 4);
-      if (!tmp.equals(sun.target.position) || sun.position.lengthSq() === 0) {
+      shade.update(dt);
+      if (shade.dirty) {
+        shade.dirty = false;
+        shadeTex.needsUpdate = true;
+      }
+      // Cloud shadows drift with the wind.
+      shadeUniforms.uCloud.value.x = cloudStart - wind.uWind.value.x * t * CLOUD_SPEED;
+      shadeUniforms.uCloud.value.y = -wind.uWind.value.y * t * CLOUD_SPEED;
+      // Shadows: the box follows the focus in steps of 64 texels across the light and 4 m along it.
+      const step = (shadowHalf * 2 * 64) / sun.shadow.mapSize.x;
+      tmp.set(0, 0, 0)
+        .addScaledVector(lightX, Math.round(focus.dot(lightX) / step) * step)
+        .addScaledVector(lightY, Math.round(focus.dot(lightY) / step) * step)
+        .addScaledVector(SUN_DIR, Math.round(focus.dot(SUN_DIR) / 4) * 4);
+      if (placeBox || tmp.distanceToSquared(sun.target.position) > 1e-6) {
+        placeBox = false;
         sun.target.position.copy(tmp);
-        sun.position.copy(SUN_DIR).multiplyScalar(130).add(tmp);
+        sun.position.copy(SUN_DIR).multiplyScalar(150).add(tmp);
         sun.target.updateMatrixWorld();
       }
       terrain.update(camera.position);
@@ -363,6 +450,14 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
         sun.shadow.map = null;
       }
       sun.shadow.radius = s.shadowRadius;
+      // The box: wider on the higher tiers, where the map has the texels for it.
+      shadowHalf = s.shadowHalf;
+      const sc = sun.shadow.camera;
+      sc.left = -shadowHalf; sc.right = shadowHalf; sc.top = shadowHalf; sc.bottom = -shadowHalf;
+      sc.updateProjectionMatrix();
+      // Two texels of push along the normal: enough against acne under a low sun, on any map size.
+      sun.shadow.normalBias = (4 * shadowHalf) / s.shadowMap;
+      placeBox = true;
       pollen.points.visible = s.particles >= 0.8;
       terrain.lodBias = s.grass >= 1 ? 1 : s.grass > 0.4 ? 0.85 : 0.65;
       trees.lodBias = terrain.lodBias * (0.6 + 0.4 * s.scenery);
@@ -380,9 +475,10 @@ function makeTerrain(world: World) {
   // Colour and normal per grid point, shared by every level of detail (so no seams).
   const colors = new Float32Array(n * n * 3);
   const normals = new Float32Array(n * n * 3);
-  const grassA = new THREE.Color('#2f9a2c'), grassB = new THREE.Color('#45b233'), dry = new THREE.Color('#7cc23a');
-  const sand = new THREE.Color('#e3cf9a'), dirt = new THREE.Color('#d6b47c'), hill = new THREE.Color('#3fa53a');
-  const forestC = new THREE.Color('#237a34'), rock = new THREE.Color('#9aa0a8'), mud = new THREE.Color('#6a6a55');
+  // Greens of a real meadow in summer light (the grass blades are tinted to match, see makeGrass).
+  const grassA = new THREE.Color('#449330'), grassB = new THREE.Color('#5fa83a'), dry = new THREE.Color('#95ad45');
+  const sand = new THREE.Color('#d6c38e'), dirt = new THREE.Color('#b59463'), hill = new THREE.Color('#57a245');
+  const forestC = new THREE.Color('#2a6c36'), rock = new THREE.Color('#959aa1'), mud = new THREE.Color('#5f5f4c');
   const col = new THREE.Color();
   const H = world.heights;
   for (let iz = 0; iz < n; iz++) {
@@ -413,12 +509,19 @@ function makeTerrain(world: World) {
       .replace('#include <common>', '#include <common>\nvarying vec3 vGW;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vGW; uniform sampler2D uStateTex; uniform float uWorldSize; uniform float uTime;\n${NOISE_GLSL}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vGW; uniform sampler2D uStateTex, uMaskTex; uniform vec2 uGridUv; uniform float uWorldSize; uniform float uTime;\n${NOISE_GLSL}\n${MEADOW_GLSL}\n${SHADE_GLSL}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
         float gn = wFbm3(vGW.xz * 0.9) * 0.6 + wNoise(vGW.xz * 6.0) * 0.4;
         diffuseColor.rgb *= 0.9 + gn * 0.2;
+        // The same dry and lush patches as the grass that grows here; trodden paths are mottled.
+        vec4 gmask = texture2D(uMaskTex, vGW.xz * uGridUv.x + uGridUv.y);
+        diffuseColor.rgb *= mix(vec3(1.0), meadowTint(vGW.xz), gmask.r);
+        diffuseColor.rgb *= 1.0 - gmask.g * 0.22 * smoothstep(0.35, 0.75, wFbm3(vGW.xz * 0.55 + 20.0));
+        // The ground is darker right under trees, bushes and stones.
+        vec3 gsh = groundShade(vGW.xz);
+        diffuseColor.rgb *= 1.0 - gsh.g * uShade.z;
         // Spell marks: scorched earth, frost, lush regrowth.
         vec4 gst = texture2D(uStateTex, vGW.xz / uWorldSize + 0.5);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.07, 0.06, 0.055) * (0.6 + gn), gst.r * 0.92);
@@ -431,9 +534,17 @@ function makeTerrain(world: World) {
         // Embers in fresh burns: crawling orange veins, bright enough to bloom.
         float ember = smoothstep(0.55, 0.8, wNoise(vGW.xz * 2.3 + uTime * 0.15) * (0.6 + 0.4 * wNoise(vGW.xz * 9.0)));
         totalEmissiveRadiance += vec3(1.9, 0.5, 0.07) * gst.a * (ember * 1.2 + 0.06);`,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        // Drifting cloud shadows and the baked shadows of the trees take the sun away.
+        float sunK = cloudShade(vGW.xz) * (1.0 - gsh.r * uShade.y);
+        reflectedLight.directDiffuse *= sunK;
+        reflectedLight.directSpecular *= sunK;`,
       );
   };
-  material.customProgramCacheKey = () => 'terrain';
+  material.customProgramCacheKey = () => 'terrain3';
 
   const group = new THREE.Group();
   const SKIRT = 2.5;
@@ -580,13 +691,15 @@ function foliageMaterial(kind: 'grass' | 'flower', tile: number, center: { value
         `#include <common>
         uniform float uTime, uTile, uWorldSize; uniform vec2 uWind, uCenter, uFade, uFadeIn, uGridUv; uniform vec3 uCamPos;
         uniform sampler2D uHeightTex, uMaskTex, uStateTex;
-        attribute float aT; varying float vT; varying float vGust; varying vec4 vState; varying float vPatch;
-        ${NOISE_GLSL}`,
+        attribute float aT; varying float vT; varying float vGust; varying vec4 vState; varying float vPatch; varying vec2 vShade; varying vec3 vMeadow;
+        ${NOISE_GLSL}
+        ${MEADOW_GLSL}
+        ${SHADE_GLSL}`,
       )
       .replace(
         '#include <begin_vertex>',
         `vec3 transformed = vec3(position);
-        vT = aT; vGust = 0.0; vState = vec4(0.0); vPatch = 0.5;
+        vT = aT; vGust = 0.0; vState = vec4(0.0); vPatch = 0.5; vShade = vec2(1.0); vMeadow = vec3(1.0);
         #ifdef USE_INSTANCING
           vec3 ip = instanceMatrix[3].xyz;
           vec2 wxz = uCenter + mod(ip.xz - uCenter + uTile * 0.5, uTile) - uTile * 0.5;
@@ -596,10 +709,14 @@ function foliageMaterial(kind: 'grass' | 'flower', tile: number, center: { value
           vec4 st = texture2D(uStateTex, wxz / uWorldSize + 0.5);
           vState = st;
           vPatch = wNoise(wxz * 0.09 + 3.0);
+          vMeadow = meadowTint(wxz);
+          // Sun that reaches this blade past clouds, tree shadows and the slope it grows on; and the shade at a tree's foot.
+          vec3 gsh = groundShade(wxz);
+          vShade = vec2(cloudShade(wxz) * (1.0 - gsh.r * uShade.y) * (1.0 - gsh.b * uShade.w), 1.0 - gsh.g * uShade.z);
           float dist = distance(wxz, uCamPos.xz);
           float keep = smoothstep(uFade.y, uFade.x, dist) * smoothstep(uFadeIn.x, uFadeIn.y, dist);
           keep *= step(wHash(ip.xz * 1.7), mk.r * 1.05 - 0.02);
-          ${kind === 'flower' ? 'keep *= smoothstep(0.3, 0.42, wNoise(wxz * 0.045 + 9.0)) * (1.0 - st.r) * (1.0 - st.g * 0.6);' : ''}
+          ${kind === 'flower' ? '// Flowers gather in drifts with ragged edges, and leave whole stretches of meadow plain.\n          keep *= smoothstep(0.4, 0.56, wNoise(wxz * 0.045 + 9.0) * 0.7 + wNoise(wxz * 0.19 + 2.0) * 0.3) * (1.0 - st.r) * (1.0 - st.g * 0.6);' : ''}
           transformed *= keep;
           // Burnt grass shrivels to stubble; regrown grass stands taller.
           transformed.y *= (1.0 - st.r * 0.8) * (1.0 + st.b * 0.65);
@@ -620,21 +737,23 @@ function foliageMaterial(kind: 'grass' | 'flower', tile: number, center: { value
       .replace(
         '#include <common>',
         `#include <common>
-        uniform vec3 uSunV; uniform float uTime, uDaylight; varying float vT; varying float vGust; varying vec4 vState; varying float vPatch;`,
+        uniform vec3 uSunV; uniform float uTime, uDaylight; varying float vT; varying float vGust; varying vec4 vState; varying float vPatch; varying vec2 vShade; varying vec3 vMeadow;`,
       )
       .replace(
         '#include <color_fragment>',
         (kind === 'grass'
           ? `#include <color_fragment>
             // Patches of lighter and darker green across the meadow.
-            diffuseColor.rgb *= mix(vec3(0.84, 0.92, 0.84), vec3(1.06, 1.1, 0.8), vPatch);
-            // Root in deep green shade, tips bright; gusts roll light across the field.
-            vec3 tipTint = vec3(0.95, 1.1, 0.78);
-            diffuseColor.rgb *= mix(vec3(0.3, 0.46, 0.34), tipTint, smoothstep(0.0, 1.0, vT));
-            diffuseColor.rgb *= 0.92 + vGust * 0.24;`
+            diffuseColor.rgb *= mix(vec3(0.86, 0.93, 0.86), vec3(1.05, 1.08, 0.84), vPatch) * vMeadow;
+            // Roots in deep blue-green shade, the tips light and a little yellow.
+            diffuseColor.rgb *= mix(vec3(0.2, 0.34, 0.3), vec3(1.0, 1.1, 0.76), smoothstep(0.0, 1.0, vT));
+            diffuseColor.rgb *= 1.0 + smoothstep(0.8, 1.0, vT) * 0.16;
+            // Gusts roll a band of lighter grass across the field as the blades lean over.
+            diffuseColor.rgb *= 0.92 + smoothstep(0.3, 0.8, vGust) * 0.26 * (0.35 + 0.65 * vT);`
           : `#include <color_fragment>
             diffuseColor.rgb = vT < 0.97 ? vec3(0.16, 0.42, 0.12) * (0.5 + vT * 0.6) : vT < 0.995 ? vec3(1.0, 0.8, 0.12) : diffuseColor.rgb * 1.08;`) +
           `
+          diffuseColor.rgb *= vShade.y;
           diffuseColor.rgb *= mix(vec3(1.0), vec3(0.5, 1.22, 0.42), vState.b * 0.85);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.04, 0.035), vState.r * 0.95);
           diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.62, 0.8, 0.95), vec3(0.95, 0.98, 1.0), vT), vState.g * 0.88);`,
@@ -649,15 +768,26 @@ function foliageMaterial(kind: 'grass' | 'flower', tile: number, center: { value
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        // Translucency: tips glow warm when the sun is behind them, plus a little scatter.
-        float back = pow(max(dot(-normalize(vViewPosition), uSunV), 0.0), 3.0);
-        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.9, 1.0, 0.55) * vT * (0.08 + back * 0.4) * uDaylight;
         // Burning stubble glows at the tips while the embers last; frost glints.
         totalEmissiveRadiance += vec3(1.7, 0.45, 0.06) * vState.a * vState.r * (0.25 + 0.75 * vT);
         totalEmissiveRadiance += vec3(0.35, 0.6, 0.9) * vState.g * pow(vT, 3.0) * 0.5;`,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        reflectedLight.directDiffuse *= vShade.x;
+        // How much sun the blade really gets, cast shadows included: the light that shines
+        // through it follows, so grass in shadow does not glow.
+        float sunlit = 0.0;
+        #if NUM_DIR_LIGHTS > 0
+          sunlit = clamp(dot(reflectedLight.directDiffuse, vec3(1.0)) / max(dot(diffuseColor.rgb * directionalLights[0].color, vec3(1.0)) * RECIPROCAL_PI * 0.45, 1e-5), 0.0, 1.0);
+        #endif
+        // Translucency: tips glow warm when the sun is behind them, plus a little scatter.
+        float back = pow(max(dot(-normalize(vViewPosition), uSunV), 0.0), 3.0);
+        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.9, 1.0, 0.55) * vT * (0.06 + back * 0.4) * sunlit;`,
       );
   };
-  m.customProgramCacheKey = () => `foliage2-${kind}`;
+  m.customProgramCacheKey = () => `foliage4-${kind}`;
   return m;
 }
 
@@ -686,7 +816,7 @@ function makeGrass(max: number, tile: number, widen: number, seed0: number) {
     arr[o + 4] = 0; arr[o + 5] = h; arr[o + 6] = 0; arr[o + 7] = 0;
     arr[o + 8] = s * w; arr[o + 9] = 0; arr[o + 10] = c * w; arr[o + 11] = 0;
     arr[o + 12] = x; arr[o + 13] = 0; arr[o + 14] = z; arr[o + 15] = 1;
-    tint.setHSL(0.315 + (rnd() - 0.5) * 0.05, 0.7 + rnd() * 0.14, 0.3 + rnd() * 0.09);
+    tint.setHSL(0.292 + (rnd() - 0.5) * 0.06, 0.52 + rnd() * 0.14, 0.335 + rnd() * 0.09);
     colors.set([tint.r, tint.g, tint.b], n * 3);
   }
   mesh.instanceColor = new THREE.InstancedBufferAttribute(colors, 3);
@@ -740,7 +870,8 @@ function makeFlowers() {
   const fade = { value: new THREE.Vector2(46, 58) };
   const mesh = new THREE.InstancedMesh(flowerGeometry(), foliageMaterial('flower', tile, center, fade, { value: new THREE.Vector2(2.5, 5) }), MAX);
   // Whole drifts of one colour (blue, pink, white, yellow), with a few strays mixed in.
-  const palette = ['#3f6bff', '#ff7fc4', '#ffffff', '#ffd93b', '#5f8bff', '#ff9fd2'].map((c) => new THREE.Color(c));
+  // Cornflowers, poppies, daisies, buttercups.
+  const palette = ['#4f73e6', '#e5503c', '#f6f2e6', '#f2cd3c', '#ee92c2', '#7b96ea'].map((c) => new THREE.Color(c));
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const s = new THREE.Vector3();
@@ -772,7 +903,7 @@ function makeFlowers() {
 
 // ------------------------------------------------------------------ water
 
-function makeWater(zenith: THREE.Color, horizon: THREE.Color, sunColor: THREE.Color) {
+function makeWater(zenith: THREE.Color, horizon: THREE.Color, sunColor: THREE.Color, uStorm: { value: number }, uStormTint: { value: THREE.Color }) {
   // River: a ribbon along the course. uv = (metres along, 0..1 across).
   const curve = new THREE.CatmullRomCurve3(RIVER.map(([x, z]) => new THREE.Vector3(x, WATER_LEVEL, z)));
   const steps = 520;
@@ -841,8 +972,11 @@ function makeWater(zenith: THREE.Color, horizon: THREE.Color, sunColor: THREE.Co
     sunColor: { value: sunColor },
     zenith: { value: zenith },
     horizon: { value: horizon },
-    deep: { value: new THREE.Color('#1873c9') },
-    shallow: { value: new THREE.Color('#4fc3e6') },
+    deep: { value: new THREE.Color('#175a8c') },
+    shallow: { value: new THREE.Color('#58aeb0') },
+    uStorm,
+    uStormTint,
+    ...shadeUniforms,
   };
   const mat = (flow: number) =>
     new THREE.ShaderMaterial({
@@ -861,10 +995,11 @@ function makeWater(zenith: THREE.Color, horizon: THREE.Color, sunColor: THREE.Co
           #include <fog_vertex>
         }`,
       fragmentShader: /* glsl */ `
-        uniform float uTime, uFlow, uDaylight; uniform vec3 sunDir, sunColor, zenith, horizon, deep, shallow;
+        uniform float uTime, uFlow, uDaylight, uStorm; uniform vec3 sunDir, sunColor, zenith, horizon, deep, shallow, uStormTint;
         varying vec3 vW; varying vec2 vUv2;
         #include <fog_pars_fragment>
         ${NOISE_GLSL}
+        ${SHADE_GLSL}
         float waves(vec2 p) {
           vec2 flow = vec2(uTime * uFlow, uTime * (0.9 - uFlow) * 0.25);
           return wFbm3(p * 0.8 - flow) * 0.6 + wFbm3(p * 2.6 - flow * 1.7 + 4.0) * 0.25;
@@ -875,24 +1010,34 @@ function makeWater(zenith: THREE.Color, horizon: THREE.Color, sunColor: THREE.Co
           float e = 0.06;
           float hx = waves(p + vec2(e, 0.0)) - waves(p - vec2(e, 0.0));
           float hz = waves(p + vec2(0.0, e)) - waves(p - vec2(0.0, e));
-          vec3 n = normalize(vec3(-hx * 3.2, 1.0, -hz * 3.2));
+          vec3 n = normalize(vec3(-hx * 2.4, 1.0, -hz * 2.4));
           vec3 V = normalize(cameraPosition - vW);
           float fres = 0.03 + 0.97 * pow(1.0 - max(dot(n, V), 0.0), 5.0);
           vec3 R = reflect(-V, n);
           vec3 sky = mix(horizon, zenith, smoothstep(0.0, 0.5, R.y));
-          float spec = pow(max(dot(R, sunDir), 0.0), 350.0) * 14.0 + pow(max(dot(R, sunDir), 0.0), 40.0) * 0.25;
+          // The water mirrors the sky the spells have made, not the one that was there before.
+          sky = mix(sky, uStormTint * (mix(0.025, 0.25, uDaylight) + dot(sky, vec3(0.2126, 0.7152, 0.0722)) * 0.95), uStorm);
+          float sunK = uDaylight * (1.0 - 0.8 * uStorm) * cloudShade(vW.xz);
+          float toSun = max(dot(R, sunDir), 0.0);
+          float spec = pow(toSun, 350.0) * 14.0 + pow(toSun, 40.0) * 0.18;
+          // Glitter: the sun breaks into sparks on the ripples along its path.
+          float spark = smoothstep(0.7, 0.86, wNoise(p * 7.0 - vec2(uTime * uFlow * 2.0, uTime * 0.6)) * wNoise(p * 3.1 + uTime * 0.4) * 2.0);
+          spec += pow(toSun, 14.0) * spark * 2.2;
           float acr = abs(vUv2.y - 0.5) * 2.0;
-          vec3 body = mix(deep, shallow, smoothstep(uFlow > 0.5 ? 0.2 : 0.55, 1.0, acr));
-          body *= 0.55 + 0.45 * max(sunDir.y, 0.0) + (waves(p * 0.7) - 0.4) * 0.25;
+          // Depth: dark blue in the middle, green and clear toward the banks.
+          vec3 body = mix(deep, shallow, smoothstep(uFlow > 0.5 ? 0.15 : 0.5, 1.0, acr));
+          body *= 0.5 + 0.5 * max(sunDir.y, 0.0) * mix(0.55, 1.0, sunK) + (waves(p * 0.7) - 0.4) * 0.2;
           body *= mix(vec3(0.024, 0.039, 0.080), vec3(1.0), uDaylight);
-          vec3 col = mix(body, sky, fres * 0.85) + sunColor * (uDaylight * spec);
+          body = mix(body, body * uStormTint * 1.4, uStorm * 0.7);
+          vec3 col = mix(body, sky, fres * 0.8) + sunColor * (sunK * spec);
           // Shoreline foam: broken bands near the banks.
           float fn = wFbm3(vec2(vUv2.x * 1.4 - uTime * 0.7 * uFlow, vUv2.y * 8.0) + (uFlow > 0.5 ? vec2(0.0) : vW.xz * 0.3));
           float edge = uFlow > 0.5 ? acr : 1.0 - (1.0 - acr) * 9.0;
-          float foam = smoothstep(0.7, 0.95, edge + (fn - 0.5) * 0.35) * (0.6 + 0.4 * sin(vUv2.x * 2.0 - uTime * 2.0));
-          vec3 foamColor = mix(vec3(0.08, 0.1, 0.16), vec3(0.95, 0.97, 0.98), uDaylight);
-          col = mix(col, foamColor, clamp(foam, 0.0, 1.0) * 0.8);
-          float alpha = mix(0.93, 0.7, smoothstep(0.85, 1.0, edge));
+          float foam = smoothstep(0.72, 0.98, edge + (fn - 0.5) * 0.42) * (0.6 + 0.4 * sin(vUv2.x * 2.0 - uTime * 2.0));
+          vec3 foamColor = mix(vec3(0.08, 0.1, 0.16), vec3(0.86, 0.9, 0.9) * mix(0.72, 1.0, sunK), uDaylight);
+          col = mix(col, foamColor, clamp(foam, 0.0, 1.0) * 0.6);
+          // Clear at the very edge: the bank shows through instead of ending in a line.
+          float alpha = mix(0.92, 0.35, smoothstep(0.8, 1.0, edge));
           gl_FragColor = vec4(col, alpha);
           #include <fog_fragment>
         }`,

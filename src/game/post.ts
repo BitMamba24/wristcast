@@ -18,7 +18,7 @@ const GradeShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     uAberration: { value: 0 },
-    uVignette: { value: 0.2 },
+    uVignette: { value: 0.27 },
     uTime: { value: 0 },
     uGrain: { value: 0.02 },
     uFlash: { value: new THREE.Vector3(0, 0, 0) },
@@ -122,10 +122,12 @@ const GradeShader = {
         hdr += rays * 0.11 * fall * uSun.z * vec3(1.0, 0.93, 0.78);
       }
       vec3 col = toDisplay(hdr);
-      // Clean, saturated grade (display space): a light S-curve, vivid colour, neutral whites.
-      col = mix(col, col * col * (3.0 - 2.0 * col), 0.22);
+      // A painted grade (display space): a soft S-curve for depth, colour a touch richer than
+      // the scene gives, shadows leaning cool and lights leaning warm.
+      col = mix(col, col * col * (3.0 - 2.0 * col), 0.3);
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(l), col, 1.16);
+      col = mix(vec3(l), col, 1.1);
+      col *= mix(vec3(0.95, 0.985, 1.05), vec3(1.035, 1.0, 0.95), smoothstep(0.1, 0.8, l));
       // The spell mood: tint, exposure (folded into the tint) and saturation.
       col *= uTint;
       col = mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, uSat);
