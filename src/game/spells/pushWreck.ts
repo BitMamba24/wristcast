@@ -144,10 +144,12 @@ export class Wreck {
           vel[a + 1] *= -0.26;
           vel[a + 2] *= 0.45;
           spin[b + 3] *= 0.5;
+          // The first blow is the one that is seen and heard.
+          landed?.(pos[a], g, pos[a + 2], Math.max(size[a], size[a + 1], size[a + 2]));
         } else {
           state[i] = LYING;
           this.flying--;
-          landed?.(pos[a], g, pos[a + 2], Math.max(size[a], size[a + 1], size[a + 2]));
+          if (!this.bounced[i]) landed?.(pos[a], g, pos[a + 2], Math.max(size[a], size[a + 1], size[a + 2]));
         }
       }
       this.write(i);

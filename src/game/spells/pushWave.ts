@@ -9,14 +9,17 @@ import { Levitation } from '../levitate';
 export const PUSH_MIN_CHARGE = 0.35;
 /** Seconds of rest after a cast. */
 export const PUSH_COOLDOWN = 28;
-/** Seconds of stillness between letting go and the wave leaving. */
-export const PUSH_STILL = 0.4;
+/**
+ * Seconds of stillness between letting go and the wave leaving: the held breath, and the
+ * gap the sound falls silent in (the largest hits are given about 0.3 s of it).
+ */
+export const PUSH_STILL = 0.3;
 /** Seconds the caster hangs after the wave has stopped, to watch. */
 export const PUSH_WATCH = 1.7;
 /** Metres the caster is lifted, and seconds up and down. Faster up than the charge, so even a small push leaves from high. */
 export const PUSH_TOP = 38;
 export const PUSH_RISE = 2.4;
-export const PUSH_DESCEND = 2.6;
+export const PUSH_DESCEND = 3.2;
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
@@ -142,6 +145,16 @@ export function releasePhase(age: number, power: number): Exclude<PushPhase, 'id
   if (age < PUSH_STILL + pushTravel(power)) return 'wave';
   if (age < PUSH_STILL + pushTravel(power) + PUSH_WATCH) return 'watch';
   return 'settle';
+}
+
+/**
+ * Whether the push wants the caster in the air: while the charge builds, and from the
+ * release until the watching is over. A caster who died in the middle of it stays down
+ * when they come back, though the wave goes on.
+ */
+export function pushHolds(phase: PushPhase, fallen: boolean) {
+  if (phase === 'gather') return true;
+  return !fallen && (phase === 'still' || phase === 'wave' || phase === 'watch');
 }
 
 /** Seconds from the release until the caster starts to come down. */

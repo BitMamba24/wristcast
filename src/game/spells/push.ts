@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import type { Piece } from '../destructibles';
 import {
-  frontRadius, frontSpeed, pushCastable, pushFalloff, PushHover, pushRadius, pushRingRadius, pushSpares, pushThrow, pushTravel, releasePhase, Sweep,
+  frontRadius, frontSpeed, pushCastable, pushFalloff, pushHolds, PushHover, pushRadius, pushRingRadius, pushSpares, pushThrow, pushTravel, releasePhase, Sweep,
   PUSH_COOLDOWN, PUSH_MIN_CHARGE, PUSH_STILL, PUSH_WATCH, type PushPhase, type PushThrow,
 } from './pushWave';
 import { Scar } from './pushScar';
@@ -27,6 +27,10 @@ const SEG = 192;
 const CARRY_BAND = 16;
 /** Seconds the dust hangs over the rim after the wave has stopped. */
 const LINGER = 8;
+/** Dust comes up off the scoured ground this long after the front has passed (the front itself is clean force). */
+const DUST_LAG = 0.5;
+/** How much of the drained look is kept while the wave is out and the dust hangs (1 is the full drain of the held breath). */
+const PALE = 0.5;
 /** Grass is scoured in rings of round stamps as the front passes: metres between rings, radius of a stamp. */
 const STAMP_STEP = 7;
 const STAMP_R = 8;
@@ -196,17 +200,20 @@ function domeMaterial() {
   return new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
     uniforms: { uFade: { value: 0 }, uAge: { value: 0 } },
-    vertexShader: /* glsl */ `varying vec3 vN; varying vec3 vV; varying float vH; void main() { vH = position.y; vN = normalize(normalMatrix * normal); vec4 mv = modelViewMatrix * vec4(position, 1.0); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
+    vertexShader: /* glsl */ `varying vec3 vN; varying vec3 vV; varying float vH; varying float vA; varying float vD; void main() { vH = position.y; vA = uv.x * 6.2831853; vN = normalize(normalMatrix * normal); vec4 mv = modelViewMatrix * vec4(position, 1.0); vV = normalize(-mv.xyz); vD = length(mv.xyz); gl_Position = projectionMatrix * mv; }`,
     fragmentShader: /* glsl */ `
-      uniform float uFade, uAge; varying vec3 vN; varying vec3 vV; varying float vH;
+      uniform float uFade, uAge; varying vec3 vN; varying vec3 vV; varying float vH; varying float vA; varying float vD;
       void main() {
         float rim = 1.0 - abs(dot(normalize(vN), normalize(vV)));
         float edge = smoothstep(0.45, 1.0, rim);
         float foot = smoothstep(0.22, 0.0, vH);
-        // Rings of pressure climbing the shell.
-        float bands = smoothstep(0.75, 1.0, sin(vH * 34.0 - uAge * 22.0) * 0.5 + 0.5) * 0.18;
-        vec3 col = mix(vec3(0.72, 0.8, 1.0), vec3(1.25, 1.3, 1.45), edge);
-        gl_FragColor = vec4(col, (0.05 + 0.5 * edge + 0.4 * foot + bands) * uFade);
+        // Rings of pressure climbing the shell, and three long arcs sweeping round it.
+        float bands = smoothstep(0.75, 1.0, sin(vH * 34.0 - uAge * 22.0) * 0.5 + 0.5) * 0.14;
+        float arcs = smoothstep(0.9, 1.0, sin(vH * 7.0 + vA * 3.0 - uAge * 8.0) * 0.5 + 0.5) * 0.34;
+        vec3 col = mix(vec3(0.72, 0.8, 1.0), vec3(1.25, 1.3, 1.45), max(edge, arcs * 2.0));
+        // The shell passes through the caster on its way out: it thins to nothing close to the eye instead of filling the picture.
+        float near = smoothstep(4.0, 16.0, vD);
+        gl_FragColor = vec4(col, (0.06 + 0.5 * edge + 0.4 * foot + bands + arcs) * uFade * near);
       }`,
   });
 }
@@ -249,6 +256,9 @@ export class AlmightyPush implements Spell {
   /** The blocks in the air and the rubble they leave (see pushWreck.ts). */
   private wreck!: Wreck;
   private landed!: (x: number, y: number, z: number, size: number) => void;
+  /** The height of the ground and the hold on the caster, bound once (not a new closure every frame). */
+  private ground!: Ground;
+  private hold!: (height: number | null) => void;
   private landings = 0;
 
   private time = 0;
@@ -268,6 +278,8 @@ export class AlmightyPush implements Spell {
   /** The ground under the caster when the push left. */
   private center = new THREE.Vector3();
   private frontR = 0;
+  /** The caster died while this push was going out: it goes on without them, and does not lift them again when they come back. */
+  private fallen = false;
   private sweep = new Sweep<Piece>();
   /** Per building: blocks the front has still to reach, and blocks kept as real bodies. */
   private left = new Map<number, number>();
@@ -282,6 +294,7 @@ export class AlmightyPush implements Spell {
   private puffs = 0;
   private rocks = 0;
   private haze = 0;
+  private dustedTo = 0;
 
   /** For the tests and the review shots: what the spell is doing, and where the front is (m). */
   get phase(): PushPhase {
@@ -313,10 +326,15 @@ export class AlmightyPush implements Spell {
     this.scars = [new Scar(), new Scar()];
     this.wreck = new Wreck();
     this.wreck.prime();
-    // One landing in five raises a little dust.
+    this.ground = (x, z) => ctx.groundHeight(x, z);
+    this.hold = (h) => ctx.player.hover(h);
+    // Each piece that comes down is its own small event: heard where it fell (the sound layer
+    // spaces them out), and the big ones, and one small one in four, raise dust.
     this.landed = (x, y, z, size) => {
-      if (this.landings++ % 5) return;
-      ctx.fx.dust.emit({ count: 2, pos: _p.set(x, y + 0.3, z), spread: size, color: '#b9b0a2', color2: '#8f887e', size: 1.3 + size, life: 1.5, speed: 1.4, drag: 1, grow: 1.5 });
+      _p.set(x, y + 0.3, z);
+      ctx.sfx.rubble(_p, false, Math.min(1.5, 0.3 + size * 0.4));
+      if (size < 1.2 && this.landings++ % 4) return;
+      ctx.fx.dust.emit({ count: size < 1.2 ? 2 : 3, pos: _p, spread: size, color: '#b9b0a2', color2: '#8f887e', size: 1.3 + size, life: 1.5, speed: 1.4, drag: 1, grow: 1.5 });
     };
     // In the scene for good (shown once here so the shaders compile; reset hides them).
     ctx.scene.add(this.scars[0].mesh, this.scars[1].mesh, this.ring.mesh, this.wall.mesh, this.front.mesh, this.dome, this.wreck.mesh);
@@ -420,17 +438,19 @@ export class AlmightyPush implements Spell {
     const at = ctx.player.pos;
     this.center.set(at.x, ctx.groundHeight(at.x, at.z), at.z);
     this.age = 0;
+    this.fallen = false;
     this.frontR = 0;
     this.felledTo = 0;
     this.stampedTo = 0;
     this.puffs = this.rocks = this.haze = 0;
+    this.dustedTo = 0;
     this.struck.clear();
     this.cool = PUSH_COOLDOWN;
     this.ringR = this.radius;
     this.plan(ctx);
     // The older of the two sheets of bare earth is laid here, covered, for the front to uncover.
     this.scar = this.scars[0].age < 0 || (this.scars[1].age >= 0 && this.scars[0].age > this.scars[1].age) ? 0 : 1;
-    this.scars[this.scar].lay((x, z) => ctx.groundHeight(x, z), this.center.x, this.center.z, this.radius);
+    this.scars[this.scar].lay(this.ground, this.center.x, this.center.z, this.radius);
     ctx.sfx.pushRelease(_p.set(at.x, at.y + 1.6, at.z));
     ctx.stats.pushes = (ctx.stats.pushes ?? 0) + 1;
     return true;
@@ -507,14 +527,16 @@ export class AlmightyPush implements Spell {
     if (prev < R) this.sweepWorld(ctx, r, t);
     if (t < T + 0.6) this.carry(ctx, r, dt);
     this.draw(ctx, t, r, r - prev, speed, dt);
+    if (t < T + DUST_LAG + 0.2 && dt > 0) this.lateDust(ctx, frontRadius(t - DUST_LAG, R, T));
     const k = Math.min(1, t / T);
     if (t < T) {
       ctx.addShake(dt * (2.2 - 1.2 * k));
-      ctx.mood('push', 1 - 0.4 * k, this.ahead(ctx, 70));
+      // Daylight comes half way back right behind the flash; the picture stays pale while the wave is out.
+      ctx.mood('push', 1 - (1 - PALE) * smooth(t / 0.35), this.ahead(ctx, 70));
       this.glow(ctx, (1 - k) * (1 - k));
     } else {
-      // The colour comes back while the caster watches.
-      ctx.mood('push', 0.6 * (1 - smooth((t - T) / PUSH_WATCH)), this.ahead(ctx, 70));
+      // The rest of the colour comes back while the caster watches.
+      ctx.mood('push', PALE * (1 - smooth((t - T) / PUSH_WATCH)), this.ahead(ctx, 70));
       this.aftermath(ctx, t - T, dt);
       if (t - T > LINGER) this.age = -1;
     }
@@ -542,7 +564,8 @@ export class AlmightyPush implements Spell {
       const fall = pushFalloff(Math.max(0, dist - m.radius), R);
       m.damage((DAMAGE[0] + (DAMAGE[1] - DAMAGE[0]) * this.share) * fall, 'arcane', c, 60);
       const l = dist || 1;
-      m.push(_imp.set((dx / l) * 380 * fall, 80 * fall, (dz / l) * 380 * fall));
+      // Off its feet and back the way the wave is going (its own weight divides this).
+      m.push(_imp.set((dx / l) * 520 * fall, 150 * fall, (dz / l) * 520 * fall));
     }
     // The grass: scoured ring by ring behind the front.
     while (this.stampedTo + STAMP_STEP * 0.5 <= r) {
@@ -635,7 +658,7 @@ export class AlmightyPush implements Spell {
   /** The front as it is drawn: the line on the ground, the wall of dust, the dome, and what they throw up. */
   private draw(ctx: SpellContext, t: number, r: number, moved: number, speed: number, dt: number) {
     const c = this.center, R = this.radius, T = this.travel;
-    const ground: Ground = (x, z) => ctx.groundHeight(x, z);
+    const ground = this.ground;
     const k = Math.min(1, t / T);
     const after = Math.max(0, t - T);
     // The bare earth is uncovered just behind the front.
@@ -695,6 +718,25 @@ export class AlmightyPush implements Spell {
     }
   }
 
+  /** The scoured ground gives up its dust a moment after the front has gone over it: `r` is where the front was then. */
+  private lateDust(ctx: SpellContext, r: number) {
+    if (r - this.dustedTo < 6) return;
+    const from = this.dustedTo;
+    this.dustedTo = r;
+    const c = this.center;
+    ctx.camera.getWorldDirection(_dir);
+    const yaw = Math.atan2(_dir.z, _dir.x);
+    const count = Math.max(2, Math.round(((2.6 * r) / 8) * ctx.fx.dust.budget));
+    for (let i = 0; i < count; i++) {
+      const a = yaw - 1.3 + ((i + Math.random()) / count) * 2.6;
+      const rr = from + Math.random() * (r - from);
+      const x = c.x + Math.cos(a) * rr, z = c.z + Math.sin(a) * rr;
+      _p.set(x, ctx.groundHeight(x, z) + 0.5, z);
+      _v.set(Math.cos(a) * 3, 1.6 + Math.random() * 1.6, Math.sin(a) * 3);
+      ctx.fx.dust.emit({ count: 1, pos: _p, spread: 2.5, vel: _v, color: '#d2c8b6', color2: '#a79d8b', size: 3 + rr * 0.025, life: 2.4, speed: 0.8, drag: 0.5, grow: 1.9 });
+    }
+  }
+
   /** After the front has stopped: dust hangs over the rim and the bare ground while the last pieces come down. */
   private aftermath(ctx: SpellContext, after: number, dt: number) {
     const c = this.center, R = this.radius;
@@ -717,23 +759,27 @@ export class AlmightyPush implements Spell {
   update(ctx: SpellContext, dt: number) {
     this.time += dt;
     this.cool = Math.max(0, this.cool - dt);
-    if (ctx.player.dead && this.gathering) this.endGather(0.1);
+    if (ctx.player.dead) {
+      if (this.gathering) this.endGather(0.1);
+      if (this.age >= 0) this.fallen = true;
+    }
     // The caster: up while the charge builds, through the stillness, the wave and the watching; then down.
-    const up = this.gathering || (this.age >= 0 && this.phase !== 'settle');
+    const up = pushHolds(this.phase, this.fallen);
     const aloft = !!(ctx.player as { hovering?: boolean }).hovering;
-    this.lift.update(dt, up, aloft, ctx.player.dead, (h) => ctx.player.hover(h));
+    // Nothing can have been gathered before warm-up built the pieces.
     if (!this.built) return;
+    this.lift.update(dt, up, aloft, ctx.player.dead, this.hold);
     if (this.lift.mine) ctx.viewLift(-VIEW_DOWN * this.lift.lev.share);
     if (this.gathering) this.gather(ctx, dt);
     if (this.age >= 0) this.run(ctx, dt);
-    this.wreck.update(dt, (x, z) => ctx.groundHeight(x, z), this.landed);
+    this.wreck.update(dt, this.ground, this.landed);
     // The ring: there while the charge builds and until the front has crossed it.
     const wantRing = this.gathering || (this.age >= 0 && this.frontR < this.radius - 1);
     if (!wantRing) this.ringFade = Math.max(0, this.ringFade - dt * (this.age >= 0 ? 4 : 2));
     this.ring.mesh.visible = this.ringFade > 0.01;
     if (this.ring.mesh.visible) {
       const c = this.center, r = this.ringR, w = 1.5 + r * 0.055;
-      this.ring.lay((x, z) => ctx.groundHeight(x, z), c.x, c.z, Math.max(0, r - w), r, 0.5);
+      this.ring.lay(this.ground, c.x, c.z, Math.max(0, r - w), r, 0.5);
       const u = this.ring.mat.uniforms;
       u.uTime.value = this.time;
       u.uFade.value = this.ringFade;
@@ -749,6 +795,7 @@ export class AlmightyPush implements Spell {
     this.level = 0;
     this.cool = 0;
     this.age = -1;
+    this.fallen = false;
     this.frontR = 0;
     this.ringFade = 0;
     this.sweep.clear();

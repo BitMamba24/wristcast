@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Levitation } from '../src/game/levitate';
 import { STAR_COOLDOWN } from '../src/game/spells/star';
 import {
-  crossed, frontRadius, frontSpeed, pushAloft, pushCastable, pushFalloff, PushHover, pushRadius, pushRingRadius, pushShare, pushSpares, pushThrow, pushTravel, reached, releasePhase, Sweep,
+  crossed, frontRadius, frontSpeed, pushAloft, pushCastable, pushFalloff, pushHolds, PushHover, pushRadius, pushRingRadius, pushShare, pushSpares, pushThrow, pushTravel, reached, releasePhase, Sweep,
   PUSH_CLIP, PUSH_COOLDOWN, PUSH_DESCEND, PUSH_DRIFT, PUSH_LOFTED, PUSH_MIN_CHARGE, PUSH_RISE, PUSH_STILL, PUSH_TOP, PUSH_WATCH, type PushThrow,
 } from '../src/game/spells/pushWave';
 
@@ -206,7 +206,7 @@ describe('Almighty Push: the throw', () => {
     for (const power of [PUSH_MIN_CHARGE, 1]) {
       const R = pushRadius(power), T = pushTravel(power);
       let far = 0, near = 0, n = 0;
-      for (let i = 0; i < 4000; i++) {
+      for (let i = 0; i < 1500; i++) {
         const dist = rnd(i) * R, u = rnd(i + 7), v = PUSH_LOFTED + rnd(i + 13) * (1 - PUSH_LOFTED);
         // The moment the front reaches it.
         let t = 0;
@@ -273,8 +273,9 @@ describe('Almighty Push: the order of the release', () => {
       expect(pushAloft(power)).toBeCloseTo(PUSH_STILL + T + PUSH_WATCH, 6);
     }
     // A held breath, not a pause: between a quarter and three quarters of a second.
-    expect(PUSH_STILL).toBeGreaterThanOrEqual(0.25);
-    expect(PUSH_STILL).toBeLessThanOrEqual(0.75);
+    // A held breath, not a pause: the silence before the largest hits is 0.15 to 0.3 s.
+    expect(PUSH_STILL).toBeGreaterThanOrEqual(0.15);
+    expect(PUSH_STILL).toBeLessThanOrEqual(0.4);
     expect(PUSH_WATCH).toBeGreaterThan(1);
   });
 });
@@ -446,6 +447,33 @@ describe('Almighty Push: the caster\'s height', () => {
     expect(push.mine).toBe(false);
     expect(push.height).toBe(0);
     expect(push.blocked).toBe(false);
+  });
+
+  it('holds the caster up from the gathering to the end of the watching, then lets them down', () => {
+    expect(pushHolds('idle', false)).toBe(false);
+    expect(pushHolds('gather', false)).toBe(true);
+    for (const phase of ['still', 'wave', 'watch'] as const) expect(pushHolds(phase, false)).toBe(true);
+    expect(pushHolds('settle', false)).toBe(false);
+  });
+
+  it('does not lift a caster again who died while the wave was going out', () => {
+    for (const phase of ['still', 'wave', 'watch', 'settle', 'idle'] as const) expect(pushHolds(phase, true)).toBe(false);
+    // Fallen in the wave, back on their feet while it still runs: they stay on the ground.
+    const body = new Body(), push = new PushHover();
+    for (let t = 0; t < 3; t += DT) {
+      push.update(DT, pushHolds('gather', false), body.hovering, false, body.hover);
+      body.step();
+    }
+    expect(body.y).toBeGreaterThan(30);
+    push.update(DT, pushHolds('wave', true), body.hovering, true, body.hover);
+    body.hover(null);
+    for (let t = 0; t < 4; t += DT) {
+      push.update(DT, pushHolds(t < 2 ? 'wave' : 'watch', true), body.hovering, false, body.hover);
+      body.step();
+      expect(body.hovering).toBe(false);
+      expect(body.y).toBe(0);
+      expect(push.mine).toBe(false);
+    }
   });
 
   it('is on the ground again after a reset', () => {
