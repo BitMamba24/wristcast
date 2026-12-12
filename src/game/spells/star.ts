@@ -379,6 +379,8 @@ export class GatheringStar implements Spell {
   /** The sphere growing above and ahead of the caster, and the valley's light streaming in. */
   charging(ctx: SpellContext, aim: Aim, level: number, dt: number) {
     if (!this.sphere) this.build(ctx);
+    // Another spell (Almighty Push) holds the caster in the air: two lifts would fight.
+    if (!this.lev.active && ctx.player.hovering) return;
     if (this.flight || this.cool > 0) return;
     if (!this.gathering) {
       this.gathering = true;
