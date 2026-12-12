@@ -149,6 +149,51 @@ export function pushAloft(power: number) {
   return PUSH_STILL + pushTravel(power) + PUSH_WATCH;
 }
 
+/** Share of the blocks thrown high instead of far: they are the pieces still falling once the wave has gone. */
+export const PUSH_LOFTED = 0.14;
+
+/** How a torn-up block leaves: metres a second outward and upward, and seconds in the air over level ground. */
+export interface PushThrow {
+  out: number;
+  up: number;
+  air: number;
+  lofted: boolean;
+}
+
+/**
+ * The throw of a block the front reaches `t` seconds after leaving, `dist` metres out. Most
+ * are thrown so that they come down near the rim (the wreck travels behind the front and
+ * ends as a ring at the edge of the circle); a few go high and land late, inside it. None
+ * lands ahead of the front by more than a few metres. `u` and `v` are two random numbers in
+ * 0..1. `gravity` is the physics' own.
+ */
+export function pushThrow(dist: number, t: number, radius: number, travel: number, u: number, v: number, into: PushThrow, gravity = 12) {
+  const lofted = v < PUSH_LOFTED;
+  const up = lofted ? 21 + 11 * u : 7 + 9 * u;
+  const air = (2 * up) / gravity;
+  const aim = lofted ? dist + Math.max(0, radius - dist) * (0.1 + 0.5 * u) : radius * (0.82 + 0.26 * u);
+  // Where the front will be when the block comes down: it does not get past that.
+  const land = Math.max(dist, Math.min(aim, frontRadius(t + air, radius, travel)));
+  // At least a walking pace outward, so nothing goes straight up and comes straight down.
+  into.out = Math.max(PUSH_DRIFT, (land - dist) / air);
+  into.up = up;
+  into.air = air;
+  into.lofted = lofted;
+  return into;
+}
+/** The slowest a thrown block moves outward (m/s). */
+export const PUSH_DRIFT = 3;
+
+/**
+ * A building the wave only clips is left standing: under this share of its blocks inside
+ * the circle, none of them is touched. (Otherwise a corner torn off the castle would bring
+ * the whole of it down.)
+ */
+export const PUSH_CLIP = 0.3;
+export function pushSpares(inside: number, total: number) {
+  return total > 0 && inside < total * PUSH_CLIP;
+}
+
 /** Share of the full damage a monster takes `dist` metres out: all of it under the caster, half at the edge. */
 export function pushFalloff(dist: number, radius: number) {
   if (dist > radius) return 0;

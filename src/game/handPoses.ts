@@ -98,14 +98,16 @@ export const HAND_SCRIPTS: Partial<Record<SpellId, Script>> = {
       cast: { ndc: [0.02, -0.5], size: 0.125, rot: [-142, 0, 180], curl: 0.36 },
     },
   },
-  // Both arms held out wide with the palms turned down, then thrown apart and forward. One
-  // tracked hand is enough with the webcam: a fist gathers, an open hand lets go.
+  // Both arms held out wide with the palms turned down, fingers pointing outward; on the
+  // release they are thrown apart, out to the edges of the view. At rest the hands hang low
+  // and open, palms down (that is also how they hang while the wave goes out). One tracked
+  // hand is enough with the webcam: a fist gathers, an open hand lets go.
   push: {
     hands: 2,
     track: 1,
-    rest: { ndc: [0.5, -0.66], size: 0.16, rot: [-70, 10, 150], curl: 0.3 },
-    charged: { ndc: [0.62, -0.18], size: 0.16, rot: [-84, 24, 178], curl: 0.08 },
-    cast: { ndc: [0.7, -0.05], size: 0.13, rot: [-30, 30, 0], curl: 0 },
+    rest: { ndc: [0.6, -0.68], size: 0.16, rot: [-80, -18, 0], curl: 0.26 },
+    charged: { ndc: [0.78, -0.16], size: 0.18, rot: [-84, -46, 0], curl: 0.05 },
+    cast: { ndc: [0.95, 0.1], size: 0.15, rot: [-62, -78, 0], curl: 0 },
   },
   // Both hands raised, open, under the sphere; thrown down and forward.
   star: {

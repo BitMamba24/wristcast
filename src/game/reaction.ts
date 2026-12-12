@@ -39,7 +39,7 @@ export const MOODS = {
   /** Eclipse Gate pulls the daylight out of the valley, leaving its corona in gold. */
   eclipse: { tint: [0.83, 0.83, 1.03], saturation: 0.58, exposure: 0.79, storm: 0.95, stormTint: [0.13, 0.095, 0.24], haze: 0, lens: 0, blur: 0 },
   /** Almighty Push: the colour and the sound drain out of the valley before the wave goes. */
-  push: { tint: [0.97, 0.98, 1.03], saturation: 0.3, exposure: 0.92, storm: 0.8, stormTint: [0.52, 0.53, 0.58], haze: 0, lens: 0, blur: 0.2 },
+  push: { tint: [0.96, 0.98, 1.05], saturation: 0.03, exposure: 0.86, storm: 0.9, stormTint: [0.27, 0.28, 0.33], haze: 0, lens: 0, blur: 0 },
   /** Storm Edge: the instant after the strike, drained and cold. */
   spark: { tint: [1.06, 1.02, 0.9], saturation: 0.7, exposure: 1.08, storm: 0.4, stormTint: [0.5, 0.48, 0.42], haze: 0, lens: 0, blur: 0 },
 } satisfies Record<string, Grade>;

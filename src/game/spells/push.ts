@@ -11,31 +11,32 @@
 
 import * as THREE from 'three';
 import type { Piece } from '../destructibles';
-import { WATER_LEVEL } from '../world/heightmap';
 import {
-  frontRadius, frontSpeed, pushCastable, pushFalloff, PushHover, pushRadius, pushRingRadius, pushTravel, releasePhase, Sweep,
-  PUSH_COOLDOWN, PUSH_MIN_CHARGE, PUSH_STILL, PUSH_WATCH, type PushPhase,
+  frontRadius, frontSpeed, pushCastable, pushFalloff, PushHover, pushRadius, pushRingRadius, pushSpares, pushThrow, pushTravel, releasePhase, Sweep,
+  PUSH_COOLDOWN, PUSH_MIN_CHARGE, PUSH_STILL, PUSH_WATCH, type PushPhase, type PushThrow,
 } from './pushWave';
+import { Scar } from './pushScar';
+import { Wreck, WRECK_MAX } from './pushWreck';
 import type { Aim, Spell, SpellContext, SpellTarget } from './types';
 
 /** How far the view tips down once the caster is up (radians): the valley fills the picture, the horizon stays in it. */
-const VIEW_DOWN = 0.46;
+const VIEW_DOWN = 0.54;
 /** Segments round each ring (the ring on the ground, the front, the wall of dust). */
 const SEG = 192;
 /** Loose rubble and broken trees within this many metres behind the front are carried along by it. */
 const CARRY_BAND = 16;
-/** The bare earth it leaves: metres between its points (the far terrain's own spacing), points per side, seconds it stays, seconds it fades over. */
-const EARTH_CELL = 4;
-const EARTH_SIDE = 63;
-const EARTH_LIFE = 55;
-const EARTH_FADE = 14;
 /** Seconds the dust hangs over the rim after the wave has stopped. */
 const LINGER = 8;
 /** Grass is scoured in rings of round stamps as the front passes: metres between rings, radius of a stamp. */
-const STAMP_STEP = 8;
-const STAMP_R = 7;
+const STAMP_STEP = 7;
+const STAMP_R = 8;
 /** The giant: damage under the caster at the smallest and at the full push. */
 const DAMAGE = [420, 760];
+/**
+ * Torn-up blocks that stay real physics bodies at one time on High (the lower tiers get a
+ * share). The rest are flown from the wreck pool: a body for every block stops the frame.
+ */
+const BODIES = 130;
 
 const COS = new Float32Array(SEG + 1);
 const SIN = new Float32Array(SEG + 1);
@@ -138,11 +139,12 @@ function frontMaterial() {
       uniform float uTime, uFade; varying vec2 vUv;
       ${NOISE}
       void main() {
-        float y = vUv.y;
+        float y = clamp(vUv.y, 0.0, 1.0);
         float edge = smoothstep(0.84, 0.88, y) * smoothstep(1.0, 0.95, y);
         // Streaks pointing back the way it came.
         float streak = pn(vec2(vUv.x * 300.0, uTime * 2.0)) * 0.7 + pn(vec2(vUv.x * 90.0, 4.0 - uTime)) * 0.3;
-        float press = pow(y, 2.5) * smoothstep(0.25, 0.7, streak) * (1.0 - edge);
+        // (No pow here: pow of a value a hair below zero is not a number, and one such pixel blacks the whole picture through the bloom.)
+        float press = y * y * y * smoothstep(0.25, 0.7, streak) * (1.0 - edge);
         vec3 col = mix(vec3(0.7, 0.78, 1.0), vec3(2.5, 2.5, 2.7), edge);
         gl_FragColor = vec4(col, (edge + press * 0.5) * uFade);
         if (gl_FragColor.a < 0.004) discard;
@@ -157,7 +159,7 @@ function frontMaterial() {
  */
 function wallMaterial() {
   return new THREE.ShaderMaterial({
-    side: THREE.DoubleSide, fog: false, alphaToCoverage: true,
+    side: THREE.DoubleSide, fog: false,
     uniforms: { uTime: { value: 0 }, uRadius: { value: 1 }, uHeight: { value: 1 }, uFade: { value: 0 } },
     vertexShader: STRIP_VERT,
     fragmentShader: /* glsl */ `
@@ -165,24 +167,26 @@ function wallMaterial() {
       ${NOISE}
       void main() {
         float s = vUv.x * 6.2831853 * uRadius;
-        float y = vUv.y;
+        float y = clamp(vUv.y, 0.0, 1.0);
         float h = y * uHeight;
-        // Billows: big lumps with smaller ones on them, rolling upward.
-        float big = pn(vec2(s / 13.0, h / 9.0 - uTime * 1.1));
-        float small = pn(vec2(s / 4.6 + 7.0, h / 3.6 - uTime * 2.3));
-        float body = big * 0.66 + small * 0.34;
-        // The top is torn: heads of dust stand up out of it, and it thins as it dies.
-        float top = 0.34 + 0.52 * pn(vec2(s / 10.0 + 3.0, uTime * 0.7)) + 0.16 * small;
-        float cut = top - y - (1.0 - uFade) * (0.3 + body * 1.1);
+        // Billows: round heads with creases between them, smaller ones on top, all rolling upward.
+        float big = abs(2.0 * pn(vec2(s / 15.0, h / 10.0 - uTime * 0.9)) - 1.0);
+        float small = pn(vec2(s / 4.4 + 7.0, h / 3.4 - uTime * 2.2));
+        float body = big * 0.62 + small * 0.38;
+        // The top is torn into round heads of dust, and it thins from the top as it dies.
+        float heads = abs(2.0 * pn(vec2(s / 13.0 + 3.0, uTime * 0.5)) - 1.0);
+        float top = 0.4 + 0.42 * heads + 0.18 * abs(2.0 * pn(vec2(s / 4.1, uTime * 1.3 + 5.0)) - 1.0);
+        float cut = top - y - (1.0 - uFade) * (0.25 + body * 1.2);
         if (cut < 0.0) discard;
-        float lit = body * 0.8 + y * 0.45;
-        vec3 col = mix(vec3(0.30, 0.285, 0.29), vec3(0.55, 0.52, 0.5), smoothstep(0.40, 0.44, lit));
-        col = mix(col, vec3(0.85, 0.83, 0.79), smoothstep(0.64, 0.68, lit));
+        // Three flat tones of dust: creases and the foot in shade, the heads catching the light.
+        float lit = body * 0.72 + y * 0.42 + cut * 0.25;
+        vec3 col = mix(vec3(0.2, 0.175, 0.15), vec3(0.42, 0.37, 0.305), smoothstep(0.43, 0.46, lit));
+        col = mix(col, vec3(0.68, 0.61, 0.5), smoothstep(0.66, 0.69, lit));
         // A drawn line along the torn edge.
-        col = mix(vec3(0.15, 0.13, 0.17), col, smoothstep(0.0, 0.03, cut));
+        col = mix(vec3(0.12, 0.1, 0.11), col, smoothstep(0.012, 0.02, cut));
         // The force itself: a band of white at the foot, where the wall meets the ground.
-        col = mix(col, vec3(1.7, 1.72, 1.85), smoothstep(2.4, 0.6, h) * uFade);
-        gl_FragColor = vec4(col, clamp(cut / max(fwidth(cut), 1e-4), 0.0, 1.0));
+        col = mix(col, vec3(1.6, 1.63, 1.78), smoothstep(2.6, 0.8, h) * uFade);
+        gl_FragColor = vec4(col, 1.0);
       }`,
   });
 }
@@ -207,50 +211,12 @@ function domeMaterial() {
   });
 }
 
-/**
- * The bare earth the wave leaves: a lit sheet laid over the terrain, cut to the circle in
- * the shader and uncovered as the front passes. It takes sunlight and shadow like the
- * ground it lies on. The terrain itself is never changed.
- */
-function earthMaterial() {
-  const uniforms = { uPushAt: { value: new THREE.Vector3(0, 0, 1) }, uPushFront: { value: 0 }, uPushFade: { value: 0 } };
-  const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, metalness: 0, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
-  mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, uniforms);
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vPushW;')
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvPushW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vPushW; uniform vec3 uPushAt; uniform float uPushFront, uPushFade;\n${NOISE}`)
-      .replace(
-        '#include <color_fragment>',
-        /* glsl */ `#include <color_fragment>
-        vec2 pq = vPushW.xz - uPushAt.xy;
-        float pa = atan(pq.y, pq.x);
-        // A ragged edge: lobes round the rim, and a finer tear on top of them.
-        float pr = length(pq) / uPushAt.z + (pn(vec2(pa * 5.0, 2.0)) - 0.5) * 0.045 + (pn(vPushW.xz * 0.17) - 0.5) * 0.03;
-        float shown = smoothstep(uPushFront, uPushFront - 0.02, pr) * smoothstep(1.0, 0.985, pr);
-        if (shown < 0.01) discard;
-        // Raw soil: two browns in patches, paler scrapes pointing outward, a darker heaped rim.
-        float patch = pn(vPushW.xz * 0.11) * 0.6 + pn(vPushW.xz * 0.47) * 0.4;
-        vec3 soil = mix(vec3(0.17, 0.105, 0.062), vec3(0.275, 0.185, 0.115), smoothstep(0.38, 0.62, patch));
-        float scrape = pn(vec2(pa * 46.0, pr * 5.0)) * pn(vec2(pa * 13.0 + 5.0, pr * 2.0));
-        soil = mix(soil, vec3(0.36, 0.27, 0.18), smoothstep(0.34, 0.5, scrape) * smoothstep(0.08, 0.4, pr) * 0.75);
-        soil *= 0.86 + 0.28 * pn(vPushW.xz * 1.9);
-        float rim = smoothstep(0.86, 0.95, pr);
-        soil = mix(soil, vec3(0.105, 0.07, 0.048), rim * 0.7);
-        diffuseColor.rgb = soil;
-        diffuseColor.a = shown * uPushFade;`,
-      );
-  };
-  mat.customProgramCacheKey = () => 'push-earth';
-  return { mat, uniforms };
-}
-
 const _p = new THREE.Vector3();
 const _v = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _imp = new THREE.Vector3();
+const _box = new THREE.Vector3();
+const _throw: PushThrow = { out: 0, up: 0, air: 0, lofted: false };
 
 /** High 1, Medium 0.75, Low 0.45: the share of puffs the tier draws stands in for the tier. */
 const tier = (ctx: SpellContext) => ctx.vol.budget;
@@ -277,8 +243,13 @@ export class AlmightyPush implements Spell {
   private wall!: Strip;
   private dome!: THREE.Mesh;
   private domeMat!: THREE.ShaderMaterial;
-  private earth!: THREE.Mesh;
-  private earthU!: ReturnType<typeof earthMaterial>['uniforms'];
+  /** The bare earth of the last two pushes (the cooldown is shorter than the earth's stay, so one sheet would have to jump). */
+  private scars: Scar[] = [];
+  private scar = 0;
+  /** The blocks in the air and the rubble they leave (see pushWreck.ts). */
+  private wreck!: Wreck;
+  private landed!: (x: number, y: number, z: number, size: number) => void;
+  private landings = 0;
 
   private time = 0;
   private cool = 0;
@@ -298,18 +269,19 @@ export class AlmightyPush implements Spell {
   private center = new THREE.Vector3();
   private frontR = 0;
   private sweep = new Sweep<Piece>();
-  private touched = new Set<number>();
+  /** Per building: blocks the front has still to reach, and blocks kept as real bodies. */
+  private left = new Map<number, number>();
+  private kept = new Map<number, number>();
+  /** Real bodies each building may keep, and the smallest block worth drawing at all (m3). */
+  private quota = 0;
+  private smallest = 0;
+  private bodies = 0;
   private struck = new Set<SpellTarget>();
   private felledTo = 0;
   private stampedTo = 0;
   private puffs = 0;
   private rocks = 0;
-  private slices = 0;
-  private late = 0;
   private haze = 0;
-  private rimDone = false;
-  /** Seconds the bare earth has lain there; below zero when there is none. */
-  private earthAge = -1;
 
   /** For the tests and the review shots: what the spell is doing, and where the front is (m). */
   get phase(): PushPhase {
@@ -338,23 +310,23 @@ export class AlmightyPush implements Spell {
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 14, 0, Math.PI * 2, 0, Math.PI / 2), this.domeMat);
     this.dome.renderOrder = 8;
     this.dome.frustumCulled = false;
-    const earth = earthMaterial();
-    this.earthU = earth.uniforms;
-    const geo = new THREE.PlaneGeometry(1, 1, EARTH_SIDE - 1, EARTH_SIDE - 1);
-    geo.rotateX(-Math.PI / 2);
-    this.earth = new THREE.Mesh(geo, earth.mat);
-    this.earth.receiveShadow = true;
-    this.earth.frustumCulled = false;
-    this.earth.renderOrder = 2;
-    this.earth.userData.noAO = true;
+    this.scars = [new Scar(), new Scar()];
+    this.wreck = new Wreck();
+    this.wreck.prime();
+    // One landing in five raises a little dust.
+    this.landed = (x, y, z, size) => {
+      if (this.landings++ % 5) return;
+      ctx.fx.dust.emit({ count: 2, pos: _p.set(x, y + 0.3, z), spread: size, color: '#b9b0a2', color2: '#8f887e', size: 1.3 + size, life: 1.5, speed: 1.4, drag: 1, grow: 1.5 });
+    };
     // In the scene for good (shown once here so the shaders compile; reset hides them).
-    ctx.scene.add(this.earth, this.ring.mesh, this.wall.mesh, this.front.mesh, this.dome);
+    ctx.scene.add(this.scars[0].mesh, this.scars[1].mesh, this.ring.mesh, this.wall.mesh, this.front.mesh, this.dome, this.wreck.mesh);
     return [];
   }
 
   private hideAll() {
     if (!this.built) return;
-    this.ring.mesh.visible = this.front.mesh.visible = this.wall.mesh.visible = this.dome.visible = this.earth.visible = false;
+    this.ring.mesh.visible = this.front.mesh.visible = this.wall.mesh.visible = this.dome.visible = false;
+    for (const sc of this.scars) sc.hide();
   }
 
   // ------------------------------------------------------------------ the gathering
@@ -393,9 +365,19 @@ export class AlmightyPush implements Spell {
     }
     // The valley loses its colour; the only light left is the one building at the caster.
     ctx.mood('push', 0.22 + 0.78 * level, this.ahead(ctx, 70));
-    _p.set(at.x, at.y + 2.5, at.z);
-    ctx.light(_p, '#eef2ff', 40 + 360 * level * level, 260);
+    this.glow(ctx, 0.1 + 0.9 * level * level);
     ctx.addShake(dt * 0.5 * level * level);
+  }
+
+  /**
+   * The light that builds behind the caster: white, from above and behind, so roofs and
+   * treetops below catch a hard edge while the valley round them goes dark. It hangs well
+   * over the caster's head, where nothing thrown up can come close enough to burn out.
+   */
+  private glow(ctx: SpellContext, k: number) {
+    const at = ctx.player.pos;
+    ctx.camera.getWorldDirection(_dir);
+    ctx.light(_p.set(at.x - _dir.x * 6, at.y + 16, at.z - _dir.z * 6), '#eef2ff', 620 * k, 320);
   }
 
   /** A point on the line of sight, `dist` metres out: where the screen effects are centred. */
@@ -441,46 +423,55 @@ export class AlmightyPush implements Spell {
     this.frontR = 0;
     this.felledTo = 0;
     this.stampedTo = 0;
-    this.puffs = this.rocks = this.slices = this.late = this.haze = 0;
-    this.rimDone = false;
-    this.touched.clear();
+    this.puffs = this.rocks = this.haze = 0;
     this.struck.clear();
     this.cool = PUSH_COOLDOWN;
     this.ringR = this.radius;
-    // Everything the wave will reach, nearest first: found once, here, not every frame.
-    const c = this.center;
-    this.sweep.load(ctx.destructibles.pieces.values(), (p) => (p.dieAt === Infinity ? Math.hypot(p.mesh.position.x - c.x, p.mesh.position.z - c.z) - p.radius * 0.5 : Infinity), this.radius);
-    this.layEarth(ctx);
+    this.plan(ctx);
+    // The older of the two sheets of bare earth is laid here, covered, for the front to uncover.
+    this.scar = this.scars[0].age < 0 || (this.scars[1].age >= 0 && this.scars[0].age > this.scars[1].age) ? 0 : 1;
+    this.scars[this.scar].lay((x, z) => ctx.groundHeight(x, z), this.center.x, this.center.z, this.radius);
     ctx.sfx.pushRelease(_p.set(at.x, at.y + 1.6, at.z));
     ctx.stats.pushes = (ctx.stats.pushes ?? 0) + 1;
     return true;
   }
 
-  /** Lays the sheet of bare earth over the terrain round the centre (hidden until the front uncovers it). */
-  private layEarth(ctx: SpellContext) {
+  /**
+   * Everything the wave will reach, found once, here, not every frame: which buildings it
+   * takes, in what order the front meets their blocks, and how many of them the tier can
+   * afford to show (as real bodies, or flown from the wreck pool).
+   */
+  private plan(ctx: SpellContext) {
     const c = this.center, R = this.radius;
-    const pos = this.earth.geometry.getAttribute('position') as THREE.BufferAttribute;
-    // On the terrain's own 4 m lattice, so the sheet bends where the far terrain bends.
-    const x0 = Math.round(c.x / EARTH_CELL) * EARTH_CELL - ((EARTH_SIDE - 1) / 2) * EARTH_CELL;
-    const z0 = Math.round(c.z / EARTH_CELL) * EARTH_CELL - ((EARTH_SIDE - 1) / 2) * EARTH_CELL;
-    for (let j = 0; j < EARTH_SIDE; j++) {
-      for (let i = 0; i < EARTH_SIDE; i++) {
-        const x = x0 + i * EARTH_CELL, z = z0 + j * EARTH_CELL;
-        const g = ctx.groundHeight(x, z);
-        const d = Math.hypot(x - c.x, z - c.z) / R;
-        // Lifted clear of the scorched stubble, heaped a little at the rim, down to nothing past it.
-        // Under water it goes below the bed, so the river keeps its banks.
-        const up = g < WATER_LEVEL + 0.2 ? -3 : (0.42 + 0.5 * smooth((d - 0.82) / 0.12)) * (1 - smooth((d - 0.97) / 0.06));
-        pos.setXYZ(j * EARTH_SIDE + i, x, g + up, z);
-      }
+    const d = ctx.destructibles;
+    const q = tier(ctx);
+    const dist = (p: Piece) => Math.hypot(p.mesh.position.x - c.x, p.mesh.position.z - c.z) - p.radius * 0.5;
+    const total = new Map<number, number>();
+    const left = this.left;
+    left.clear();
+    this.kept.clear();
+    for (const p of d.pieces.values()) {
+      if (p.dieAt !== Infinity) continue;
+      total.set(p.building, (total.get(p.building) ?? 0) + 1);
+      if (dist(p) <= R) left.set(p.building, (left.get(p.building) ?? 0) + 1);
     }
-    pos.needsUpdate = true;
-    this.earth.geometry.computeVertexNormals();
-    this.earthU.uPushAt.value.set(c.x, c.z, R);
-    this.earthU.uPushFront.value = 0;
-    this.earthU.uPushFade.value = 1;
-    this.earth.visible = true;
-    this.earthAge = 0;
+    // A building the edge of the wave only clips is left standing.
+    for (const [b, n] of left) if (pushSpares(n, total.get(b) ?? 0)) left.delete(b);
+    const sizes: number[] = [];
+    this.sweep.load(d.pieces.values(), (p) => {
+      if (p.dieAt !== Infinity || !left.has(p.building)) return Infinity;
+      const at = dist(p);
+      if (at <= R) sizes.push(p.volume);
+      return at;
+    }, R);
+    this.bodies = Math.round(BODIES * q);
+    this.quota = Math.max(4, Math.ceil(this.bodies / Math.max(1, left.size)));
+    this.wreck.begin(WRECK_MAX * q);
+    this.wreck.mesh.castShadow = q > 0.9;
+    // More blocks than the tier shows: the smallest go to dust.
+    const shown = this.bodies + this.wreck.limit;
+    sizes.sort((a, b) => b - a);
+    this.smallest = sizes.length > shown ? sizes[shown - 1] : 0;
   }
 
   /** The instant the wave leaves: the flash, the frozen frame, the kick. */
@@ -505,8 +496,7 @@ export class AlmightyPush implements Spell {
     if (this.age < PUSH_STILL) {
       // The held breath: nothing moves, the ring stands complete.
       ctx.mood('push', 1, this.ahead(ctx, 70));
-      _p.copy(ctx.player.pos).setY(ctx.player.pos.y + 2.5);
-      ctx.light(_p, '#eef2ff', 420, 260);
+      this.glow(ctx, 1);
       return;
     }
     if (before < PUSH_STILL) this.burst(ctx);
@@ -514,15 +504,14 @@ export class AlmightyPush implements Spell {
     const prev = this.frontR;
     const r = (this.frontR = frontRadius(t, R, T));
     const speed = frontSpeed(t, R, T);
-    if (prev < R) this.wreck(ctx, r, speed);
+    if (prev < R) this.sweepWorld(ctx, r, t);
     if (t < T + 0.6) this.carry(ctx, r, dt);
     this.draw(ctx, t, r, r - prev, speed, dt);
     const k = Math.min(1, t / T);
     if (t < T) {
       ctx.addShake(dt * (2.2 - 1.2 * k));
       ctx.mood('push', 1 - 0.4 * k, this.ahead(ctx, 70));
-      _p.copy(ctx.player.pos).setY(ctx.player.pos.y + 2.5);
-      ctx.light(_p, '#eef2ff', 380 * (1 - k), 260);
+      this.glow(ctx, (1 - k) * (1 - k));
     } else {
       // The colour comes back while the caster watches.
       ctx.mood('push', 0.6 * (1 - smooth((t - T) / PUSH_WATCH)), this.ahead(ctx, 70));
@@ -531,12 +520,12 @@ export class AlmightyPush implements Spell {
     }
   }
 
-  /** What the front does to the world as it passes: `r` is where it is now, `speed` how fast it moves. */
-  private wreck(ctx: SpellContext, r: number, speed: number) {
+  /** What the front does to the world as it passes: `r` is where it is now, `t` seconds after it left. */
+  private sweepWorld(ctx: SpellContext, r: number, t: number) {
     const c = this.center, R = this.radius;
     const q = tier(ctx);
     // Buildings, block by block. A slow frame is held to a number of blocks and catches up on the next.
-    const n = this.sweep.take(r, (p) => this.tear(ctx, p, speed, q), Math.round(50 + 90 * q));
+    const n = this.sweep.take(r, (p, dist) => this.tear(ctx, p, dist, t), Math.round(50 + 90 * q));
     if (n) ctx.stats.pushBlocks = (ctx.stats.pushBlocks ?? 0) + n;
     // Trees: felled as the front reaches them, thrown away from the centre.
     if (r - this.felledTo >= 2.5 || r >= R) {
@@ -559,7 +548,7 @@ export class AlmightyPush implements Spell {
     while (this.stampedTo + STAMP_STEP * 0.5 <= r) {
       const ringR = this.stampedTo + STAMP_STEP * 0.5;
       this.stampedTo += STAMP_STEP;
-      const count = Math.max(3, Math.ceil((Math.PI * 2 * ringR) / (STAMP_R * 1.25)));
+      const count = Math.max(4, Math.ceil((Math.PI * 2 * ringR) / (STAMP_R * 0.95)));
       const off = ringR * 0.37;
       for (let i = 0; i < count; i++) {
         const a = off + (i / count) * Math.PI * 2;
@@ -573,57 +562,62 @@ export class AlmightyPush implements Spell {
     return (this.radius - 60) / 60;
   }
 
-  /** One building block meets the front: it comes loose and is thrown up and out, to land near the rim. */
-  private tear(ctx: SpellContext, p: Piece, speed: number, q: number) {
+  /**
+   * One building block meets the front: it is torn off and thrown up and out, to land near
+   * the rim. A few of each building stay real bodies (they knock into things and pile up);
+   * the rest leave the physics and are flown from the wreck pool.
+   */
+  private tear(ctx: SpellContext, p: Piece, dist: number, t: number) {
     const d = ctx.destructibles;
-    if (!d.pieces.has(p.id) || p.dieAt !== Infinity) return;
-    if (!this.touched.has(p.building)) {
-      this.touched.add(p.building);
-      // The whole building lets go at once: what the front has not reached yet starts to fall.
-      d.activateBuilding(p.building);
-    }
-    // The lower tiers turn the small bits to dust instead of giving each a body.
-    if (q < 0.9 && p.volume < (q < 0.6 ? 0.5 : 0.16) && Math.random() < (q < 0.6 ? 0.75 : 0.5)) {
-      d.removePiece(p);
-      return;
-    }
-    // Some of the big blocks break as they are torn up (a capped number: each cut makes two new bodies).
-    if (p.radius > 1.5 && this.slices < 70 * q && q > 0.6 && d.pieces.size < 2800) {
-      this.slices++;
-      _dir.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
-      const parts = d.slicePiece(p, new THREE.Plane().setFromNormalAndCoplanarPoint(_dir, p.mesh.position), { forceDynamic: true, separate: 2 });
-      if (parts.length) {
-        for (const part of parts) this.fling(ctx, part, speed);
-        return;
+    const b = p.building;
+    const left = (this.left.get(b) ?? 1) - 1;
+    this.left.set(b, left);
+    if (d.pieces.has(p.id) && p.dieAt === Infinity) {
+      const c = this.center;
+      const pos = p.mesh.position;
+      let dx = pos.x - c.x, dz = pos.z - c.z;
+      const l = Math.hypot(dx, dz);
+      if (l < 0.5) {
+        const a = Math.random() * Math.PI * 2;
+        dx = Math.cos(a);
+        dz = Math.sin(a);
+      } else {
+        dx /= l;
+        dz /= l;
       }
-      if (!d.pieces.has(p.id)) return;
+      const th = pushThrow(Math.max(0, dist), t, this.radius, this.travel, Math.random(), Math.random(), _throw);
+      // Blocks from high up get a little more lift: the roof goes first and highest.
+      const up = th.up + Math.min(5, Math.max(0, pos.y - c.y) * 0.3);
+      const side = (Math.random() - 0.5) * 6;
+      const vx = dx * th.out - dz * side, vz = dz * th.out + dx * side;
+      const kept = this.kept.get(b) ?? 0;
+      if (p.volume >= Math.max(this.smallest, 0.1) && kept < this.quota && d.looseCount < this.bodies) {
+        this.kept.set(b, kept + 1);
+        d.makeDynamic(p);
+        p.body.setLinvel({ x: vx, y: up, z: vz }, true);
+        p.body.setAngvel({ x: (Math.random() - 0.5) * 9, y: (Math.random() - 0.5) * 9, z: (Math.random() - 0.5) * 9 }, true);
+      } else {
+        if (p.volume >= this.smallest && this.wreck.room) {
+          // Its own size and colour, as a box.
+          let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+          for (const v of p.local) {
+            if (v.x < x0) x0 = v.x;
+            if (v.x > x1) x1 = v.x;
+            if (v.y < y0) y0 = v.y;
+            if (v.y > y1) y1 = v.y;
+            if (v.z < z0) z0 = v.z;
+            if (v.z > z1) z1 = v.z;
+          }
+          _box.set(Math.max(0.14, x1 - x0), Math.max(0.14, y1 - y0), Math.max(0.14, z1 - z0));
+          _dir.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+          this.wreck.add(pos, p.mesh.quaternion, _box, p.base, vx, up, vz, _dir, 2 + Math.random() * 6);
+        }
+        d.removePiece(p);
+      }
     }
-    this.fling(ctx, p, speed);
-  }
-
-  private fling(ctx: SpellContext, p: Piece, speed: number) {
-    const c = this.center, R = this.radius;
-    const pos = p.mesh.position;
-    let dx = pos.x - c.x, dz = pos.z - c.z;
-    let dist = Math.hypot(dx, dz);
-    if (dist < 0.5) {
-      const a = Math.random() * Math.PI * 2;
-      dx = Math.cos(a);
-      dz = Math.sin(a);
-      dist = 1;
-    }
-    dx /= dist;
-    dz /= dist;
-    ctx.destructibles.makeDynamic(p);
-    // Up first, then out at the pace that lands it near the rim: the wreck rides behind the
-    // front and comes down as a ring at the edge of the circle. (Gravity here is 12 m/s2.)
-    const up = 8 + 9 * Math.random() + Math.min(5, Math.max(0, pos.y - c.y) * 0.3);
-    const air = (2 * up) / 12 + 0.25;
-    const land = Math.max(dist + 4, R * (0.8 + 0.28 * Math.random()));
-    const out = Math.min(Math.max(speed, 20) * 0.95, (land - dist) / air);
-    const side = (Math.random() - 0.5) * 7;
-    p.body.setLinvel({ x: dx * out - dz * side, y: up, z: dz * out + dx * side }, true);
-    p.body.setAngvel({ x: (Math.random() - 0.5) * 9, y: (Math.random() - 0.5) * 9, z: (Math.random() - 0.5) * 9 }, true);
+    // The last of this building the wave reaches: whatever of it stands outside the circle
+    // lets go, and its rubble may be merged into one mesh again once it lies still.
+    if (left === 0) d.activateBuilding(b);
   }
 
   /** Loose rubble and broken trees just behind the front are swept along with it. */
@@ -645,7 +639,7 @@ export class AlmightyPush implements Spell {
     const k = Math.min(1, t / T);
     const after = Math.max(0, t - T);
     // The bare earth is uncovered just behind the front.
-    this.earthU.uPushFront.value = k >= 1 ? 1.2 : Math.max(0, (r - 2) / R);
+    this.scars[this.scar].uncover(k >= 1 ? 1.2 : Math.max(0, (r - 2) / R));
     // The line on the ground.
     const lineFade = 1 - smooth(after / 0.5);
     this.front.mesh.visible = lineFade > 0.01 && r > 1;
@@ -679,15 +673,16 @@ export class AlmightyPush implements Spell {
     ctx.camera.getWorldDirection(_dir);
     const yaw = Math.atan2(_dir.z, _dir.x);
     this.puffs += moved;
-    while (this.puffs >= 7) {
-      this.puffs -= 7;
-      const count = Math.max(3, Math.round((2.5 * r) / 11));
+    while (this.puffs >= 9) {
+      this.puffs -= 9;
+      const count = Math.max(3, Math.round((2.5 * r) / 13));
       for (let i = 0; i < count; i++) {
         const a = yaw - 1.25 + ((i + Math.random()) / count) * 2.5;
-        const x = c.x + Math.cos(a) * (r - 2), z = c.z + Math.sin(a) * (r - 2);
+        const x = c.x + Math.cos(a) * (r - 3), z = c.z + Math.sin(a) * (r - 3);
         _p.set(x, ctx.groundHeight(x, z) + 1.5, z);
-        _v.set(Math.cos(a) * speed * 0.55, 2.5 + Math.random() * 3, Math.sin(a) * speed * 0.55);
-        ctx.vol.emit({ pos: _p, spread: 2, vel: _v, speed: 2, size: 2.4 + r * 0.03, grow: 1.4, life: 2.1, drag: 1.5, buoyancy: 1.3, fadeAt: 0.35, color: Math.random() < 0.5 ? '#b3aa9c' : '#8f887e' });
+        // They leave at the front's own pace and fall behind slowly: the foot of the wall, not a trail across the circle.
+        _v.set(Math.cos(a) * speed * 0.8, 2.5 + Math.random() * 3, Math.sin(a) * speed * 0.8);
+        ctx.vol.emit({ pos: _p, spread: 2, vel: _v, speed: 2, size: 2.2 + r * 0.03, grow: 1.4, life: 1.5, drag: 0.9, buoyancy: 1.3, fadeAt: 0.4, color: Math.random() < 0.5 ? '#d6ccba' : '#b9ae9b' });
       }
     }
     this.rocks += moved * tier(ctx);
@@ -700,42 +695,20 @@ export class AlmightyPush implements Spell {
     }
   }
 
-  /** After the front has stopped: rubble settling at the rim, dust hanging over it, the last pieces coming down. */
+  /** After the front has stopped: dust hangs over the rim and the bare ground while the last pieces come down. */
   private aftermath(ctx: SpellContext, after: number, dt: number) {
     const c = this.center, R = this.radius;
-    const q = tier(ctx);
     ctx.camera.getWorldDirection(_dir);
     const yaw = Math.atan2(_dir.z, _dir.x);
-    if (!this.rimDone) {
-      this.rimDone = true;
-      // What is still standing at the edge lets go, and a ring of rubble settles there.
-      for (const b of this.touched) ctx.destructibles.activateBuilding(b);
-      const n = Math.round(34 * q);
-      for (let i = 0; i < n; i++) {
-        const a = yaw + ((i + Math.random()) / n - 0.5) * 2.6, rr = R * (0.9 + Math.random() * 0.1);
-        const x = c.x + Math.cos(a) * rr, z = c.z + Math.sin(a) * rr;
-        ctx.debris.spawn(_p.set(x, ctx.groundHeight(x, z) + 1.5 + Math.random() * 5, z), _v.set(Math.cos(a) * 3, 2 + Math.random() * 4, Math.sin(a) * 3), 0.35 + Math.random() * 0.6, i % 3 ? '#4a3d31' : '#6b5f52', 16 + Math.random() * 8);
-      }
-    }
     if (dt <= 0) return;
     // Dust hangs over the rim and drifts up off the bare ground, thinning out.
     const left = 1 - after / LINGER;
     this.haze += dt * 11 * left;
     while (this.haze >= 1) {
       this.haze -= 1;
-      const a = yaw + (Math.random() - 0.5) * 2.8, rr = R * (Math.random() < 0.65 ? 0.86 + Math.random() * 0.16 : 0.2 + Math.random() * 0.6);
+      const a = yaw + (Math.random() - 0.5) * 2.8, rr = R * (Math.random() < 0.65 ? 0.86 + Math.random() * 0.16 : 0.45 + Math.random() * 0.4);
       const x = c.x + Math.cos(a) * rr, z = c.z + Math.sin(a) * rr;
-      ctx.vol.emit({ pos: _p.set(x, ctx.groundHeight(x, z) + 1.5, z), spread: 3, vel: _v.set(Math.cos(a) * 1.5, 1.2 + Math.random(), Math.sin(a) * 1.5), speed: 0.8, size: 3 + Math.random() * 3 + R * 0.015, grow: 1.5, life: 4.2, drag: 0.4, buoyancy: 0.25, fadeAt: 0.3, color: '#a39a8c' });
-    }
-    // Pieces still falling: the last of what went up comes down inside the circle.
-    if (after < 3.4) {
-      this.late += dt * 4.5 * q;
-      while (this.late >= 1) {
-        this.late -= 1;
-        const a = yaw + (Math.random() - 0.5) * 1.8, rr = R * (0.25 + Math.random() * 0.7);
-        const x = c.x + Math.cos(a) * rr, z = c.z + Math.sin(a) * rr;
-        ctx.debris.spawn(_p.set(x, ctx.groundHeight(x, z) + 22 + Math.random() * 18, z), _v.set(Math.cos(a) * 4, -4 * Math.random(), Math.sin(a) * 4), 0.25 + Math.random() * 0.45, Math.random() < 0.5 ? '#5a4a3a' : '#7a6d5e', 7);
-      }
+      ctx.vol.emit({ pos: _p.set(x, ctx.groundHeight(x, z) + 1.5, z), spread: 3, vel: _v.set(Math.cos(a) * 1.5, 1.2 + Math.random(), Math.sin(a) * 1.5), speed: 0.8, size: 3 + Math.random() * 3 + R * 0.015, grow: 1.5, life: 4.2, drag: 0.4, buoyancy: 0.25, fadeAt: 0.3, color: '#c9bfae' });
     }
   }
 
@@ -753,6 +726,7 @@ export class AlmightyPush implements Spell {
     if (this.lift.mine) ctx.viewLift(-VIEW_DOWN * this.lift.lev.share);
     if (this.gathering) this.gather(ctx, dt);
     if (this.age >= 0) this.run(ctx, dt);
+    this.wreck.update(dt, (x, z) => ctx.groundHeight(x, z), this.landed);
     // The ring: there while the charge builds and until the front has crossed it.
     const wantRing = this.gathering || (this.age >= 0 && this.frontR < this.radius - 1);
     if (!wantRing) this.ringFade = Math.max(0, this.ringFade - dt * (this.age >= 0 ? 4 : 2));
@@ -767,14 +741,7 @@ export class AlmightyPush implements Spell {
       u.uLevel.value = this.level;
     }
     // The bare earth stays for a while, then the ground takes it back.
-    if (this.earthAge >= 0) {
-      this.earthAge += dt;
-      this.earthU.uPushFade.value = 0.92 * (1 - smooth((this.earthAge - EARTH_LIFE) / EARTH_FADE));
-      if (this.earthAge > EARTH_LIFE + EARTH_FADE) {
-        this.earthAge = -1;
-        this.earth.visible = false;
-      }
-    }
+    for (const sc of this.scars) sc.update(dt);
   }
 
   reset(ctx: SpellContext) {
@@ -784,10 +751,11 @@ export class AlmightyPush implements Spell {
     this.age = -1;
     this.frontR = 0;
     this.ringFade = 0;
-    this.earthAge = -1;
     this.sweep.clear();
-    this.touched.clear();
+    this.left.clear();
+    this.kept.clear();
     this.struck.clear();
+    if (this.built) this.wreck.clear();
     // Set the caster down, but only if Push is the one holding them.
     if (this.lift.mine) ctx.player.hover(null);
     this.lift.reset();

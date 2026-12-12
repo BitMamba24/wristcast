@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { Levitation } from '../src/game/levitate';
 import { STAR_COOLDOWN } from '../src/game/spells/star';
 import {
-  crossed, frontRadius, frontSpeed, pushAloft, pushCastable, pushFalloff, PushHover, pushRadius, pushRingRadius, pushShare, pushTravel, reached, releasePhase, Sweep,
-  PUSH_COOLDOWN, PUSH_DESCEND, PUSH_MIN_CHARGE, PUSH_RISE, PUSH_STILL, PUSH_TOP, PUSH_WATCH,
+  crossed, frontRadius, frontSpeed, pushAloft, pushCastable, pushFalloff, PushHover, pushRadius, pushRingRadius, pushShare, pushSpares, pushThrow, pushTravel, reached, releasePhase, Sweep,
+  PUSH_CLIP, PUSH_COOLDOWN, PUSH_DESCEND, PUSH_DRIFT, PUSH_LOFTED, PUSH_MIN_CHARGE, PUSH_RISE, PUSH_STILL, PUSH_TOP, PUSH_WATCH, type PushThrow,
 } from '../src/game/spells/pushWave';
 
 const DT = 1 / 60;
@@ -195,6 +195,68 @@ describe('Almighty Push: the sweep', () => {
     sweep.clear();
     expect(sweep.size).toBe(0);
     expect(sweep.take(1e9, () => {})).toBe(0);
+  });
+});
+
+describe('Almighty Push: the throw', () => {
+  const into: PushThrow = { out: 0, up: 0, air: 0, lofted: false };
+  const rnd = (i: number) => ((i * 9301 + 49297) % 233280) / 233280;
+
+  it('lands the wreck near the rim, behind the front, never short of where it stood', () => {
+    for (const power of [PUSH_MIN_CHARGE, 1]) {
+      const R = pushRadius(power), T = pushTravel(power);
+      let far = 0, near = 0, n = 0;
+      for (let i = 0; i < 4000; i++) {
+        const dist = rnd(i) * R, u = rnd(i + 7), v = PUSH_LOFTED + rnd(i + 13) * (1 - PUSH_LOFTED);
+        // The moment the front reaches it.
+        let t = 0;
+        while (frontRadius(t, R, T) < dist) t += DT;
+        const th = pushThrow(dist, t, R, T, u, v, into);
+        expect(th.lofted).toBe(false);
+        expect(th.up).toBeGreaterThan(5);
+        expect(th.out).toBeGreaterThanOrEqual(PUSH_DRIFT);
+        const land = dist + th.out * th.air;
+        expect(land).toBeGreaterThan(dist);
+        // It comes down behind the front, or a few metres past where the front has stopped.
+        expect(land).toBeLessThanOrEqual(frontRadius(t + th.air, R, T) + PUSH_DRIFT * th.air + 1e-6);
+        expect(land).toBeLessThanOrEqual(R * 1.08 + PUSH_DRIFT * th.air + 1e-6);
+        // It is in the air while the front moves: the wreck is seen travelling, not placed.
+        expect(th.air).toBeGreaterThan(1);
+        n++;
+        if (land > R * 0.8) far++;
+        if (land < R * 0.5) near++;
+      }
+      // A ring at the edge: most of it lands in the outer fifth, little of it in the inner half.
+      expect(far / n).toBeGreaterThan(0.7);
+      expect(near / n).toBeLessThan(0.12);
+    }
+  });
+
+  it('throws a few high, to come down inside the circle after the wave has gone', () => {
+    const R = pushRadius(1), T = pushTravel(1);
+    for (let i = 0; i < 500; i++) {
+      const dist = rnd(i) * R * 0.9, u = rnd(i + 3);
+      let t = 0;
+      while (frontRadius(t, R, T) < dist) t += DT;
+      const th = pushThrow(dist, t, R, T, u, PUSH_LOFTED * rnd(i + 5), into);
+      expect(th.lofted).toBe(true);
+      expect(th.air).toBeGreaterThan(3.4);
+      expect(dist + th.out * th.air).toBeLessThanOrEqual(R + PUSH_DRIFT * th.air);
+      // Still in the air when the wave has stopped.
+      expect(t + th.air).toBeGreaterThan(T);
+    }
+    // Thrown half way through the wave, the last of them land well after it has stopped.
+    expect(T * 0.5 + pushThrow(40, T * 0.5, R, T, 1, 0, into).air).toBeGreaterThan(T + 2);
+    expect(PUSH_LOFTED).toBeGreaterThan(0.05);
+    expect(PUSH_LOFTED).toBeLessThan(0.3);
+  });
+
+  it('leaves a building standing when the wave only clips it', () => {
+    expect(pushSpares(0, 40)).toBe(true);
+    expect(pushSpares(5, 40)).toBe(true);
+    expect(pushSpares(Math.ceil(40 * PUSH_CLIP), 40)).toBe(false);
+    expect(pushSpares(40, 40)).toBe(false);
+    expect(pushSpares(0, 0)).toBe(false);
   });
 });
 
