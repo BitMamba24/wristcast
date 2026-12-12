@@ -86,9 +86,9 @@ const wind = {
 /** Big soft patches across the meadow: dry and yellow here, lush and blue-green there. Needs NOISE_GLSL. */
 const MEADOW_GLSL = /* glsl */ `
   vec3 meadowTint(vec2 xz) {
-    float n = wNoise(xz * 0.017 + 11.0) * 0.75 + wNoise(xz * 0.06 + 3.0) * 0.25;
-    vec3 tint = mix(vec3(1.0), vec3(1.16, 1.06, 0.72), smoothstep(0.54, 0.82, n));
-    return mix(tint, vec3(0.82, 0.96, 0.9), smoothstep(0.46, 0.2, n) * 0.85);
+    float n = wNoise(xz * 0.021 + 11.0);
+    vec3 tint = mix(vec3(1.0), vec3(1.16, 1.06, 0.72), smoothstep(0.56, 0.86, n));
+    return mix(tint, vec3(0.82, 0.96, 0.9), smoothstep(0.44, 0.16, n) * 0.85);
   }`;
 
 /**
@@ -518,10 +518,11 @@ function makeTerrain(world: World) {
   material.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, wind);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vGW;')
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      .replace('#include <common>', `#include <common>\nvarying vec3 vGW; varying vec4 vAir;\n${NOISE_GLSL}\n${MEADOW_GLSL}\n${SHADE_GLSL}`)
+      // The broad things (meadow patches, cloud shadow) are worked out per vertex: they change over tens of metres.
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvAir = vec4(meadowTint(vGW.xz), cloudShade(vGW.xz));');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vGW; uniform sampler2D uStateTex, uMaskTex; uniform vec2 uGridUv; uniform float uWorldSize; uniform float uTime;\n${NOISE_GLSL}\n${MEADOW_GLSL}\n${SHADE_GLSL}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vGW; varying vec4 vAir; uniform sampler2D uStateTex, uMaskTex; uniform vec2 uGridUv; uniform float uWorldSize; uniform float uTime;\n${NOISE_GLSL}\n${SHADE_GLSL}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -529,7 +530,7 @@ function makeTerrain(world: World) {
         diffuseColor.rgb *= 0.9 + gn * 0.2;
         // The same dry and lush patches as the grass that grows here; trodden paths are mottled.
         vec4 gmask = texture2D(uMaskTex, vGW.xz * uGridUv.x + uGridUv.y);
-        diffuseColor.rgb *= mix(vec3(1.0), meadowTint(vGW.xz), gmask.r);
+        diffuseColor.rgb *= mix(vec3(1.0), vAir.rgb, gmask.r);
         diffuseColor.rgb *= 1.0 - gmask.g * 0.22 * smoothstep(0.3, 0.75, wNoise(vGW.xz * 0.9 + 20.0));
         // The ground is darker right under trees, bushes and stones.
         vec3 gsh = groundShade(vGW.xz);
@@ -551,14 +552,14 @@ function makeTerrain(world: World) {
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
         // Drifting cloud shadows and the baked shadows of the trees take the sun away.
-        float sunK = cloudShade(vGW.xz) * (1.0 - gsh.r * uShade.y);
+        float sunK = vAir.a * (1.0 - gsh.r * uShade.y);
         reflectedLight.directDiffuse *= sunK;
         reflectedLight.directSpecular *= sunK;
         // Sky light on the ground leans blue-green, so shadows read as shapes against the warm sunlit grass.
         reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(0.8, 1.0, 1.14), gmask.r);`,
       );
   };
-  material.customProgramCacheKey = () => 'terrain3';
+  material.customProgramCacheKey = () => 'terrain4';
 
   const group = new THREE.Group();
   const SKIRT = 2.5;
@@ -803,7 +804,7 @@ function foliageMaterial(kind: 'grass' | 'flower', tile: number, center: { value
         totalEmissiveRadiance += diffuseColor.rgb * vec3(0.9, 1.0, 0.55) * vT * (0.06 + back * 0.4) * sunlit;`,
       );
   };
-  m.customProgramCacheKey = () => `foliage4-${kind}`;
+  m.customProgramCacheKey = () => `foliage5-${kind}`;
   return m;
 }
 
