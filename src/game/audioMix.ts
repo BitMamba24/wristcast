@@ -127,6 +127,8 @@ export interface AmbienceMix {
   crackle: number;
   /** A low rumble in the ground as the giant nears. */
   rumble: number;
+  /** Level of the whole bed: the meadow steps back while a dark spell is over the valley. */
+  bed: number;
 }
 
 /** Levels of the ambient beds for where the player is and what is happening. */
@@ -143,6 +145,7 @@ export function ambienceMix(i: AmbienceInput): AmbienceMix {
     water: 0.5 * i.water * i.water,
     crackle: 0.55 * clamp01(i.burning),
     rumble: 0.6 * Math.pow(clamp01(i.giant), 1.4),
+    bed: 1 - 0.65 * dark,
   };
 }
 

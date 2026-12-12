@@ -151,6 +151,8 @@ export class Sfx {
   private fear = 0;
   private fearAt = 0;
   private birdsWere = 1;
+  /** Where the ambience bus rests: 1, or lower while a dark spell is over the valley. Impacts dip from here. */
+  private bed = 1;
   /** Dark spells that are open now (a singularity, a storm, a taken sun), and a time until which the sky stays wrong. */
   private darkLoops = new Set<LoopHandle>();
   private darkUntil = 0;
@@ -709,6 +711,7 @@ export class Sfx {
     const t = this.ctx.currentTime;
     this.thinner?.frequency.cancelScheduledValues(t);
     this.thinner?.frequency.setTargetAtTime(10, t, 0.02);
+    this.bed = 1;
     this.amb?.gain.cancelScheduledValues(t);
     this.amb?.gain.setTargetAtTime(1, t, 0.05);
     this.duck.gain.cancelScheduledValues(t);
@@ -858,6 +861,12 @@ export class Sfx {
     a.birds.setGain(m.birds, m.birds < this.birdsWere ? 0.25 : 2.5);
     this.birdsWere = m.birds;
     a.rumble.setGain(m.rumble, 0.6);
+    // Written only when it changes, so a dip that is running is left to finish.
+    if (m.bed !== this.bed && this.ctx && this.amb) {
+      this.bed = m.bed;
+      this.amb.gain.cancelScheduledValues(this.ctx.currentTime);
+      this.amb.gain.setTargetAtTime(m.bed, this.ctx.currentTime, 0.6);
+    }
   }
 
   /** 1 while a dark spell is open or the sky is still wrong after one, else 0. */
@@ -878,16 +887,28 @@ export class Sfx {
    * steps back to make room for it and the birds go quiet, more so when it was close.
    */
   private scare(size: number, pos?: THREE.Vector3 | null, delay = 0) {
-    const near = this.near(pos);
-    this.fear = fearAfter(this.fear, size, near);
-    this.fearAt = performance.now() / 1000;
+    const near = this.near(pos), now = performance.now() / 1000;
+    this.fear = fearAfter(fearDecay(this.fear, now - this.fearAt), size, near);
+    this.fearAt = now;
     const depth = dipDepth(size, near);
     if (!this.ctx || !this.amb || depth < 0.03) return;
     const t = this.ctx.currentTime + delay;
     const g = this.amb.gain;
     g.cancelScheduledValues(t);
-    g.setTargetAtTime(1 - depth, t, 0.015);
-    g.setTargetAtTime(1, t + 0.25 + 0.2 * size, 0.5);
+    g.setTargetAtTime((1 - depth) * this.bed, t, 0.015);
+    g.setTargetAtTime(this.bed, t + 0.25 + 0.2 * size, 0.5);
+  }
+
+  /**
+   * The valley answers a great blast `at` seconds from now: it is heard once more from far
+   * off, and then twice from the hills, each time slower and darker.
+   */
+  private answer(pos: THREE.Vector3, at: number, refDistance = 60, gain = 1) {
+    const sn = this.has('sn_far');
+    const o = { pos, refDistance, rateVar: 0.03 };
+    this.play(sn ? 'sn_far' : 'explosion_big', { ...o, delay: at + 0.6, gain: 0.5 * gain, rate: sn ? 0.8 : 0.5, lowpass: 1500, reverb: 0.2, echo: 0.6, shape: [[0, 1], [3, 0.4], [6, 0.01]] });
+    this.play(sn ? 'sn_boom' : 'explosion_big', { ...o, delay: at + 2.2, gain: 0.55 * gain, rate: 0.55, lowpass: 900, reverb: 0.5, echo: 0.3 });
+    this.play(sn ? 'sn_dark' : 'explosion', { ...o, delay: at + 3.3, gain: 0.45 * gain, rate: 0.55, lowpass: 600, reverb: 0.5, echo: 0.2 });
   }
 
   // ------------------------------------------------------------------ synthesized stand-ins
@@ -1356,6 +1377,7 @@ export class Sfx {
       this.play('rock_impact', { pos, gain: 1.2, rate: 0.8, reverb: 0.6 });
       this.play('stone_crumble', { pos, gain: 0.8, delay: 0.35, rate: 0.8, reverb: 0.5 });
       this.tone('sine', 46, 22, 2.2, 0.8 * this.dist(pos), 0.02);
+      this.answer(pos, 0, 14);
       return;
     }
     // A meteor is always called down a long way off: its blast keeps its level twice as far as a small sound does.
@@ -1561,12 +1583,12 @@ export class Sfx {
     }
     this.thunderStrike(pos);
     const specs: [string, PlayOptions][] = [
-      ['sn_gusts', { gain: 1.5, rate: 0.7, reverb: 0.3 }],
-      ['sn_wind', { gain: 1.0, rate: 0.55, reverb: 0.3 }],
-      ['sn_quake', { gain: 0.9, rate: 0.7, lowpass: 200, reverb: 0.2 }],
+      ['sn_gusts', { gain: 2.1, rate: 0.7, reverb: 0.3 }],
+      ['sn_wind', { gain: 1.4, rate: 0.55, reverb: 0.3 }],
+      ['sn_quake', { gain: 1.25, rate: 0.7, lowpass: 200, reverb: 0.2 }],
       ['sn_whistle', { gain: 6, band: [349, 13], reverb: 0.9 }],
       ['sn_whistle', { gain: 5, band: [523, 14], reverb: 0.9 }],
-      ['sn_grind', { gain: 0.3, rate: 0.9, reverb: 0.3 }],
+      ['sn_grind', { gain: 0.4, rate: 0.9, reverb: 0.3 }],
     ];
     const loops = specs.map(([name, o]) => this.loop(name, { pos, refDistance: 11, ...o }));
     const fire: [LoopHandle, number][] = [
@@ -1673,6 +1695,7 @@ export class Sfx {
     this.play('gathering_star', { pos, gain: 0.6, rate: 1.6, reverb: 0.9 });
     this.play('stone_crumble', { pos, gain: 0.8, delay: 0.5, rate: 0.7, reverb: 0.5 });
     this.tone('sine', 40, 18, 3, 0.85 * this.dist(pos), 0.02);
+    this.answer(pos, 0.08, 20);
   }
 
   // These long events have distinct phases. Release, interruption and world reset can
@@ -1713,6 +1736,7 @@ export class Sfx {
     this.scare(2.5, pos);
     this.darken(2.5);
     this.score('eclipse_fall', { pos, gain: 1.18, refDistance: 54, reverb: 0.32, echo: 0.35 });
+    this.answer(pos, 0, 54, 0.4);
   }
 
   // ------------------------------------------------------------------ Almighty Push
@@ -1782,6 +1806,10 @@ export class Sfx {
     this.tone('sine', 84, 26, 1.3, 1.0 * d, at);
     this.tone('sine', 55, 24, 1.6, 0.8 * d, at + 0.005);
     this.tone('triangle', 150, 46, 0.3, 0.6 * d, at);
+    // A second blow an eighth of a second behind the first: the weight arriving after the crack.
+    if (this.has('sn_dark')) this.play('sn_dark', { ...dry, delay: at + 0.13, gain: 0.7, rate: 0.5, bass: 6, rateVar: 0.02, shape: [[0, 1], [0.6, 0.4], [1.4, 0.001]] });
+    else this.play('thump_deep', { ...dry, delay: at + 0.13, gain: 0.6, rate: 0.5, rateVar: 0.02, duration: 1 });
+    this.tone('sine', 48, 22, 0.9, 0.5 * d, at + 0.13);
   }
 
   /**
@@ -1800,8 +1828,9 @@ export class Sfx {
     // Nothing sings for a while after this.
     this.scare(4, pos, t);
     this.darken(t + 6);
-    // The blow stuns a little, so the wall keeps its roar; as it leaves, the world is left dull, and clears slowly.
-    this.dull([[t + 0.08, 20000], [t + 0.5, 3600], [t + 2.5, 1150], [t + 3.5, 1150], [t + 8.5, 20000]]);
+    // The blow dulls the ears at once, most as the wall leaves; they clear over four seconds.
+    this.dull([[t + 0.1, 20000], [t + 0.45, 3200], [t + 2.4, 2400], [t + 3.4, 2400], [t + 7.6, 20000]]);
+    this.answer(pos, t, 90, 0.5);
     this.score('push_wave', { ...wide, delay: t + 0.03, gain: 1.15, reverb: 0.3, echo: 0.3, rateVar: 0 });
     if (sn) {
       this.play('sn_gusts', { ...wide, delay: t, gain: 1.5, rate: 0.78, bend: [1.7, 2.6], bass: 6, reverb: 0.35, rateVar: 0.03, offset: Math.random() * 6, shape: pass });
@@ -1863,6 +1892,7 @@ export class Sfx {
     this.play('explosion_sub', { pos, gain: 0.9, rate: 0.75, refDistance: 78, reverb: 0.25, delay: 0.035 });
     this.play('thump_deep', { pos, gain: 0.7, rate: 0.7, refDistance: 78, reverb: 0.3, delay: 0.035 });
     this.tone('sine', 62, 26, 1.6, 0.55 * this.dist(pos, 78), 0.035);
+    this.answer(pos, 0.035, 78, 0.4);
   }
 
   /** Any spell leaving the staff or the hand: a snap, the whoosh, and air settling after it. */

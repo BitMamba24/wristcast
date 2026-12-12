@@ -111,6 +111,11 @@ describe('the ambience', () => {
     expect(ambienceMix(calm).rumble).toBe(0);
     expect(ambienceMix({ ...calm, giant: 0.5 }).rumble).toBeLessThan(ambienceMix({ ...calm, giant: 1 }).rumble);
   });
+  it('steps back as a whole while a dark spell is over the valley', () => {
+    expect(ambienceMix(calm).bed).toBe(1);
+    expect(ambienceMix({ ...calm, dark: 1 }).bed).toBeLessThan(0.5);
+    expect(ambienceMix({ ...calm, dark: 1 }).bed).toBeGreaterThan(0.2);
+  });
   it('hears the giant from 80 m, in full at 14 m, and lets the ground settle once it stops', () => {
     expect(giantNearness(120)).toBe(0);
     expect(giantNearness(80)).toBe(0);
@@ -600,7 +605,11 @@ describe('the sound engine', () => {
     expect(Math.max(...after.map((s) => s.when - now))).toBeGreaterThan(5);
     // Ears are dulled after the blow and clear in the end.
     const muffle = inner.muffle.frequency.calls.filter((c) => c[0] === 'exp');
-    expect(Math.min(...muffle.map((c) => c[1]))).toBeLessThan(1500);
+    expect(Math.min(...muffle.map((c) => c[1]))).toBeLessThan(3000);
+    // A second blow an eighth of a second behind the first, and the hills answering at 2.2 s and 3.3 s.
+    expect(when('sn_dark')[0]).toBeCloseTo(PUSH_BEAT + 0.13);
+    expect(when('sn_boom')[0]).toBeCloseTo(PUSH_BEAT + 2.2);
+    expect(when('sn_dark')[1]).toBeCloseTo(PUSH_BEAT + 3.3);
     expect(muffle[muffle.length - 1][1]).toBe(20000);
 
     // Called later than the release (the spell lets the wave leave on the beat): no second wait.
@@ -705,6 +714,31 @@ describe('the sound engine', () => {
     expect(landing).toContain('jump');
     expect(names(() => sfx.dash())).toContain('accent_move_dash');
     expect(names(() => sfx.airJump())).toContain('accent_move_hop');
+  });
+
+  it('lets the meadow step back while a whirlwind stands, and dips from there for a blast', async () => {
+    page({ sonniss: true });
+    const sfx = new Sfx();
+    sfx.unlock('/');
+    await loaded(sfx);
+    const inner = sfx as unknown as { amb: { gain: Param } };
+    const last = () => inner.amb.gain.calls.filter((c) => c[0] === 'target').pop()!;
+    sfx.setListener(at(0, 1.62, 24), at(0, 0, -1));
+    sfx.setAmbience(0, 0, 0, 0);
+    const wind = sfx.tornadoLoop(at(0, 0, -10));
+    sfx.setAmbience(0, 0, 0, 0);
+    const under = last()[1];
+    expect(under).toBeLessThan(0.5);
+    expect(under).toBeGreaterThan(0.2);
+    // A blast under it pushes the bed lower still, and lets it come back to where it was, not to full.
+    sfx.explosion(at(2, 1, 22), 2);
+    const dip = inner.amb.gain.calls.filter((c) => c[0] === 'target').slice(-2);
+    expect(dip[0][1]).toBeLessThan(under);
+    expect(dip[1][1]).toBeCloseTo(under);
+    wind.stop(0.1);
+    sfx.setAmbience(0, 0, 0, 0);
+    expect(last()[1]).toBe(1);
+    sfx.calm();
   });
 
   it('thins the birds after a blast and lets the ground rumble as the giant comes', async () => {

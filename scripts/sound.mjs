@@ -289,7 +289,7 @@ for (const [id, seconds, code, ...accents] of DIRECT) {
     const gaps = [...quiet.matchAll(/silence_end: ([\d.]+) \| silence_duration: ([\d.]+)/g)].map((g) => `${(from + Number(g[1]) - Number(g[2]) - marks.release).toFixed(2)} s for ${Number(g[2]).toFixed(2)} s`);
     console.log(`     ${id}: release at ${marks.release.toFixed(2)} s; silence below -60 dB from the release: ${gaps.length ? gaps.join(', ') : 'none found'}`);
     execFileSync('ffmpeg', ['-v', 'error', '-y', '-ss', from.toFixed(3), '-t', '3', '-i', m.wav, '-lavfi', 'showspectrumpic=s=1200x420:legend=1:scale=log:fscale=log', join(outDir, `${id}-release.png`)]);
-    execFileSync('ffmpeg', ['-v', 'error', '-y', '-ss', from.toFixed(3), '-t', '3', '-i', m.wav, '-lavfi', 'showwavespic=s=1200x240:colors=white', join(outDir, `${id}-release-wave.png`)]);
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-ss', from.toFixed(3), '-t', '3', '-i', m.wav, '-filter_complex', 'color=c=0x101418:s=1200x240[bg];[0:a]showwavespic=s=1200x240:colors=white[wave];[bg][wave]overlay=shortest=1', '-frames:v', '1', join(outDir, `${id}-release-wave.png`)]);
   }
 }
 const real = errors.filter((e) => !expected(e));
