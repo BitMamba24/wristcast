@@ -221,7 +221,8 @@ export class StormEdge implements Spell {
     // target along the thrust, the air knocked outward.
     const gy = ctx.groundHeight(at.x, at.z);
     const ground = new THREE.Vector3(at.x, gy, at.z);
-    starburst(ctx, at, t ? 2.4 + t.radius : 2.1, GOLD_HOT, 0.15, 13);
+    // Big on a big monster, but never the whole view: the caster stands an arm's length from it.
+    starburst(ctx, at, t ? 2.4 + Math.min(1, t.radius * 0.3) : 2.1, GOLD_HOT, 0.15, 13);
     aftermath.streaks(ctx, at, 1.4, 24, GOLD_HOT, 1.25);
     aftermath.spray(ctx, at, tmpA.copy(p.dir).multiplyScalar(24).setY(p.dir.y * 24 + 3), 7, 22, GOLD_HOT, 0.5, 0.07, 10);
     pressureWave(ctx.post, at, 10, 0.75, 0.32);
