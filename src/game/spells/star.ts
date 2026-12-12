@@ -6,12 +6,15 @@
 
 import * as THREE from 'three';
 import { spellRibbons } from './ribbons';
-import { Shockwave } from '../effects';
 import { Levitation } from '../levitate';
 import { runeCircleMaterial } from '../runes';
 import { PALETTE } from '../volume';
 import { blast, fireburst } from './explosion';
 import type { Aim, Spell, SpellContext } from './types';
+import { aftermath } from './aftermath';
+
+const RING_ROSE = new THREE.Color(1.49, 0.62, 1.12);
+const RING_GOLD = new THREE.Color(1.61, 1.36, 0.87);
 
 export const STAR_COOLDOWN = 14;
 /** It leaves slowly: seconds from the hands to the ground. */
@@ -188,7 +191,6 @@ export class GatheringStar implements Spell {
   private flight: Flight | null = null;
   private cool = 0;
   private time = 0;
-  private waves: Shockwave[] = [];
   private afterglow = 0;
   private afterAt = new THREE.Vector3();
   /** The caster's rise and descent. */
@@ -447,13 +449,6 @@ export class GatheringStar implements Spell {
   update(ctx: SpellContext, dt: number) {
     this.time += dt;
     this.cool = Math.max(0, this.cool - dt);
-    for (let i = this.waves.length - 1; i >= 0; i--) {
-      if (!this.waves[i].update(dt)) {
-        ctx.scene.remove(this.waves[i].mesh);
-        this.waves[i].dispose();
-        this.waves.splice(i, 1);
-      }
-    }
     if (this.afterglow > 0) {
       this.afterglow -= dt;
       ctx.mood('star', Math.min(1, this.afterglow / 1.2), this.afterAt);
@@ -550,11 +545,8 @@ export class GatheringStar implements Spell {
     this.watch = WATCH;
     // On top of the fire: a rose-white heart, a second wave, and a sky full of falling light.
     fireburst(ctx, new THREE.Vector3(at.x, at.y + visual * 0.25, at.z), visual * 0.5, { palette: PALETTE.star, smoke: '#7a6470' });
-    for (const [r, c, life] of [[visual * 3.4, new THREE.Color(2.4, 1.0, 1.8), 0.9], [visual * 2.2, new THREE.Color(2.6, 2.2, 1.4), 0.55]] as const) {
-      const sw = new Shockwave(at, r, c, life);
-      this.waves.push(sw);
-      ctx.scene.add(sw.mesh);
-    }
+    aftermath.ring(ctx, at, visual * 3.4, RING_ROSE, 0.9);
+    aftermath.ring(ctx, at, visual * 2.2, RING_GOLD, 0.55);
     ctx.fx.sparks.emit({ count: 320, pos: at, spread: 3, color: '#fff4c8', color2: '#ffb0e0', intensity: 3.8, size: 0.22, life: 3.6, speed: 38, gravity: 6, drag: 0.7 });
     ctx.post.flashColor(0.26, 0.2, 0.17);
     ctx.post.kick(0.8);
@@ -582,10 +574,5 @@ export class GatheringStar implements Spell {
     this.circleFade = 0;
     this.scorchT = -1;
     if (this.sphere) this.circle.visible = this.dome.visible = this.scorch.visible = false;
-    for (const w of this.waves) {
-      ctx.scene.remove(w.mesh);
-      w.dispose();
-    }
-    this.waves = [];
   }
 }

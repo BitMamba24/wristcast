@@ -3,11 +3,14 @@
 // one aside, and bursts into a gale against the first wall or the ground.
 
 import * as THREE from 'three';
-import { glowTexture, Shockwave } from '../effects';
+import { glowTexture } from '../effects';
 import { spellRibbons } from './ribbons';
 import { bandGeometry } from '../runes';
 import type { Aim, Spell, SpellContext, SpellTarget } from './types';
 import type { LoopHandle } from '../audio';
+import { aftermath } from './aftermath';
+
+const WIND = new THREE.Color(0.56, 1.24, 1.05);
 
 const SPEED = 34;
 const RANGE = 95;
@@ -174,7 +177,6 @@ export class VortexOrb implements Spell {
   private handOrb: OrbMesh | null = null;
   private pool: Flying[] = [];
   private hum: LoopHandle | null = null;
-  private waves: Shockwave[] = [];
   private raycaster = new THREE.Raycaster();
   private time = 0;
 
@@ -260,13 +262,6 @@ export class VortexOrb implements Spell {
 
   update(ctx: SpellContext, dt: number) {
     this.time += dt;
-    for (let i = this.waves.length - 1; i >= 0; i--) {
-      if (!this.waves[i].update(dt)) {
-        ctx.scene.remove(this.waves[i].mesh);
-        this.waves[i].dispose();
-        this.waves.splice(i, 1);
-      }
-    }
     const tmp = new THREE.Vector3();
     for (const f of this.pool) {
       if (!f.active) continue;
@@ -338,9 +333,7 @@ export class VortexOrb implements Spell {
       ctx.vol.emit({ pos: at, spread: 0.6, vel: new THREE.Vector3(Math.cos(a) * R * 2.4, 1.5 + Math.random() * 3, Math.sin(a) * R * 2.4), size: R * 0.2, grow: 1.4, life: 1.3, heat: 0, drag: 2.4, fadeAt: 0.2, color: i % 2 ? '#9db3ab' : '#a8a085' });
     }
     if (!solid) return;
-    const sw = new Shockwave(at, R * 1.6, new THREE.Color(0.9, 2.0, 1.7), 0.45);
-    this.waves.push(sw);
-    ctx.scene.add(sw.mesh);
+    aftermath.ring(ctx, at, R * 1.6, WIND, 0.45);
     ctx.impact(at, 0.3, [0.5, 1, 0.9]);
     ctx.addShake(0.4, at, 50);
     // Walls near the burst are shoved loose; rubble and monsters are blown outward.
@@ -375,7 +368,7 @@ export class VortexOrb implements Spell {
     });
   }
 
-  reset(ctx: SpellContext) {
+  reset(_ctx: SpellContext) {
     this.chargeCancel();
     for (const f of this.pool) {
       f.active = false;
@@ -383,10 +376,5 @@ export class VortexOrb implements Spell {
       f.sound?.stop(0.1);
       f.sound = null;
     }
-    for (const w of this.waves) {
-      ctx.scene.remove(w.mesh);
-      w.dispose();
-    }
-    this.waves = [];
   }
 }

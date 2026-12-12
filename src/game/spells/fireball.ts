@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { makeFireballMesh } from '../effects';
 import { spellRibbons } from './ribbons';
-import { blast, warmBlast } from './explosion';
+import { blast, clearBlasts, warmBlast } from './explosion';
 import type { Aim, Spell, SpellContext } from './types';
 import type { LoopHandle } from '../audio';
 
@@ -51,9 +51,9 @@ export class Fireball implements Spell {
   private pool: ReturnType<typeof makeComet>[] = [];
   private raycaster = new THREE.Raycaster();
 
-  warmUp() {
+  warmUp(ctx: SpellContext) {
     while (this.pool.length < POOL) this.pool.push(makeComet());
-    return [this.pool[0].mesh, ...warmBlast()];
+    return [this.pool[0].mesh, ...warmBlast(ctx)];
   }
 
   cast(ctx: SpellContext, aim: Aim) {
@@ -143,5 +143,7 @@ export class Fireball implements Spell {
       this.pool.push(f.body);
     }
     this.balls = [];
+    // The blast pools were left on show for the warm-up to compile: put them away.
+    clearBlasts(ctx);
   }
 }

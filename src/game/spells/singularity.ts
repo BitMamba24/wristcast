@@ -4,13 +4,15 @@
 
 import * as THREE from 'three';
 import { bandGeometry, runeBandMaterial, runeCircleMaterial } from '../runes';
-import { Shockwave } from '../effects';
 import { spellRibbons } from './ribbons';
 import { PALETTE } from '../volume';
 import { groundNormal } from './meteor';
-import { addDrawn, blast } from './explosion';
+import { blast } from './explosion';
 import type { Aim, Spell, SpellContext } from './types';
 import type { LoopHandle } from '../audio';
+import { aftermath } from './aftermath';
+
+const COLLAPSE_RING = new THREE.Color(1.36, 1.05, 1.86);
 
 const REACH = 15;
 const FORM = 0.55;
@@ -342,7 +344,7 @@ export class Singularity implements Spell {
     ctx.sfx.singularityCollapse(h.center);
     // One dark frame with a thin ring of light in it, then everything it held is thrown out.
     ctx.post.blackout(1);
-    addDrawn(ctx, new Shockwave(h.center, 46, new THREE.Color(2.2, 1.7, 3.0), 0.85));
+    aftermath.ring(ctx, h.center, 46, COLLAPSE_RING, 0.85);
     blast(ctx, h.center, { kind: 'arcane', radius: 12, damage: 75, force: 24, scale: 1.5, burn: 0, sound: false, star: false, ball: 4.5, visual: 9 });
     ctx.grass.burn(h.center.x, h.center.z, 3.2, 0.9);
     ctx.fx.dark.emit({ count: 40, pos: h.center, spread: 1, color: '#22103f', color2: '#000000', size: 1.6, life: 1.2, speed: 9, drag: 2.5, grow: 1.5 });
