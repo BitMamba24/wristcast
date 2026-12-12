@@ -446,7 +446,10 @@ export class Game implements SpellContext {
   /**
    * The page (main.ts) owns the keys; these listeners only tell a tap from a hold. Space
    * coming up ends "jump held". Any key that is not a movement key, pressed while Shift is
-   * down, spoils the dash tap, so Shift with "?" or a digit never dashes.
+   * down, spoils the dash tap, so Shift with "?" or a digit never dashes. They listen in
+   * the capture phase, ahead of the page's own: a key that makes the page let go of every
+   * key ("?" opening the help sheet, the window losing focus) would otherwise look like
+   * Shift coming up a moment after it went down, which is a tap.
    */
   private listenForTaps() {
     window.addEventListener('keyup', (e) => {
@@ -454,11 +457,11 @@ export class Game implements SpellContext {
     });
     window.addEventListener('keydown', (e) => {
       if (!e.repeat && !MOVE_CODES.has(e.code)) this.input.spoilTap();
-    });
+    }, true);
     window.addEventListener('blur', () => {
       this.input.jumpHeld = false;
       this.input.spoilTap();
-    });
+    }, true);
     // Until the player chooses for themselves, follow the system setting as it changes.
     try {
       matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', (e) => {

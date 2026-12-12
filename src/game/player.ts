@@ -26,6 +26,11 @@ export interface MoveInput {
 
 const RADIUS = 0.32;
 const HALF_HEIGHT = 0.5;
+/** The gap the character controller keeps between the capsule and the world. */
+const SKIN = 0.04;
+/** The steepest slope the capsule walks up (degrees), and the least a floor's normal points up. */
+const MAX_CLIMB = 56;
+const FLOOR_NORMAL = Math.cos((MAX_CLIMB * Math.PI) / 180);
 export const EYE_HEIGHT = 1.62;
 
 export class Player {
@@ -129,10 +134,10 @@ export class Player {
   constructor(world: RAPIER.World, private ground: (x: number, z: number) => number) {
     this.body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased());
     this.collider = world.createCollider(RAPIER.ColliderDesc.capsule(HALF_HEIGHT, RADIUS), this.body);
-    this.controller = world.createCharacterController(0.04);
+    this.controller = world.createCharacterController(SKIN);
     this.controller.enableAutostep(0.5, 0.2, false);
     this.controller.enableSnapToGround(0.45);
-    this.controller.setMaxSlopeClimbAngle((56 * Math.PI) / 180);
+    this.controller.setMaxSlopeClimbAngle((MAX_CLIMB * Math.PI) / 180);
     this.controller.setMinSlopeSlideAngle((62 * Math.PI) / 180);
     this.controller.setApplyImpulsesToDynamicBodies(false);
     this.teleport(SPAWN.x, SPAWN.z, 0);
@@ -275,12 +280,10 @@ export class Player {
       want.x = this.dashV.x * dashStep;
       want.z = this.dashV.z * dashStep;
     }
-    // Loose rubble never blocks the player; the capsule pushes it aside in the physics step.
-    this.controller.computeColliderMovement(this.collider, want, RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC | RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
-    const mv = this.controller.computedMovement();
     const wasGrounded = this.grounded;
     const fallSpeed = -this.vel.y;
-    this.grounded = this.controller.computedGrounded();
+    const walled = this.sweep(want, dashed ? Math.min(DASH.maxParts, Math.ceil(dashStep / DASH.stride)) : 1);
+    const mv = this.moved;
     const t = this.from.copy(this.center);
     let nx = t.x + mv.x, ny = t.y + mv.y, nz = t.z + mv.z;
     // The edge of the world: a soft wall.
@@ -297,18 +300,21 @@ export class Player {
       if (this.vel.y < 0) this.vel.y = -1;
     }
     const moved = Math.hypot(nx - t.x, nz - t.z);
-    // Blocked by a wall: do not keep pushing into it.
+    // Blocked by a wall: do not keep pushing into it. On the second frame running, so one
+    // short frame (a kerb, a steep yard of hillside) is not a stop that has to be run up from.
     if (dt > 0) {
       const ax = (nx - t.x) / dt, az = (nz - t.z) / dt;
       if (Math.hypot(ax, az) < Math.hypot(this.vel.x, this.vel.z) * 0.5) {
-        this.vel.x = ax;
-        this.vel.z = az;
-      }
+        if (++this.blockedFor >= 2) {
+          this.vel.x = ax;
+          this.vel.z = az;
+        }
+      } else this.blockedFor = 0;
     }
     if (this.moveDash) {
       // The dash ends when its distance is done, or against a wall. It runs out into a walk
       // rather than stopping dead; a wall takes all of it.
-      const blocked = dashStep > 1e-4 && moved < dashStep * 0.3;
+      const blocked = walled || (dashStep > 1e-4 && moved < dashStep * 0.3);
       if (blocked || this.dashT <= 0) {
         const out = blocked ? 0 : DASH.exit * slow;
         this.moveDash = false;
@@ -329,6 +335,106 @@ export class Player {
     }
   }
 
+  /**
+   * Asks the character controller how far the capsule really gets when it wants to move by
+   * `want`: into `moved`, and `grounded`. The player's own dash is asked for in `parts`
+   * walking-sized pieces (see DASH.stride), each from where the last one ended; true when a
+   * wall stopped one of them. Loose rubble never blocks the player; the capsule pushes it
+   * aside in the physics step.
+   */
+  private sweep(want: { x: number; y: number; z: number }, parts: number) {
+    const out = this.moved;
+    if (parts <= 1) {
+      this.ask(want, null);
+      const mv = this.controller.computedMovement();
+      out.x = mv.x;
+      out.y = mv.y;
+      out.z = mv.z;
+      return false;
+    }
+    // The controller starts from where the collider is, and that only moves in a physics
+    // step: each piece is asked from where the capsule has got to.
+    const part = this.part, spot = this.spot;
+    part.x = want.x / parts;
+    part.y = want.y / parts;
+    part.z = want.z / parts;
+    const asked = Math.hypot(part.x, part.z);
+    out.x = out.y = out.z = 0;
+    let walled = false;
+    for (let i = 0; i < parts && !walled; i++) {
+      spot.x = this.center.x + out.x;
+      spot.y = this.center.y + out.y;
+      spot.z = this.center.z + out.z;
+      this.ask(part, spot);
+      const mv = this.controller.computedMovement();
+      out.x += mv.x;
+      out.y += mv.y;
+      out.z += mv.z;
+      walled = Math.hypot(mv.x, mv.z) < asked * 0.3;
+    }
+    return walled;
+  }
+
+  /**
+   * One question to the character controller: the capsule at `from` (where the collider
+   * is, when null) wants to move by `want`. Sets `grounded`; the answer is the controller's
+   * computedMovement().
+   *
+   * Sliding along flat ground at the edge of its own skin, the controller now and then
+   * answers "hardly at all" for one frame though only the floor is in the way (it runs out
+   * of tries on a floor it is already touching). At a walk that was one lost frame; with a
+   * velocity that has to build up again it is a stumble, and it would stop a dash dead. So
+   * when the answer is short and nothing steeper than a floor was touched, the question is
+   * asked again from a skin's width higher and level, clear of the floor. A wall, a kerb
+   * too high to step on and a slope too steep to climb still say no.
+   */
+  private ask(want: { x: number; y: number; z: number }, from: { x: number; y: number; z: number } | null) {
+    const flags = RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC | RAPIER.QueryFilterFlags.EXCLUDE_SENSORS;
+    const c = this.controller;
+    const home = from ? this.collider.translation() : null;
+    if (from) this.collider.setTranslation(from);
+    c.computeColliderMovement(this.collider, want, flags);
+    this.grounded = c.computedGrounded();
+    const asked = Math.hypot(want.x, want.z);
+    const mv = c.computedMovement();
+    if (asked > 1e-4 && Math.hypot(mv.x, mv.z) < asked * 0.5 && this.onlyFloorsTouched()) {
+      const base = from ?? this.collider.translation();
+      const lifted = this.lifted, level = this.level;
+      lifted.x = base.x;
+      lifted.y = base.y + SKIN;
+      lifted.z = base.z;
+      level.x = want.x;
+      level.y = 0;
+      level.z = want.z;
+      const grounded = this.grounded;
+      this.collider.setTranslation(lifted);
+      c.computeColliderMovement(this.collider, level, flags);
+      this.collider.setTranslation(home ?? base);
+      // Still on the ground if it was: the second question was asked from above it.
+      this.grounded = grounded || c.computedGrounded();
+      return;
+    }
+    if (home) this.collider.setTranslation(home);
+  }
+
+  /** What the controller touched on its last question was all floor (nothing steeper than the capsule can climb), and it touched something. */
+  private onlyFloorsTouched() {
+    const c = this.controller, n = c.numComputedCollisions();
+    for (let i = 0; i < n; i++) {
+      const hit = c.computedCollision(i, this.hit);
+      if (hit && hit.normal1.y < FLOOR_NORMAL) return false;
+    }
+    return n > 0;
+  }
+
+  private hit: RAPIER.CharacterCollision | undefined = undefined;
+  private lifted = { x: 0, y: 0, z: 0 };
+  private level = { x: 0, y: 0, z: 0 };
+  /** Frames in a row the capsule got less than half as far as its velocity asked. */
+  private blockedFor = 0;
+  private moved = { x: 0, y: 0, z: 0 };
+  private part = { x: 0, y: 0, z: 0 };
+  private spot = { x: 0, y: 0, z: 0 };
   private want = { x: 0, y: 0, z: 0 };
   private from = new THREE.Vector3();
   private dashV = new THREE.Vector3();

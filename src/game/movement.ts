@@ -53,6 +53,15 @@ export const DASH = {
   buffer: 0.15,
   /** m/s carried out of the dash, so it runs on into a walk instead of stopping dead. */
   exit: WALK,
+  /**
+   * Metres of dash the character controller is asked for at a time. In one piece (a metre
+   * or more a frame) the capsule slides up the bevel of a kerb or the lip of the bridge
+   * like a ramp and is thrown half a metre into the air; in walking-sized pieces it steps
+   * up and follows the ground as a walk does.
+   */
+  stride: 0.15,
+  /** The most pieces in one frame (a very slow frame takes longer ones). */
+  maxParts: 32,
 };
 
 /** Anything with a ground-plane velocity (the player's THREE.Vector3 fits). */

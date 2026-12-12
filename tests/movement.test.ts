@@ -643,6 +643,63 @@ describe('the player on real ground', () => {
     expect(player.speed).toBeLessThan(0.5);
   });
 
+  it('a dash over a kerb follows the ground: it is not thrown into the air off the bevel', () => {
+    // A kerb 14 cm high across the way, its edge bevelled like the lip of the bridge: the
+    // near face climbs from the ground at z = -0.9 to the top at z = -1.04.
+    const top = 0.14;
+    const kerb = (w: RAPIER.World) => {
+      const pts: number[] = [];
+      for (const x of [-50, 50]) pts.push(x, -0.03, -0.9, x, top, -1.04, x, top, -30, x, -0.03, -30);
+      w.createCollider(RAPIER.ColliderDesc.convexHull(new Float32Array(pts))!);
+    };
+    for (const dt of [1 / 30, DT, 1 / 144]) {
+      const { player, run } = setup(kerb, (_x, z) => (z < -1.04 ? top : 0));
+      let highest = 0, off = 0, frames = 0;
+      run(0.4, press({ ...still, dash: true }, still), () => {
+        highest = Math.max(highest, player.pos.y - (player.pos.z < -1.04 ? top : 0));
+        frames++;
+        if (!player.grounded) off++;
+      }, dt);
+      // In one piece a frame the capsule left the bevel like a ramp, half a metre up.
+      expect(highest).toBeLessThan(0.2);
+      expect(off).toBeLessThanOrEqual(2);
+      expect(-player.pos.z).toBeGreaterThan(6);
+      expect(-player.pos.z).toBeLessThan(7.2);
+      expect(player.pos.y).toBeCloseTo(top + 0.04, 1);
+      expect(frames).toBeGreaterThan(0);
+    }
+  });
+
+  it('on a flat stone floor the walk never stumbles and every dash goes its full length', () => {
+    // The character controller, sliding along a flat floor at the edge of its own skin,
+    // now and then answers "no movement" for a frame with nothing in the way. With a
+    // velocity that builds up that was a stumble every second or so, and it cut dashes short.
+    const floors: Record<string, (w: RAPIER.World) => void> = {
+      slab: (w) => w.createCollider(RAPIER.ColliderDesc.cuboid(50, 0.5, 200).setTranslation(0, -0.5, -150)),
+      mesh: (w) => w.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array([-50, 0, 50, 50, 0, 50, 50, 0, -350, -50, 0, -350]), new Uint32Array([0, 1, 2, 0, 2, 3]))),
+      terrain: () => {},
+    };
+    for (const [name, floor] of Object.entries(floors)) {
+      for (const dt of [1 / 30, 1 / 50, DT, 1 / 144]) {
+        const { player, events, run } = setup(floor);
+        const z0 = player.pos.z;
+        let slow = 0;
+        run(8, walk, (t) => {
+          if (t > 0.3 && player.speed < WALK - 0.01) slow++;
+        }, dt);
+        expect(slow, `${name} at ${Math.round(1 / dt)} fps: frames below walking pace`).toBe(0);
+        expect(z0 - player.pos.z, `${name} at ${Math.round(1 / dt)} fps: metres walked in 8 s`).toBeGreaterThan(WALK * 8 * 0.98);
+        for (let k = 0; k < 10; k++) {
+          run(1.4, still, undefined, dt);
+          const a = player.pos.z;
+          run(0.6, press({ ...still, dash: true }, still), undefined, dt);
+          expect(a - player.pos.z, `${name} at ${Math.round(1 / dt)} fps: dash ${k + 1}`).toBeGreaterThan(DASH.distance * 0.98);
+        }
+        expect(events.dashes).toBe(10);
+      }
+    }
+  });
+
   it('carried by a spell: no jump, air jump or dash fires, there or on the way down', () => {
     const { player, events, run } = setup();
     const x0 = player.pos.x, z0 = player.pos.z;
