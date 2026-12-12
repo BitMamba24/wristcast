@@ -260,8 +260,9 @@ class Motes {
         void main() {
           vec2 q = abs(vUv - 0.5) * 2.0;
           float a = smoothstep(1.0, 0.45, q.x) * smoothstep(1.0, 0.6, q.y);
-          // Hot at first, then its own colour, then a dull red as it dies.
-          vec3 col = mix(vColor * 1.2, vColor * vec3(0.8, 0.3, 0.18), smoothstep(0.35, 0.95, vLife));
+          // Hot at first, then a deeper tone of its own colour as it dies: fire goes red,
+          // wind stays teal, arcane goes violet.
+          vec3 col = mix(vColor * 1.2, vColor * vColor * 0.5, smoothstep(0.35, 0.95, vLife));
           gl_FragColor = vec4(col, a * smoothstep(1.0, 0.7, vLife));
         }`,
     });
@@ -350,16 +351,44 @@ class Scorch {
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
-      uniforms: { uT: { value: 0 }, uSeed: { value: 0 }, uGlow: { value: new THREE.Color(1.5, 0.55, 0.12) } },
+      uniforms: { uT: { value: 0 }, uSeed: { value: 0 }, uGlow: { value: new THREE.Color(1.5, 0.55, 0.12) }, uShape: { value: 0 }, uLong: { value: 1 } },
       vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
       fragmentShader: /* glsl */ `
-        uniform float uT, uSeed; uniform vec3 uGlow; varying vec2 vUv;
+        uniform float uT, uSeed, uShape, uLong; uniform vec3 uGlow; varying vec2 vUv;
         float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), f.x), mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), f.x), f.y); }
         void main() {
           vec2 p = (vUv - 0.5) * 2.0;
+          float hot = pow(1.0 - min(1.0, uT / 0.42), 2.0);
+          float gone = smoothstep(1.0, 0.72, uT);
+          if (uShape > 1.5) {
+            // A furrow: a long burn that thins to a point at both ends, a hot seam down its middle.
+            float along = abs(p.x);
+            float wide = (0.62 + (n2(vec2(p.x * uLong * 0.9, uSeed)) - 0.5) * 0.5) * smoothstep(1.0, 0.72, along);
+            float burnt = smoothstep(wide, wide - 0.16, abs(p.y));
+            float seam = smoothstep(0.2, 0.05, abs(p.y + (n2(vec2(p.x * uLong * 1.7, uSeed + 9.0)) - 0.5) * 0.3)) * smoothstep(1.0, 0.6, along);
+            vec3 col = mix(vec3(0.1, 0.085, 0.075), uGlow, seam * hot);
+            float al = max(burnt * 0.8, seam * hot) * gone;
+            if (al < 0.01) discard;
+            gl_FragColor = vec4(col, al);
+            return;
+          }
           float r = length(p);
+          if (uShape > 0.5) {
+            // A gouge wound into the ground: bare soil in spiral arms, bright while fresh.
+            float a = atan(p.y, p.x);
+            float arm = fract((a / 6.2832) * 3.0 + r * 2.4 + uSeed);
+            float groove = smoothstep(0.5, 0.36, abs(arm - 0.5)) * smoothstep(0.92, 0.7, r) * smoothstep(0.05, 0.16, r);
+            float pit = smoothstep(0.2, 0.1, r);
+            float line = smoothstep(0.1, 0.03, abs(abs(arm - 0.5) - 0.42)) * smoothstep(0.92, 0.7, r);
+            vec3 col = mix(vec3(0.3, 0.23, 0.15), vec3(0.19, 0.14, 0.1), max(pit, line));
+            col = mix(col, uGlow, line * hot * 0.9);
+            float al = max(max(groove, pit) * 0.78, line * hot) * gone;
+            if (al < 0.01) discard;
+            gl_FragColor = vec4(col, al);
+            return;
+          }
           vec2 d = p / max(r, 0.001);
           // A ragged rim: flat charcoal, darker at the heart.
           float edge = 0.6 + n2(d * 1.7 + uSeed) * 0.3 + n2(d * 5.0 + uSeed * 3.0) * 0.1;
@@ -368,10 +397,9 @@ class Scorch {
           // Cracks run through it and glow while the ground is hot.
           float cell = abs(n2(p * 4.6 + uSeed) - 0.5);
           float crack = smoothstep(0.04, 0.014, cell) * smoothstep(edge, edge * 0.35, r);
-          float hot = pow(1.0 - min(1.0, uT / 0.42), 2.0);
           vec3 col = mix(vec3(0.1, 0.085, 0.075), vec3(0.045, 0.04, 0.04), heart);
           col = mix(col, uGlow, crack * hot);
-          float al = max(burnt * 0.8, crack * hot) * smoothstep(1.0, 0.72, uT);
+          float al = max(burnt * 0.8, crack * hot) * gone;
           if (al < 0.01) discard;
           gl_FragColor = vec4(col, al);
         }`,
@@ -383,11 +411,16 @@ class Scorch {
     this.mesh.userData.noAO = true;
   }
 
-  start(ctx: SpellContext, at: THREE.Vector3, radius: number, life: number, glow: THREE.Color) {
+  /**
+   * `shape`: 0 a round burn, 1 a spiral gouge, 2 a furrow `half` metres each way along
+   * (`dx`, `dz`) and `radius` metres to each side.
+   */
+  start(ctx: SpellContext, at: THREE.Vector3, radius: number, life: number, glow: THREE.Color, shape = 0, dx = 1, dz = 0, half = radius) {
     const n = GRID + 1;
     for (let j = 0; j < n; j++) {
       for (let i = 0; i < n; i++) {
-        const x = at.x + (i / GRID - 0.5) * 2 * radius, z = at.z + (j / GRID - 0.5) * 2 * radius;
+        const u = (i / GRID - 0.5) * 2 * half, v = (j / GRID - 0.5) * 2 * radius;
+        const x = at.x + dx * u - dz * v, z = at.z + dz * u + dx * v;
         const o = (j * n + i) * 3;
         this.pos[o] = x;
         this.pos[o + 1] = ctx.groundHeight(x, z) + 0.05;
@@ -400,6 +433,8 @@ class Scorch {
     this.mat.uniforms.uT.value = 0;
     this.mat.uniforms.uSeed.value = Math.random() * 40;
     (this.mat.uniforms.uGlow.value as THREE.Color).copy(glow);
+    this.mat.uniforms.uShape.value = shape;
+    this.mat.uniforms.uLong.value = half / Math.max(0.1, radius);
     this.mesh.visible = true;
   }
 
@@ -418,6 +453,7 @@ export const FIRE = new THREE.Color(1.5, 0.7, 0.22);
 export const ARCANE = new THREE.Color(0.9, 0.52, 1.65);
 const DUST = new THREE.Color('#b3a48a');
 const tmp = new THREE.Vector3();
+const tmpV = new THREE.Vector3();
 const tmpC = new THREE.Color();
 
 class Aftermath {
@@ -511,13 +547,42 @@ class Aftermath {
     }
   }
 
-  /** A scorch of `radius` metres that stays `seconds`; its cracks glow in `glow` at first. */
-  scorch(ctx: SpellContext, at: THREE.Vector3, radius: number, seconds: number, glow: THREE.Color = FIRE) {
+  /**
+   * A scorch of `radius` metres that stays `seconds`; its cracks glow in `glow` at first.
+   * `spiral` makes it a gouge wound into the soil instead (the Rasengan's mark).
+   */
+  scorch(ctx: SpellContext, at: THREE.Vector3, radius: number, seconds: number, glow: THREE.Color = FIRE, spiral = false) {
     this.init(ctx);
     this.tier(ctx);
     if (at.y - ctx.groundHeight(at.x, at.z) > 2.5) return;
     const slot = this.scorchSlots.acquire(seconds);
-    if (slot) this.scorches[slot.index].start(ctx, at, radius, seconds, glow);
+    if (slot) this.scorches[slot.index].start(ctx, at, radius, seconds, glow, spiral ? 1 : 0);
+  }
+
+  /** A burnt furrow along the ground from `a` to `b`, `width` metres across: a beam's or a blade's line. */
+  furrow(ctx: SpellContext, a: THREE.Vector3, b: THREE.Vector3, width: number, seconds: number, glow: THREE.Color = FIRE) {
+    this.init(ctx);
+    this.tier(ctx);
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.5) return;
+    const slot = this.scorchSlots.acquire(seconds);
+    if (slot) this.scorches[slot.index].start(ctx, tmp.set((a.x + b.x) / 2, 0, (a.z + b.z) / 2), width / 2, seconds, glow, 2, dx / len, dz / len, len / 2);
+  }
+
+  /**
+   * A handful of streaks thrown one way: sparks off a blade, air torn off a fast orb.
+   * `vel` is the mean velocity, `scatter` (m/s) how far each strays from it.
+   */
+  spray(ctx: SpellContext, at: THREE.Vector3, vel: THREE.Vector3, scatter: number, count: number, color: THREE.Color = FIRE, life = 0.4, size = 0.06, gravity = 6) {
+    this.init(ctx);
+    this.tier(ctx);
+    // Rounded by chance, so a single streak a frame still thins out on Low.
+    const n = Math.floor(count * this.share + Math.random());
+    for (let i = 0; i < n; i++) {
+      this.motes!.spawn(this.time, at.x, at.y, at.z, vel.x + (Math.random() - 0.5) * 2 * scatter, vel.y + (Math.random() - 0.5) * 2 * scatter, vel.z + (Math.random() - 0.5) * 2 * scatter,
+        Math.random() * 0.04, life * (0.6 + Math.random() * 0.8), size * (0.7 + Math.random() * 0.6), color, 0.9 + Math.random() * 0.4, 1, gravity, 0);
+    }
   }
 
   update(ctx: SpellContext, dt: number) {
@@ -549,7 +614,6 @@ class Aftermath {
     this.scorchSlots.clear();
   }
 }
-const tmpV = new THREE.Vector3();
 
 /** The one shared kit. Spells call it; `updateBlasts` and `clearBlasts` run it. */
 export const aftermath = new Aftermath();
