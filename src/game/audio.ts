@@ -703,6 +703,7 @@ export class Sfx {
     this.pushLands = 0;
     this.fear = 0;
     this.darkUntil = 0;
+    this.darkLoops.clear();
     this.giantAt = -99;
     if (!this.ctx || !this.duck || !this.muffle) return;
     const t = this.ctx.currentTime;
@@ -1110,7 +1111,7 @@ export class Sfx {
     const now = performance.now() / 1000;
     if (now - (this.lastPlayed.get('uiHover') ?? -9) < 0.05) return;
     this.lastPlayed.set('uiHover', now);
-    this.blip('sine', 2100, 1750, 0.04, 0.02);
+    this.blip('sine', 2100, 1750, 0.04, 0.035);
   }
 
   /** A button is pressed. */
@@ -1122,8 +1123,8 @@ export class Sfx {
   /** A spell landed on the giant: a dry tick. A kill is lower, with two notes falling after it. */
   hitConfirm(lethal = false) {
     if (!lethal) {
-      if (!this.throttled('hitConfirm', 0.08, 'hit_3', { ui: true, gain: 0.15, rate: 1.9, highpass: 700, rateVar: 0.06 })) return;
-      this.blip('sine', 1500, 1150, 0.05, 0.035);
+      if (!this.throttled('hitConfirm', 0.08, 'hit_3', { ui: true, gain: 0.22, rate: 1.9, highpass: 700, rateVar: 0.06 })) return;
+      this.blip('sine', 1500, 1150, 0.05, 0.05);
       return;
     }
     this.play('hit_1', { ui: true, gain: 0.3, rate: 1.1, rateVar: 0.03 });
@@ -1135,9 +1136,9 @@ export class Sfx {
 
   /** A spell that was resting can be cast again: two soft notes going up. */
   cooldownReady() {
-    this.play('rune_chime_2', { ui: true, gain: 0.06, rate: 1.5, rateVar: 0 });
-    this.blip('sine', 784, 784, 0.08, 0.032);
-    this.blip('sine', 1174.7, 1174.7, 0.14, 0.032, 0.065);
+    this.play('rune_chime_2', { ui: true, gain: 0.09, rate: 1.5, rateVar: 0 });
+    this.blip('sine', 784, 784, 0.08, 0.05);
+    this.blip('sine', 1174.7, 1174.7, 0.14, 0.05, 0.065);
   }
 
   /** Puts out the plain charge hum that is playing, if any (see chargeLoop). */
@@ -1160,7 +1161,7 @@ export class Sfx {
     const hum = this.loop('magic_charge', { gain: 0.5, reverb: 0.3 });
     if (!hum.alive) return hum;
     // Pairs of sines a few hertz apart, so that it beats.
-    const shimmer = this.drone([['sine', 880, 0.5], ['sine', 886, 0.5], ['sine', 1320, 0.32], ['sine', 1327, 0.32], ['triangle', 2640, 0.08]], 7000, 0.028);
+    const shimmer = this.drone([['sine', 880, 0.5], ['sine', 886, 0.5], ['sine', 1320, 0.32], ['sine', 1327, 0.32], ['triangle', 2640, 0.08]], 7000, 0.04);
     shimmer.setGain(shimmerMix(0).gain, 0.05);
     let full = false, hushed = false;
     // A spell with a charge sound of its own (Almighty Push) puts this one out.
@@ -1933,18 +1934,18 @@ export class Sfx {
       this.play('debris_rattle', { ...base, gain: 0.6 * gain, rate: (1.1 + Math.random() * 0.5) * rate, rateVar: 0, offset: 0.3 + Math.random() * 2.2, highpass: 900, shape: short(0.05, 0.17) });
     } else if (on === 'stone') {
       // A sole on stone: the knock of a stone hit, small and high, and a little of the shoe.
-      this.play('rock_hit', { ...base, gain: 0.17 * gain, rate: (1.5 + Math.random() * 0.5) * rate, rateVar: 0, highpass: 250, reverb: 0.14, shape: short(0.05, 0.2) });
-      this.play('step_grass', { ...base, gain: 0.12 * gain, rate: 1.15 * rate, lowpass: 2500 });
+      this.play('rock_hit', { ...base, gain: 0.5 * gain, rate: (1.5 + Math.random() * 0.5) * rate, rateVar: 0, highpass: 250, reverb: 0.14, shape: short(0.05, 0.2) });
+      this.play('step_grass', { ...base, gain: 0.16 * gain, rate: 1.15 * rate, lowpass: 2500 });
     } else if (on === 'wood') {
       // Planks: a hollow knock, and now and then one creaks.
-      this.play('hit_3', { ...base, gain: 0.1 * gain, rate: 1.5 * rate, rateVar: 0.1, lowpass: 1100, shape: short(0.05, 0.16) });
-      this.tone('sine', (150 + Math.random() * 30) * rate, 90, 0.09, 0.05 * gain);
+      this.play('hit_3', { ...base, gain: 0.28 * gain, rate: 1.5 * rate, rateVar: 0.1, lowpass: 1100, shape: short(0.05, 0.16) });
+      this.tone('sine', (150 + Math.random() * 30) * rate, 90, 0.09, 0.11 * gain);
       if (Math.random() < 0.2) this.play('wood_creak', { ...base, gain: 0.07 * gain, rate: 1.2 + Math.random() * 0.3, reverb: 0.1 });
     } else {
       // Shallow water: the foot under it, and what it throws up (a moment of the creek).
-      this.play('step_grass', { ...base, gain: 0.3 * gain, rate: 0.7 * rate, lowpass: 900, reverb: 0.1 });
-      this.play('amb_water_loop', { ...base, gain: 0.8 * gain, rate: 1.2 + Math.random() * 0.4, rateVar: 0, offset: Math.random() * 10, highpass: 500, reverb: 0.12, shape: [[0, 1], [0.08, 0.7], [0.4, 0.001]] });
-      this.noise(0.18, 'bandpass', 1100, 3200, 0.04 * gain, 0.8, 0.008, 0, false);
+      this.play('step_grass', { ...base, gain: 0.24 * gain, rate: 0.7 * rate, lowpass: 900, reverb: 0.1 });
+      this.play('amb_water_loop', { ...base, gain: 0.4 * gain, rate: 1.2 + Math.random() * 0.4, rateVar: 0, offset: Math.random() * 10, highpass: 500, reverb: 0.12, shape: [[0, 1], [0.08, 0.7], [0.4, 0.001]] });
+      this.noise(0.18, 'bandpass', 1100, 3200, 0.03 * gain, 0.8, 0.008, 0, false);
     }
   }
 

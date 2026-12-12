@@ -4,10 +4,12 @@
 // headless run: the numbers say that sound comes out, how loud, for how long and in which
 // part of the spectrum, not whether it is good.
 //
-// Usage: node scripts/sound.mjs <url> --out <dir> [--only fireball,push,steps] [--no-sonniss] [--giant]
+// Usage: node scripts/sound.mjs <url> --out <dir> [--only fireball,push,steps] [--no-sonniss] [--giant] [--names]
 //   --only        spell ids and direct-event names (see SPELLS and DIRECT below)
 //   --giant       leaves the giant in the valley. Without it there is none, so its
 //                 footfalls and the rumble of its coming are not in the numbers
+//   --names       also prints which recordings each take started (loops marked with ~), to
+//                 find out what a sound is made of or what leaked into it
 //   --no-sonniss  the game is served without the Sonniss recordings (sonniss.json answers
 //                 404), to hear and measure the plainer mix a fresh checkout plays
 //
@@ -28,6 +30,7 @@ const outDir = opt('--out', 'e2e-out/sound');
 const only = opt('--only', '').split(',').filter(Boolean);
 const noSonniss = args.includes('--no-sonniss');
 const giant = args.includes('--giant');
+const showNames = args.includes('--names');
 mkdirSync(outDir, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const wanted = ([id]) => !only.length || only.includes(id);
@@ -94,20 +97,22 @@ await page.evaluate(() => {
   const sfx = window.__wristcast.game.sfx;
   const start = sfx.start.bind(sfx);
   window.__accentStarts = {};
+  // Every recording a take starts, by name (for --names); loops are marked with ~.
+  const count = (name) => {
+    const rec = window.__rec;
+    if (rec) rec.names[name] = (rec.names[name] ?? 0) + 1;
+    if (name.startsWith('accent_')) window.__accentStarts[name] = (window.__accentStarts[name] ?? 0) + 1;
+  };
   const loop = sfx.loop.bind(sfx);
   sfx.loop = (name, options) => {
     const handle = loop(name, options);
-    if (handle.alive && name.startsWith('accent_')) {
-      window.__accentStarts[name] = (window.__accentStarts[name] ?? 0) + 1;
-    }
+    if (handle.alive) count(name.startsWith('accent_') ? name : '~' + name);
     return handle;
   };
   sfx.start = (name, options) => {
     const before = sfx.played;
     const ok = start(name, options);
-    if (name.startsWith('accent_') && sfx.played > before) {
-      window.__accentStarts[name] = (window.__accentStarts[name] ?? 0) + 1;
-    }
+    if (sfx.played > before) count(name);
     return ok;
   };
 });
@@ -125,19 +130,20 @@ const startRecording = () => page.evaluate(() => {
   const rec = new MediaRecorder(dest.stream, { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 256000 });
   const chunks = [];
   rec.ondataavailable = (e) => chunks.push(e.data);
-  window.__rec = { rec, chunks, dest, tap, sfx, t0: sfx.ctx.currentTime, marks: {} };
+  window.__rec = { rec, chunks, dest, tap, sfx, t0: sfx.ctx.currentTime, marks: {}, names: {} };
   rec.start();
   window.__wristcast.audioPeak();
 });
 
 const stopRecording = () => page.evaluate(async () => {
-  const { rec, chunks, dest, tap, marks } = window.__rec;
+  const { rec, chunks, dest, tap, marks, names } = window.__rec;
   await new Promise((r) => { rec.onstop = r; rec.stop(); });
   tap.disconnect(dest);
+  window.__rec = null;
   const buf = new Uint8Array(await new Blob(chunks).arrayBuffer());
   let s = '';
   for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-  return { b64: btoa(s), marks, meter: window.__wristcast.audioPeak() };
+  return { b64: btoa(s), marks, names, meter: window.__wristcast.audioPeak() };
 });
 
 const ffmpeg = (...a) => spawnSync('ffmpeg', ['-hide_banner', '-nostats', ...a], { encoding: 'utf8' }).stderr;
@@ -168,13 +174,24 @@ function measure(id, b64) {
 }
 
 const n = (v, w = 5) => (Number.isFinite(v) ? v.toFixed(1) : '-').padStart(w);
+/** The recordings a take started, most used first. */
+const listed = (id, started) => showNames && console.log(`     ${id}: ${Object.entries(started).sort((a, b) => b[1] - a[1]).map(([name, k]) => (k > 1 ? `${name} x${k}` : name)).join(', ')}`);
+
 function report(ok, id, played, accents, starts, m, meter) {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${id.padEnd(12)} ${String(played).padStart(3)} started  I ${n(m.lufs)}  M ${n(m.momentary)}  S ${n(m.short)} LUFS  range ${n(m.lra, 4)}  peak ${n(m.peak)} dBFS  meter ${meter.toFixed(2)}  low ${n(m.low)} mid ${n(m.mid)} high ${n(m.high)} air ${n(m.air)}  ${accents.map((name, i) => name + '=' + starts[i]).join(' ')}`);
 }
 
-/** R puts the valley back; the giant is sent away again unless it was asked for. */
+// Where the player stands at the start. R puts the valley back but leaves the player where
+// the last spell left them (a dash, a whirlwind), and a cast from another place is another sound.
+const home = await page.evaluate(() => {
+  const p = window.__wristcast.game.player;
+  return { x: p.pos.x, z: p.pos.z, yaw: p.view.yaw };
+});
+
+/** R puts the valley back and the player goes home; the giant is sent away again unless it was asked for. */
 async function freshValley() {
   await page.keyboard.press('KeyR');
+  await page.evaluate((h) => window.__wristcast.teleport(h.x, h.z, h.yaw), home);
   if (!giant) await page.evaluate(() => window.__wristcast.clearMonsters());
   await sleep(1500);
 }
@@ -218,7 +235,7 @@ for (const [id, holdMs, seconds, dist, ...accents] of SPELLS) {
     await page.mouse.up();
   } else await page.mouse.click(640, 360);
   await sleep(seconds * 1000);
-  const { b64, meter } = await stopRecording();
+  const { b64, meter, names: started } = await stopRecording();
   const played = (await page.evaluate(() => window.__wristcast.state().audio)).played - played0;
   const m = measure(id, b64);
   const after = await accentCounts(accents);
@@ -226,6 +243,7 @@ for (const [id, holdMs, seconds, dist, ...accents] of SPELLS) {
   const ok = starts.every((c) => c > 0) && played > 0 && m.lufs > -45 && m.peak <= 0 && meter <= 1;
   if (!ok) failed = true;
   report(ok, id, played, accents, starts, m, meter);
+  listed(id, started);
 }
 
 /** Wind, birds and water off (or back on): a footstep is measured by itself, not with the meadow over it. */
@@ -235,6 +253,8 @@ const bed = (on) => page.evaluate((level) => {
 }, on ? 1 : 0);
 
 for (const [id, seconds, code, ...accents] of DIRECT) {
+  // A spell with a sound of its own while it is only selected (Storm Edge crackles) must not sit under these takes.
+  await page.evaluate(() => window.__wristcast.game.setSpell('fireball'));
   await freshValley();
   if (ALONE.has(id)) await bed(false);
   const before = await accentCounts(accents);
@@ -252,7 +272,7 @@ for (const [id, seconds, code, ...accents] of DIRECT) {
   }, code);
   await sleep(seconds * 1000);
   await run;
-  const { b64, marks, meter } = await stopRecording();
+  const { b64, marks, meter, names: started } = await stopRecording();
   if (ALONE.has(id)) await bed(true);
   const played = (await page.evaluate(() => window.__wristcast.state().audio)).played - played0;
   const m = measure(id, b64);
@@ -261,6 +281,7 @@ for (const [id, seconds, code, ...accents] of DIRECT) {
   const ok = starts.every((c) => c > 0) && played > 0 && m.lufs > -60 && m.peak <= 0 && meter <= 1;
   if (!ok) failed = true;
   report(ok, id, played, accents, starts, m, meter);
+  listed(id, started);
   if (marks.release !== undefined) {
     // The silence before the blow is made by the engine, not by a file: look for it in the take.
     const from = Math.max(0, marks.release - 1);
