@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { makeFireballMesh } from '../effects';
 import { spellRibbons } from './ribbons';
 import { blast, clearBlasts, warmBlast } from './explosion';
+import { aftermath, FIRE } from './aftermath';
 import type { Aim, Spell, SpellContext } from './types';
 import type { LoopHandle } from '../audio';
 
@@ -24,6 +25,7 @@ const FORWARD = new THREE.Vector3(0, 0, 1);
 const side = new THREE.Vector3();
 const up = new THREE.Vector3();
 const puff = new THREE.Vector3();
+const streak = new THREE.Vector3();
 
 function makeComet() {
   const mesh = makeFireballMesh();
@@ -124,12 +126,19 @@ export class Fireball implements Spell {
       f.trail += len;
       while (f.trail >= 1) {
         f.trail -= 1;
-        const turn = (f.traveled - f.trail) * 1.7;
+        const flown = f.traveled - f.trail;
+        // Not in the caster's face: the first metres of flight leave streaks only. After
+        // that the puffs are small and stay fire for most of their short life, so the tail
+        // reads as flame and not as a row of smoke balls.
+        if (flown < 4) continue;
+        const turn = flown * 1.7;
         side.set(-dir.z, 0, dir.x).normalize();
         up.crossVectors(side, dir);
         puff.copy(gp).addScaledVector(dir, -f.trail - 0.5).addScaledVector(side, Math.cos(turn) * 0.42).addScaledVector(up, Math.sin(turn) * 0.42);
-        ctx.vol.emit({ pos: puff, spread: 0.08, vel: back, speed: 0.3, size: 0.36, grow: 0.7, life: 1.0, heat: 1.45, cool: 2.4, drag: 1.2, buoyancy: 1.2, fadeAt: 0.35, color: '#665e58' });
+        ctx.vol.emit({ pos: puff, spread: 0.06, vel: back, speed: 0.3, size: 0.3, grow: 0.45, life: 0.7, heat: 1.05, cool: 1.3, drag: 1.2, buoyancy: 1.0, fadeAt: 0.3, color: '#7a6a5c' });
       }
+      // Hot streaks torn off the ball and left behind it: the drawn part of the tail.
+      aftermath.spray(ctx, gp, streak.copy(dir).multiplyScalar(-7), 1.6, 3, FIRE, 0.32, 0.075, 1.5);
       sparks.emit({ count: 2, pos: gp, spread: 0.3, color: '#ffcf6b', color2: '#ff6a1a', intensity: 3.5, size: 0.08, life: 0.7, speed: 1.2, gravity: 2, vel: back });
       ctx.light(gp, '#ff9a45', 14, 22);
       if (at || f.traveled > 220 || f.age > 7) {
