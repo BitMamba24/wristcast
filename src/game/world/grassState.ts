@@ -62,6 +62,17 @@ export class GrassState {
     });
   }
 
+  /** Strips the grass to bare earth: fully gone, but cold, so nothing catches fire. */
+  scour(x: number, z: number, radius: number) {
+    const d = this.data;
+    this.stamp(x, z, radius, (i, k) => {
+      const v = Math.round(255 * k);
+      if (v > d[i + BURNT]) d[i + BURNT] = v;
+      d[i + FROZEN] = Math.round(d[i + FROZEN] * (1 - k));
+      d[i + LUSH] = Math.round(d[i + LUSH] * (1 - k));
+    });
+  }
+
   /** Regrows the grass in a circle; the green spreads outward from the centre over ~1.5 s. */
   grow(x: number, z: number, radius: number) {
     this.fronts.push({ x, z, radius, age: 0 });

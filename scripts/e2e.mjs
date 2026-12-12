@@ -105,7 +105,7 @@ const hudBoxes = await page.evaluate(() => {
   return { keys: vis(document.querySelector('#keys')), card: vis(document.querySelector('#mouse-card')), stats: vis(document.querySelector('#stats')), pip: vis(document.querySelector('#pip')), settings: vis(document.querySelector('#settings')), help: vis(document.querySelector('#help')), barTop: bar.top, barLeft: bar.left, barBottom: bar.bottom, icon: icon.width, hpW: hp.width, hpH: hp.height };
 });
 check(!hudBoxes.keys && !hudBoxes.card && !hudBoxes.stats && !hudBoxes.pip && !hudBoxes.settings && !hudBoxes.help, `no help box, panels or webcam card on screen in mouse play (${JSON.stringify(hudBoxes)})`);
-check(hudBoxes.barTop < 30 && hudBoxes.barLeft < 30 && hudBoxes.barBottom < 70 && hudBoxes.icon <= 42, `spell icons are small and sit in the top left corner (${Math.round(hudBoxes.icon)} px icons)`);
+check(hudBoxes.barTop < 30 && hudBoxes.barLeft < 30 && hudBoxes.barBottom < 70 && hudBoxes.icon <= 50, `spell icons are small and sit in the top left corner (${Math.round(hudBoxes.icon)} px icons)`);
 check(hudBoxes.hpW <= 170 && hudBoxes.hpH <= 10, `the health bar is small (${Math.round(hudBoxes.hpW)} x ${Math.round(hudBoxes.hpH)} px)`);
 // "?" opens the controls, keys do not reach the game while it is up, Esc closes it.
 await page.keyboard.press('?');

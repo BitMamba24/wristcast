@@ -123,7 +123,7 @@ class GroundMarker {
   }
 }
 
-const STAT_KEYS = ['explosions', 'fireballs', 'casts', 'meteors', 'singularities', 'tornadoes', 'vortexes', 'storms', 'sunlances', 'stars', 'skyrends', 'eclipses', 'sunsTaken', 'sunsThrown', 'sunbursts', 'consumed', 'kills', 'kills_golem', 'damageDealt', 'damageTaken', 'treesFelled', 'trampled', 'hitStops', 'impactFrames'];
+const STAT_KEYS = ['explosions', 'fireballs', 'casts', 'meteors', 'singularities', 'tornadoes', 'vortexes', 'storms', 'sunlances', 'stars', 'skyrends', 'eclipses', 'sunsTaken', 'sunsThrown', 'sunbursts', 'consumed', 'kills', 'kills_golem', 'damageDealt', 'damageTaken', 'treesFelled', 'trampled', 'hitStops', 'impactFrames', 'pushes', 'pushBlocks', 'pushTrees'];
 
 export class Game implements SpellContext {
   readonly renderer: THREE.WebGLRenderer;
@@ -167,6 +167,7 @@ export class Game implements SpellContext {
       // Fresh, strong burns catch fire; the flames follow the heat in the grass map.
       if ((amount ?? 1) > 0.5 && r >= 1.2) this.fires.note(x, z, r);
     },
+    scour: (x: number, z: number, r: number) => this.env.grassState.scour(x, z, r),
   };
   /** Counters for the HUD and the tests. */
   stats: Record<string, number> = Object.fromEntries(STAT_KEYS.map((k) => [k, 0]));
@@ -860,7 +861,7 @@ export class Game implements SpellContext {
     const look = this.impactFrame.step(dt);
     this.post.setImpact(look.amount, look.inverted);
     // Speed lines: while a charge builds, and through a dash (the widened view).
-    const wantLines = Math.max(this.fovPunch, this.charging ? Math.pow(this.charge, 1.6) * 0.75 : 0);
+    const wantLines = Math.max(this.fovPunch, this.charging && this.spell !== 'push' ? Math.pow(this.charge, 1.6) * 0.75 : 0);
     this.speedLines += (wantLines - this.speedLines) * Math.min(1, dt * (wantLines > this.speedLines ? 10 : 5));
     this.post.setSpeed(this.speedLines);
     const tRender = performance.now();
@@ -1068,7 +1069,8 @@ export class Game implements SpellContext {
     this.charging = source;
     this.charge = 0;
     this.chargeSound?.stop(0.1);
-    this.chargeSound = this.spell === 'eclipse' ? null : this.sfx.chargeLoop();
+    // Eclipse Gate and Almighty Push bring their own sound for the gather; Push wants quiet.
+    this.chargeSound = this.spell === 'eclipse' || this.spell === 'push' ? null : this.sfx.chargeLoop();
   }
 
   private stopCharge() {
@@ -1389,8 +1391,9 @@ export class Game implements SpellContext {
       return;
     }
     this.castInCharge = true;
+    // A spell that refuses the cast (too little charge, still resting) is not counted and gets no recoil.
+    if (this.current.cast?.(this, aim, power) === false) return;
     if (bareHands(this.spell)) this.castAge = 0;
-    this.current.cast?.(this, aim, power);
     const direction = stroke ? new THREE.Vector2((stroke.end.x - stroke.start.x) * this.camera.aspect, stroke.end.y - stroke.start.y).normalize() : undefined;
     this.afterCast(0.6 + power * 0.6, direction);
   }

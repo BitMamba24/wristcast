@@ -166,7 +166,7 @@ function controlsHtml() {
     .join('');
   return `<dl>
     <dt>Turn</dt><dd><b>Mouse or ←/→ to turn</b>. A and D turn too. Click the scene to take the mouse, or hold the button and drag. Esc frees it.</dd>
-    <dt>Walk</dt><dd>W and S, or ↑ and ↓, walk forward and back, so W with D walks while turning right. Q and E step sideways. Shift sprints, Space jumps.</dd>
+    <dt>Walk</dt><dd>W and S, or ↑ and ↓, walk forward and back, so W with D walks while turning right. Q and E step sideways. Hold Shift to sprint, tap it to dash. Space jumps, and again in the air for a second jump.</dd>
     <dt>Spells</dt><dd>${SPELL_KEYS.slice(0, -1).join(' ')} and ${SPELL_KEYS[SPELL_KEYS.length - 1]} pick a spell, or click its medallion.</dd>
     <dt>Other keys</dt><dd>R puts the valley back as it was. M turns the sound off and on. H hides the webcam picture. ? opens this page.</dd>
     <dt>Webcam</dt><dd>Hold your hand up, palm to the screen, and move it to aim. A hand near the edge of the picture turns the view that way, and that edge lights up. Hold a gesture for half a second to pick its spell.</dd>
@@ -209,6 +209,11 @@ settingsBtn.addEventListener('click', () => {
   hudAct('toggleSettings');
   settingsBtn.blur();
 });
+// Head bob, lean and speed lines off: follows the browser's setting until the player chooses.
+const motionBox = $<HTMLInputElement>('#reduced-motion');
+motionBox.checked = game.reducedMotion;
+motionBox.addEventListener('change', () => game.setReducedMotion(motionBox.checked));
+
 previewBtn.addEventListener('click', () => {
   hudAct('togglePreview');
   previewBtn.blur();
@@ -593,6 +598,7 @@ window.__wristcast = {
     ...game.stats,
     player: {
       x: round(game.player.pos.x), y: round(game.player.pos.y), z: round(game.player.pos.z), hovering: game.player.hovering,
+      dashReadyIn: round(game.player.dashReadyIn, 100), airJumpsLeft: game.player.airJumpsLeft, dashing: game.player.dashingOwn,
       yaw: round(game.player.view.yaw, 1000), pitch: round(game.player.view.pitch, 1000),
       hp: round(game.player.hp, 10), dead: game.player.dead, kills: game.player.kills, deaths: game.player.deaths,
       walked: round(game.player.walked), grounded: game.player.grounded, turning: round(game.player.turning, 1000),

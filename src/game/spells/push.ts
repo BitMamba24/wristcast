@@ -575,8 +575,10 @@ export class AlmightyPush implements Spell {
       const off = ringR * 0.37;
       for (let i = 0; i < count; i++) {
         const a = off + (i / count) * Math.PI * 2;
-        // Half strength: flattened and darkened, no flames (a full burn would set the valley alight).
-        ctx.grass.burn(c.x + Math.cos(a) * ringR, c.z + Math.sin(a) * ringR, STAMP_R, 0.5);
+        // Bare earth with no heat (a full burn would set the valley alight); half a burn where there is no scour.
+        const gx = c.x + Math.cos(a) * ringR, gz = c.z + Math.sin(a) * ringR;
+        if (ctx.grass.scour) ctx.grass.scour(gx, gz, STAMP_R);
+        else ctx.grass.burn(gx, gz, STAMP_R, 0.5);
       }
     }
   }
