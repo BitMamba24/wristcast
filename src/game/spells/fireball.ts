@@ -21,6 +21,9 @@ const SPEED = 42;
 const POOL = 6;
 
 const FORWARD = new THREE.Vector3(0, 0, 1);
+const side = new THREE.Vector3();
+const up = new THREE.Vector3();
+const puff = new THREE.Vector3();
 
 function makeComet() {
   const mesh = makeFireballMesh();
@@ -115,11 +118,17 @@ export class Fireball implements Spell {
       const gp = f.body.mesh.position;
       if (!at && gp.y < ctx.groundHeight(gp.x, gp.z) + 0.2) at = gp.clone();
       const back = f.vel.clone().multiplyScalar(-0.05);
-      // A solid tail: one puff of fire per metre flown, cooling to a line of smoke.
+      // A solid tail, one puff of fire per metre flown, cooling to a line of smoke. The puffs
+      // wind round the line of flight instead of sitting on it: the caster looks straight up
+      // the tail, and a tail on the line hides the white-hot core behind a blob of orange.
       f.trail += len;
       while (f.trail >= 1) {
         f.trail -= 1;
-        ctx.vol.emit({ pos: gp.clone().addScaledVector(dir, -f.trail), spread: 0.25, vel: back, speed: 0.5, size: 0.55, grow: 0.9, life: 1.1, heat: 1.45, cool: 2.4, drag: 1.2, buoyancy: 1.2, fadeAt: 0.35, color: '#665e58' });
+        const turn = (f.traveled - f.trail) * 1.7;
+        side.set(-dir.z, 0, dir.x).normalize();
+        up.crossVectors(side, dir);
+        puff.copy(gp).addScaledVector(dir, -f.trail - 0.5).addScaledVector(side, Math.cos(turn) * 0.42).addScaledVector(up, Math.sin(turn) * 0.42);
+        ctx.vol.emit({ pos: puff, spread: 0.08, vel: back, speed: 0.3, size: 0.36, grow: 0.7, life: 1.0, heat: 1.45, cool: 2.4, drag: 1.2, buoyancy: 1.2, fadeAt: 0.35, color: '#665e58' });
       }
       sparks.emit({ count: 2, pos: gp, spread: 0.3, color: '#ffcf6b', color2: '#ff6a1a', intensity: 3.5, size: 0.08, life: 0.7, speed: 1.2, gravity: 2, vel: back });
       ctx.light(gp, '#ff9a45', 14, 22);
