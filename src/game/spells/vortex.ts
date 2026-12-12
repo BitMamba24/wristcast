@@ -403,6 +403,8 @@ export class VortexOrb implements Spell {
     aftermath.ring(ctx, at, R * 1.6, WIND, 0.45);
     // What it leaves: the ground wound open in a spiral, and the air still turning over it.
     aftermath.scorch(ctx, at, R * 0.62, 12, WIND, true);
+    // The grass over it is torn short (a half burn chars nothing and starts no fire), so the gouge shows.
+    ctx.grass.burn(at.x, at.z, R * 0.55, 0.5);
     aftermath.dust(ctx, at, R * 0.8);
     let w = this.whirls[0];
     for (const x of this.whirls) if (x.t > w.t) w = x;
