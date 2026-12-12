@@ -505,25 +505,25 @@ export class Monster implements SpellTarget {
 
   /** Struck rigid: the back arches, the arms are flung wide, the head goes back, and it shakes harder as the light grows. */
   private lockedPose(time: number, g: number) {
-    const p = this.rig.parts;
-    const k = ramp(0, 0.22, this.deathT);
-    const set = (i: number, x: number, y: number, z: number) => {
-      const r = p[BONES[i]].rotation;
-      const L = this.lockPose;
-      r.set(L[i * 3] + (x - L[i * 3]) * k, L[i * 3 + 1] + (y - L[i * 3 + 1]) * k, L[i * 3 + 2] + (z - L[i * 3 + 2]) * k);
-    };
     const L = this.lockPose;
+    const k = ramp(0, 0.22, this.deathT);
     const sh = (0.006 + 0.03 * g) * (0.4 + g);
-    set(0, L[0] - 0.12, L[1], L[2] + Math.sin(time * 61) * sh);
-    set(1, -0.42, L[4], Math.sin(time * 47 + 1) * sh * 1.5);
-    set(2, -0.55, 0, Math.sin(time * 53 + 2) * sh * 2);
-    set(3, 0.65, 0, 0);
-    set(4, -0.5 + Math.sin(time * 39) * sh * 2, 0, -1.0);
-    set(5, -0.5 + Math.sin(time * 41 + 1) * sh * 2, 0, 1.0);
-    set(6, -0.7, 0, 0);
-    set(7, -0.7, 0, 0);
+    this.lockBone(0, k, L[0] - 0.12, L[1], L[2] + Math.sin(time * 61) * sh);
+    this.lockBone(1, k, -0.42, L[4], Math.sin(time * 47 + 1) * sh * 1.5);
+    this.lockBone(2, k, -0.55, 0, Math.sin(time * 53 + 2) * sh * 2);
+    this.lockBone(3, k, 0.65, 0, 0);
+    this.lockBone(4, k, -0.5 + Math.sin(time * 39) * sh * 2, 0, -1.0);
+    this.lockBone(5, k, -0.5 + Math.sin(time * 41 + 1) * sh * 2, 0, 1.0);
+    this.lockBone(6, k, -0.7, 0, 0);
+    this.lockBone(7, k, -0.7, 0, 0);
     this.rig.tilt.position.x = Math.sin(time * 71) * sh * 0.5;
     this.rig.tilt.position.z = Math.sin(time * 67 + 2) * sh * 0.5;
+  }
+
+  /** Eases bone `i` from the pose it died in toward (x, y, z) by `k`. */
+  private lockBone(i: number, k: number, x: number, y: number, z: number) {
+    const L = this.lockPose;
+    this.rig.parts[BONES[i]].rotation.set(L[i * 3] + (x - L[i * 3]) * k, L[i * 3 + 1] + (y - L[i * 3 + 1]) * k, L[i * 3 + 2] + (z - L[i * 3 + 2]) * k);
   }
 
   // ---------------------------------------------------------------- every frame

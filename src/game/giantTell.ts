@@ -64,7 +64,7 @@ export class SlamTell {
    * blast; `reach`: how far from the giant the hit counts. `t`: 0..1 through the wind-up.
    */
   update(dt: number, time: number, at: THREE.Vector3 | null, feet: THREE.Vector3, radius: number, reach: number, t: number, color: THREE.Color, height: (x: number, z: number) => number) {
-    this.show += ((at ? 1 : 0) - this.show) * Math.min(1, dt * (at ? 14 : 7));
+    this.show += ((at ? 1 : 0) - this.show) * Math.min(1, dt * (at ? 14 : 12));
     this.mesh.visible = this.show > 0.02;
     const u = this.mat.uniforms;
     u.uFade.value = this.show;
