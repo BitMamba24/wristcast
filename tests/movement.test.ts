@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { airVelocity, DASH, dashCurve, Dasher, gravityFor, groundVelocity, JUMP, Jumper, landImpact, MOVE, SPRINT, strideRate, TapDetector, WALK } from '../src/game/movement';
+import { airVelocity, DASH, dashCurve, Dasher, gravityFor, groundVelocity, JUMP, Jumper, LAND_DUST, LAND_SHAKE, landImpact, MOVE, SPRINT, strideRate, TapDetector, WALK } from '../src/game/movement';
 import { MOVE_CODES, MoveKeys } from '../src/game/moveKeys';
 import { Player, type MoveInput } from '../src/game/player';
 
@@ -469,13 +469,24 @@ describe('stride and landings', () => {
     expect(steps(SPRINT)).toBeLessThan(3.8);
   });
 
-  it('a soft landing barely registers, a full jump is light, a long drop is hard', () => {
+  it('a plain jump barely registers, the second jump is felt, a long drop is hard', () => {
     expect(landImpact(0)).toBe(0);
     expect(landImpact(5)).toBe(0);
-    const jumpLanding = Math.sqrt(2 * JUMP.gravity * JUMP.fall * (JUMP.speed ** 2 / (2 * JUMP.gravity)));
-    expect(landImpact(jumpLanding)).toBeGreaterThan(0.15);
-    expect(landImpact(jumpLanding)).toBeLessThan(0.5);
-    expect(landImpact(20)).toBe(1);
+    const landing = (height: number) => Math.sqrt(2 * JUMP.gravity * JUMP.fall * height);
+    const jump = JUMP.speed ** 2 / (2 * JUMP.gravity);
+    // A plain jump, held or tapped: a touch of dip, no dust, no shake.
+    for (const h of [jump, jump * 0.8]) {
+      expect(landImpact(landing(h))).toBeGreaterThan(0.05);
+      expect(landImpact(landing(h))).toBeLessThan(0.2);
+      expect(landImpact(landing(h))).toBeLessThan(LAND_DUST);
+    }
+    // Both jumps, held: dust, but not yet a shake.
+    const both = jump + JUMP.airSpeed ** 2 / (2 * JUMP.gravity);
+    expect(landImpact(landing(both))).toBeGreaterThan(LAND_DUST);
+    expect(landImpact(landing(both))).toBeLessThan(LAND_SHAKE);
+    // Off a roof 6 m up: the lot.
+    expect(landImpact(landing(6))).toBeGreaterThan(LAND_SHAKE);
+    expect(landImpact(22)).toBe(1);
     expect(landImpact(60)).toBe(1);
   });
 });

@@ -299,8 +299,13 @@ export function strideRate(speed: number) {
 
 /**
  * How hard a landing is, 0..1, from the speed of the fall (m/s): stepping off a kerb is
- * nothing, a full jump is a light landing, a drop from a roof is a hard one.
+ * nothing, a plain jump (about 10 m/s) barely registers, the second jump's landing is
+ * felt, a drop from a roof (20 m/s and more) is a hard one.
  */
 export function landImpact(fallSpeed: number) {
-  return Math.min(1, Math.max(0, (fallSpeed - 6) / 13));
+  return Math.min(1, Math.max(0, (fallSpeed - 8) / 14));
 }
+
+/** Landings at least this hard kick up dust; harder than `LAND_SHAKE` they shake the view too. A plain jump is under both. */
+export const LAND_DUST = 0.25;
+export const LAND_SHAKE = 0.55;
