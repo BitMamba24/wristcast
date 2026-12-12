@@ -205,8 +205,8 @@ export class Sunlance implements Spell {
     }
     // The beam has just ended: where it last touched the ground stays burnt, and smoulders.
     if (!on && this.wasOn && this.marked) {
-      aftermath.furrow(ctx, this.mark, this.last, beamRadius(this.power) * 1.5, 14, FIRE);
-      aftermath.scorch(ctx, this.last, beamRadius(this.power) * 2.1, 14);
+      aftermath.furrow(ctx, this.mark, this.last, beamRadius(this.power) * 1.5, 20, FIRE);
+      aftermath.scorch(ctx, this.last, beamRadius(this.power) * 2.1, 20);
       aftermath.embers(ctx, this.last, beamRadius(this.power) * 2, 18, 3);
       this.marked = false;
     }
@@ -303,7 +303,7 @@ export class Sunlance implements Spell {
         this.mark.copy(this.last);
         this.marked = true;
       } else if (Math.hypot(to.x - this.mark.x, to.z - this.mark.z) > 5) {
-        aftermath.furrow(ctx, this.mark, this.last, R * 1.5, 14, FIRE);
+        aftermath.furrow(ctx, this.mark, this.last, R * 1.5, 20, FIRE);
         aftermath.embers(ctx, this.last, R * 1.5, 8, 2.5);
         this.mark.copy(this.last);
       }

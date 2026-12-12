@@ -287,7 +287,8 @@ export class StormEdge implements Spell {
     ctx.flash.distance = 26;
     this.after = 0.7;
     this.afterAt.copy(at);
-    ctx.impact(at, 0.3, [1, 0.85, 0.45]);
+    // Into a monster it is one heavy blow: enough for the world to hold its breath. Into the ground it is not.
+    ctx.impact(at, t ? 0.46 : 0.3, [1, 0.85, 0.45]);
     ctx.addShake(0.55);
   }
 

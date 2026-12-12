@@ -196,7 +196,7 @@ export function blast(ctx: SpellContext, at: THREE.Vector3, o: BlastOptions = {}
   aftermath.streaks(ctx, at, visual, 10 + visual * 2.2, tint);
   aftermath.embers(ctx, at, visual * 0.9, 14 + visual * 5, 1.2 + visual * 0.25, tint);
   aftermath.dust(ctx, at, visual);
-  if (o.scorch !== false) aftermath.scorch(ctx, at, arcane ? visual * 0.8 : (o.burn ?? radius * 0.8) * 0.95, arcane ? 6 : 9 + visual * 0.8, tint);
+  if (o.scorch !== false) aftermath.scorch(ctx, at, arcane ? visual * 0.8 : (o.burn ?? radius * 0.8) * 0.95, arcane ? 9 : 14 + visual * 1.2, tint);
   // The drawn flash of the hit, and a scatter of star-shaped sparks.
   if (o.star !== false) starburst(ctx, tmpV.set(at.x, at.y + visual * 0.25, at.z), visual * 1.5, arcane ? STAR_ARCANE : STAR_FIRE, 0.13 + visual * 0.006);
   if (o.ball) {

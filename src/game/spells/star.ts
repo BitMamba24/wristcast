@@ -115,13 +115,14 @@ const STAR_FRAG = /* glsl */ `
     float a = atan(vP.z, vP.x);
     vec2 q = vec2(cos(a), sin(a)) * 2.2 + vec2(vP.y * 3.0, uTime * 0.6);
     float cell = n(q + n(q * 2.0 - uTime * 0.9) * 1.4);
-    // Drawn in flat bands like a cel: a small white heart, pale gold, rose, a deep rim.
+    // Drawn in flat bands like a cel: a small cream heart, pale gold, rose, a deep rim.
     // Nothing here is brighter than paper, so the sphere keeps its shape however big it is.
-    vec3 heart = vec3(1.0, 0.99, 0.93), gold = vec3(1.0, 0.86, 0.62), rose = vec3(1.0, 0.52, 0.78), deep = vec3(0.62, 0.2, 0.62);
+    vec3 heart = vec3(1.0, 0.96, 0.8), gold = vec3(1.0, 0.86, 0.62), rose = vec3(1.0, 0.52, 0.78), deep = vec3(0.62, 0.2, 0.62);
     float f = facing + (cell - 0.5) * 0.16;
     vec3 col = mix(deep, rose, smoothstep(0.2, 0.23, f));
     col = mix(col, gold, smoothstep(0.46, 0.49, f));
-    col = mix(col, heart, smoothstep(0.76, 0.79, f));
+    // The heart is small and cream: a wide white one made the whole star read as a white disc.
+    col = mix(col, heart, smoothstep(0.9, 0.93, f));
     float limb = 1.0 - facing;
     // A crackling edge: a thin bright rim that flickers along its length.
     float crack = n(vec2(a * 9.0 + uTime * 6.0, vP.y * 14.0 - uTime * 3.0));

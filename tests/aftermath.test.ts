@@ -64,3 +64,15 @@ describe('streaks and embers', () => {
     }
   });
 });
+
+describe('ground marker', () => {
+  it('shows the charge as an arc that closes at full', async () => {
+    const { markerArc } = await import('../src/game/spells/marker');
+    expect(markerArc(0)).toBe(0);
+    expect(markerArc(0.01)).toBeGreaterThan(0.05);
+    expect(markerArc(0.5)).toBeCloseTo(0.53, 6);
+    expect(markerArc(1)).toBe(1);
+    expect(markerArc(7)).toBe(1);
+    expect(markerArc(-1)).toBe(0);
+  });
+});
