@@ -202,7 +202,9 @@ export class Singularity implements Spell {
       ru.uSpin.value = -h.t * (0.8 + closing * 6);
       ru.uFade.value = 1 - closing;
       // The world answers: the sky drains and darkens, and the picture bends toward the hole.
-      ctx.mood('singularity', forming * (1 - closing * 0.5), c);
+      // It stays dark right up to the collapse: daylight coming back with the blast, not
+      // before it, is what gives the blast its weight.
+      ctx.mood('singularity', forming, c);
       ctx.light(c, '#a878ff', 26 * size, 46);
       for (const m of [h.disc, h.halo]) {
         const u = (m.material as THREE.ShaderMaterial).uniforms;
