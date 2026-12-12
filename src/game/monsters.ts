@@ -33,6 +33,8 @@ export interface MonsterDeps {
   camera: THREE.Camera;
   /** Knocks down the trees and buildings in a circle on the ground (the giant walks through them). */
   trample(at: THREE.Vector3, radius: number, dir: THREE.Vector3): void;
+  /** Told of every heavy hit and every kill (for the HUD). */
+  onHit?(amount: number, lethal: boolean, at: THREE.Vector3): void;
 }
 
 /** The golem model is built about 3.5 m tall; the giant is this many times that. */
@@ -443,6 +445,7 @@ export class Monster implements SpellTarget {
       if (knockback > 6) this.airV += Math.min(9, knockback / STATS[this.kind].mass) * 0.5;
     }
     if (hard) this.deps.sfx.monsterHit?.(this.kind, this.pos);
+    if (hard || this.hp <= 0) this.deps.onHit?.(amount, this.hp <= 0, this.pos);
     if (this.hp <= 0) this.die(from);
   }
 

@@ -117,6 +117,8 @@ const game = new Game(canvas, {
   onMessage(text, ms) {
     showHint(text, ms);
   },
+  onHit() {},
+  onDash() {},
 });
 
 // The spell bar is built from the spell list, so a new spell module shows up by itself.

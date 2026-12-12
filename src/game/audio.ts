@@ -1457,6 +1457,14 @@ export class Sfx {
     if (inWater) this.play('step_grass', { gain: 0.3, rate: 0.7, lowpass: 900, reverb: 0.1 });
     else this.play('step_grass', { gain: 0.32, rateVar: 0.14, reverb: 0.08 });
   }
+  /** A dash along the ground. Placeholder until it has its own sound. */
+  dash() {
+    this.play('jump', { gain: 0.5, rate: 1.5, reverb: 0.1 });
+  }
+  /** A second jump in the air. Placeholder until it has its own sound. */
+  airJump() {
+    this.play('jump', { gain: 0.4, rate: 1.3, reverb: 0.1 });
+  }
   jump() {
     this.play('jump', { gain: 0.4, reverb: 0.1 });
   }

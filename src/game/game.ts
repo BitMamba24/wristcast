@@ -54,6 +54,10 @@ export interface GameEvents {
   onCharge(level: number): void;
   /** Short messages for the middle of the screen (waves, death, respawn). */
   onMessage(text: string, ms: number): void;
+  /** A spell hurt the giant: `amount` of health, `lethal` when it killed it, `at` its body (world). Heavy hits and kills only. */
+  onHit?(amount: number, lethal: boolean, at: THREE.Vector3): void;
+  /** The player dashed; the next dash is ready in `readyIn` seconds. */
+  onDash?(readyIn: number): void;
 }
 
 /** A glowing ring on the ground that hugs the terrain: where an area spell will land. */
@@ -375,6 +379,7 @@ export class Game implements SpellContext {
       groundHeight: (x, z) => this.groundHeight(x, z), fx: this.fx, debris: this.debris, grass: this.grass, player: this.player, sfx: this.sfx,
       addShake: (a) => this.addShake(a), stats: this.stats, camera: this.camera,
       trample: (at, radius, dir) => this.trample(at, radius, dir),
+      onHit: (amount, lethal, at) => this.events.onHit?.(amount, lethal, at),
     };
   }
 
