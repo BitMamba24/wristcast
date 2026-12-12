@@ -1298,10 +1298,13 @@ const testWav = (() => {
 await page.setInputFiles('#dev input[type=file][data-slot="fireball.cast"]', { name: 'test-tone.wav', mimeType: 'audio/wav', buffer: testWav });
 s = await until((st) => st.dev.live.includes('fireball.cast'), 5000, 100);
 check(s.dev.live.includes('fireball.cast') && s.dev.sounds.includes('fireball.cast') && (await page.textContent('#dev .slot[data-slot="fireball.cast"] .file')) === 'test-tone.wav', `a wav chosen for a slot is decoded and stored (${JSON.stringify(s.dev.sounds)}, persistent ${s.dev.persistent})`);
-await sleep(600);
-await w('audioPeak');
-await sleep(500);
-const devQuiet = await w('audioPeak');
+// The meteor's tail and the valley's answer ring on for some seconds: wait them out first.
+let devQuiet = 1;
+for (let i = 0; i < 16 && devQuiet > 0.25; i++) {
+  await w('audioPeak');
+  await sleep(500);
+  devQuiet = await w('audioPeak');
+}
 let plays0 = (await state()).audio.overridePlays;
 await page.click('#dev button[data-play="fireball.cast"]');
 await sleep(450);
