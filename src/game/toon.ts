@@ -21,6 +21,15 @@ const step = (a: number, b: number, x: number) => {
 export function toonBand(cos: number) {
   return step(BAND.low[0], BAND.low[1], cos) * BAND.half + step(BAND.high[0], BAND.high[1], cos) * (1 - BAND.half);
 }
+/**
+ * The ground takes the second step slowly (material define TOON_GROUND). With the sun low,
+ * flat land sits close to that step: a hard edge there would drop every gentle slope that
+ * leans away from the sun into half light. Rolling land shades off smoothly instead.
+ */
+const GROUND_HIGH = [0.18, 0.5];
+export function groundBand(cos: number) {
+  return step(BAND.low[0], BAND.low[1], cos) * BAND.half + step(GROUND_HIGH[0], GROUND_HIGH[1], cos) * (1 - BAND.half);
+}
 
 let patched = false;
 export function patchToon() {
@@ -35,8 +44,12 @@ export function patchToon() {
   C.lights_physical_pars_fragment = C.lights_physical_pars_fragment.replace(
     from,
     `#ifndef NO_TOON
-      // Shade, half light, full light: two soft-edged steps.
-      dotNL = smoothstep( ${BAND.low[0].toFixed(3)}, ${BAND.low[1].toFixed(3)}, dotNL ) * ${BAND.half.toFixed(3)} + smoothstep( ${BAND.high[0].toFixed(3)}, ${BAND.high[1].toFixed(3)}, dotNL ) * ${(1 - BAND.half).toFixed(3)};
+      // Shade, half light, full light: two soft-edged steps (the second one wide on the ground).
+      #ifdef TOON_GROUND
+        dotNL = smoothstep( ${BAND.low[0].toFixed(3)}, ${BAND.low[1].toFixed(3)}, dotNL ) * ${BAND.half.toFixed(3)} + smoothstep( ${GROUND_HIGH[0].toFixed(3)}, ${GROUND_HIGH[1].toFixed(3)}, dotNL ) * ${(1 - BAND.half).toFixed(3)};
+      #else
+        dotNL = smoothstep( ${BAND.low[0].toFixed(3)}, ${BAND.low[1].toFixed(3)}, dotNL ) * ${BAND.half.toFixed(3)} + smoothstep( ${BAND.high[0].toFixed(3)}, ${BAND.high[1].toFixed(3)}, dotNL ) * ${(1 - BAND.half).toFixed(3)};
+      #endif
     #endif
     ${from}`,
   );

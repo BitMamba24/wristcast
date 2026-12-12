@@ -14,7 +14,7 @@ import { buildWorld, CELL, GRID, HALF, LAKE, lakeDistance, noise, RIVER, RIVER_H
 import { GrassState, STATE_SIZE } from './world/grassState';
 import { ShadeMap, SHADE_SIZE, type ShadeCaster } from './world/shadeMap';
 import { cloudAt, SHADE_GLSL, shadeUniforms } from './shade';
-import { toonBand } from './toon';
+import { groundBand } from './toon';
 import { SUN_DIR } from './sun';
 
 export { SUN_DIR };
@@ -87,8 +87,8 @@ const wind = {
 const MEADOW_GLSL = /* glsl */ `
   vec3 meadowTint(vec2 xz) {
     float n = wNoise(xz * 0.017 + 11.0) * 0.75 + wNoise(xz * 0.06 + 3.0) * 0.25;
-    vec3 tint = mix(vec3(1.0), vec3(1.24, 1.07, 0.64), smoothstep(0.52, 0.8, n));
-    return mix(tint, vec3(0.76, 0.95, 0.92), smoothstep(0.46, 0.2, n) * 0.85);
+    vec3 tint = mix(vec3(1.0), vec3(1.16, 1.06, 0.72), smoothstep(0.54, 0.82, n));
+    return mix(tint, vec3(0.82, 0.96, 0.9), smoothstep(0.46, 0.2, n) * 0.85);
   }`;
 
 /**
@@ -98,7 +98,7 @@ const MEADOW_GLSL = /* glsl */ `
 const SUN = 2.5;
 const HEMI = 1.0;
 /** How dark the shadow of a drifting cloud is, and how fast the clouds cross the valley (m/s). */
-const CLOUD_SHADE = 0.42;
+const CLOUD_SHADE = 0.36;
 const CLOUD_SPEED = 3.2;
 const CHUNK = 64;
 const CHUNKS = WORLD_SIZE / CHUNK;
@@ -212,7 +212,7 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
           // Three tones: a cool violet-grey underside, a soft middle, warm cream where the sun lands.
           vec3 shade = mix(vec3(0.55, 0.62, 0.82), col, far);
           vec3 mid = mix(vec3(0.8, 0.84, 0.93), col, far * 0.8);
-          vec3 lit = mix(vec3(0.97, 0.92, 0.8), col, far * 0.5);
+          vec3 lit = mix(vec3(0.98, 0.9, 0.82), col, far * 0.5);
           vec3 cc = mix(shade, mid, smoothstep(0.3, 0.42, c.y));
           cc = mix(cc, lit, smoothstep(0.52, 0.66, c.y));
           col = mix(col, cc * tint, c.x);
@@ -226,10 +226,11 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
           // The band of haze that lies on the horizon: paler than the sky, warm on the sun's side.
           float toSun = max(dot(d.xz, sunDir.xz) / max(length(d.xz) * length(sunDir.xz), 1e-4), 0.0);
           toSun *= toSun * toSun;
-          vec3 haze = mix(horizon, dot(horizon, vec3(0.2126, 0.7152, 0.0722)) * vec3(1.42, 1.16, 0.8), toSun * 0.8 * uDaylight);
+          toSun *= toSun;
+          vec3 haze = mix(horizon, dot(horizon, vec3(0.2126, 0.7152, 0.0722)) * vec3(1.42, 1.16, 0.8), toSun * 0.5 * uDaylight);
           col = mix(col, haze, exp(-max(h, 0.0) * 9.0) * 0.65);
           col = mix(col, horizon * 0.95, smoothstep(0.0, -0.2, h));
-          col += uDaylight * sunColor * (pow(sd, 6.0) * 0.12 + pow(sd, 48.0) * 0.4);
+          col += uDaylight * sunColor * (pow(sd, 10.0) * 0.08 + pow(sd, 48.0) * 0.4);
           // Hand the bright disc to the moving mesh before it visibly leaves this point.
           float disc = smoothstep(0.90, 1.0, uDaylight);
           col += disc * sunColor * smoothstep(0.9993, 0.9997, sd) * 9.0;
@@ -314,7 +315,7 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
   // ---------------------------------------------------------------- baked shade
   // Tree shadows, contact shade and slope light for the whole valley (see world/shadeMap.ts).
   // Casters are the trees, in the order of `trees.spots`, then the stones.
-  const shade = new ShadeMap(WORLD_SIZE, SUN_DIR, world, toonBand);
+  const shade = new ShadeMap(WORLD_SIZE, SUN_DIR, world, groundBand);
   const casters: ShadeCaster[] = trees.spots.map((sp) => {
     const c = CROWNS[sp.kind];
     return { x: sp.x, z: sp.z, r: c.r * sp.sc, h: c.h * sp.sc, tall: c.tall * sp.sc, foot: c.foot * sp.sc, standing: sp.alive };
@@ -476,8 +477,8 @@ function makeTerrain(world: World) {
   const colors = new Float32Array(n * n * 3);
   const normals = new Float32Array(n * n * 3);
   // Greens of a real meadow in summer light (the grass blades are tinted to match, see makeGrass).
-  const grassA = new THREE.Color('#449330'), grassB = new THREE.Color('#5fa83a'), dry = new THREE.Color('#95ad45');
-  const sand = new THREE.Color('#d6c38e'), dirt = new THREE.Color('#b59463'), hill = new THREE.Color('#57a245');
+  const grassA = new THREE.Color('#3f9a2e'), grassB = new THREE.Color('#5aae38'), dry = new THREE.Color('#8fb243');
+  const sand = new THREE.Color('#d6c38e'), dirt = new THREE.Color('#c0935a'), hill = new THREE.Color('#57a245');
   const forestC = new THREE.Color('#2a6c36'), rock = new THREE.Color('#959aa1'), mud = new THREE.Color('#5f5f4c');
   const col = new THREE.Color();
   const H = world.heights;
@@ -503,6 +504,7 @@ function makeTerrain(world: World) {
   }
 
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
+  material.defines = { TOON_GROUND: '' };
   material.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, wind);
     sh.vertexShader = sh.vertexShader
@@ -518,7 +520,7 @@ function makeTerrain(world: World) {
         // The same dry and lush patches as the grass that grows here; trodden paths are mottled.
         vec4 gmask = texture2D(uMaskTex, vGW.xz * uGridUv.x + uGridUv.y);
         diffuseColor.rgb *= mix(vec3(1.0), meadowTint(vGW.xz), gmask.r);
-        diffuseColor.rgb *= 1.0 - gmask.g * 0.22 * smoothstep(0.35, 0.75, wFbm3(vGW.xz * 0.55 + 20.0));
+        diffuseColor.rgb *= 1.0 - gmask.g * 0.22 * smoothstep(0.3, 0.75, wNoise(vGW.xz * 0.9 + 20.0));
         // The ground is darker right under trees, bushes and stones.
         vec3 gsh = groundShade(vGW.xz);
         diffuseColor.rgb *= 1.0 - gsh.g * uShade.z;
@@ -541,7 +543,9 @@ function makeTerrain(world: World) {
         // Drifting cloud shadows and the baked shadows of the trees take the sun away.
         float sunK = cloudShade(vGW.xz) * (1.0 - gsh.r * uShade.y);
         reflectedLight.directDiffuse *= sunK;
-        reflectedLight.directSpecular *= sunK;`,
+        reflectedLight.directSpecular *= sunK;
+        // Sky light on the ground leans blue-green, so shadows read as shapes against the warm sunlit grass.
+        reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(0.8, 1.0, 1.14), gmask.r);`,
       );
   };
   material.customProgramCacheKey = () => 'terrain3';
@@ -776,6 +780,8 @@ function foliageMaterial(kind: 'grass' | 'flower', tile: number, center: { value
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
         reflectedLight.directDiffuse *= vShade.x;
+        // Sky light leans blue-green: grass in shadow goes deep and cool, lit grass stays warm.
+        reflectedLight.indirectDiffuse *= vec3(0.8, 1.0, 1.14);
         // How much sun the blade really gets, cast shadows included: the light that shines
         // through it follows, so grass in shadow does not glow.
         float sunlit = 0.0;
@@ -816,7 +822,7 @@ function makeGrass(max: number, tile: number, widen: number, seed0: number) {
     arr[o + 4] = 0; arr[o + 5] = h; arr[o + 6] = 0; arr[o + 7] = 0;
     arr[o + 8] = s * w; arr[o + 9] = 0; arr[o + 10] = c * w; arr[o + 11] = 0;
     arr[o + 12] = x; arr[o + 13] = 0; arr[o + 14] = z; arr[o + 15] = 1;
-    tint.setHSL(0.292 + (rnd() - 0.5) * 0.06, 0.52 + rnd() * 0.14, 0.335 + rnd() * 0.09);
+    tint.setHSL(0.295 + (rnd() - 0.5) * 0.06, 0.62 + rnd() * 0.14, 0.335 + rnd() * 0.09);
     colors.set([tint.r, tint.g, tint.b], n * 3);
   }
   mesh.instanceColor = new THREE.InstancedBufferAttribute(colors, 3);
@@ -1034,7 +1040,7 @@ function makeWater(zenith: THREE.Color, horizon: THREE.Color, sunColor: THREE.Co
           float fn = wFbm3(vec2(vUv2.x * 1.4 - uTime * 0.7 * uFlow, vUv2.y * 8.0) + (uFlow > 0.5 ? vec2(0.0) : vW.xz * 0.3));
           float edge = uFlow > 0.5 ? acr : 1.0 - (1.0 - acr) * 9.0;
           float foam = smoothstep(0.72, 0.98, edge + (fn - 0.5) * 0.42) * (0.6 + 0.4 * sin(vUv2.x * 2.0 - uTime * 2.0));
-          vec3 foamColor = mix(vec3(0.08, 0.1, 0.16), vec3(0.86, 0.9, 0.9) * mix(0.72, 1.0, sunK), uDaylight);
+          vec3 foamColor = mix(vec3(0.08, 0.1, 0.16), vec3(0.86, 0.9, 0.9) * mix(0.72, 1.0, sunK), uDaylight) * mix(1.0, 0.45, uStorm);
           col = mix(col, foamColor, clamp(foam, 0.0, 1.0) * 0.6);
           // Clear at the very edge: the bank shows through instead of ending in a line.
           float alpha = mix(0.92, 0.35, smoothstep(0.8, 1.0, edge));

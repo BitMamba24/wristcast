@@ -473,9 +473,9 @@ export function makeHills(sunDir: THREE.Vector3) {
   const group = new THREE.Group();
   const rings = [
     // Each ring further off is paler and bluer than the one in front: the air between does that.
-    { r0: 318, r1: 500, h: 62, base: 6, freq: 2.3, seed: 3, lit: '#5fa052', shade: '#34726c', haze: 0.26, snow: 9 },
-    { r0: 470, r1: 700, h: 150, base: 20, freq: 1.7, seed: 17, lit: '#6a9fb4', shade: '#4274a8', haze: 0.44, snow: 9 },
-    { r0: 640, r1: 980, h: 320, base: 40, freq: 1.25, seed: 41, lit: '#a4bbea', shade: '#7391d8', haze: 0.56, snow: 0.6 },
+    { r0: 318, r1: 500, h: 62, base: 6, freq: 2.3, seed: 3, lit: '#58a44c', shade: '#2f7468', haze: 0.2, snow: 9 },
+    { r0: 470, r1: 700, h: 150, base: 20, freq: 1.7, seed: 17, lit: '#5f9cb0', shade: '#3c72a6', haze: 0.36, snow: 9 },
+    { r0: 640, r1: 980, h: 320, base: 40, freq: 1.25, seed: 41, lit: '#a0b9ec', shade: '#6f8fda', haze: 0.5, snow: 0.6 },
   ];
   const hazeBase = new THREE.Color('#b7d9f2'), hazeWarm = new THREE.Color('#f0dcb4');
   const hazeC = new THREE.Color();
@@ -524,7 +524,7 @@ export function makeHills(sunDir: THREE.Vector3) {
         if (top > ring.snow * 0.9) c.lerp(light > 0.5 ? snowC : snowShade, smooth(ring.snow, ring.snow + 0.07, top + (noise(a * 40, r * 0.05) - 0.5) * 0.16));
         // Distance haze: thick at the foot, thinner toward the crests, warm under the sun.
         const toSun = Math.max(0, Math.cos(a) * sunFlat.x + Math.sin(a) * sunFlat.y);
-        hazeC.copy(hazeBase).lerp(hazeWarm, toSun * toSun * toSun * 0.6);
+        hazeC.copy(hazeBase).lerp(hazeWarm, toSun ** 6 * 0.3);
         c.lerp(hazeC, ring.haze + (1 - ring.haze) * 0.5 * (1 - smooth(0, 0.5, top)) * ring.haze * 2);
         col.set([c.r, c.g, c.b], k * 3);
         if (i < SEG && j < ROWS) idx.push(k, k + 1, k + ROWS + 1, k + 1, k + ROWS + 2, k + ROWS + 1);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ShadeMap, SHADE_SIZE, type Ground } from '../src/game/world/shadeMap';
-import { toonBand } from '../src/game/toon';
+import { groundBand, toonBand } from '../src/game/toon';
 
 const flat: Ground = { height: () => 0, normal: () => [0, 1, 0] };
 // The sun in the west, 45 degrees up: a shadow is as long as its caster is tall, and lies to the east.
@@ -83,5 +83,14 @@ describe('toon band', () => {
     expect(toonBand(-0.5)).toBe(0);
     expect(toonBand(0.2)).toBeCloseTo(0.58, 5);
     expect(toonBand(0.9)).toBeCloseTo(1, 5);
+  });
+
+  it('shades the ground off slowly, between the same ends', () => {
+    expect(groundBand(-0.5)).toBe(0);
+    expect(groundBand(0.9)).toBeCloseTo(1, 5);
+    // A slope that leans a little from the sun keeps most of its light: no hard edge near flat land.
+    expect(groundBand(0.44)).toBeGreaterThan(0.9);
+    expect(groundBand(0.3)).toBeGreaterThan(toonBand(0.3));
+    for (let c = 0.1; c < 0.9; c += 0.05) expect(groundBand(c + 0.05)).toBeGreaterThanOrEqual(groundBand(c));
   });
 });

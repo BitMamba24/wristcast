@@ -304,10 +304,11 @@ export function patchHeightFog() {
     fogFactor *= mix(0.45, 1.0, fogLow);
     float fogSun = max(vFogSun, 0.0);
     fogSun *= fogSun * fogSun;
+    fogSun *= fogSun;
     // Golden toward the sun: as bright as the fog, but its own colour (blue haze plus warm light would only make grey).
     vec3 fogGold = dot(fogColor, vec3(0.2126, 0.7152, 0.0722)) * vec3(1.42, 1.16, 0.8);
-    vec3 fogAirColor = mix(fogColor * vec3(0.74, 0.88, 1.06), fogGold, fogSun * 0.6);
+    vec3 fogAirColor = mix(fogColor * vec3(0.6, 0.8, 1.08), fogGold, fogSun * 0.4);
     gl_FragColor.rgb = mix( gl_FragColor.rgb, fogAirColor, fogAir * mix(0.16, 0.34, fogLow) );
-    gl_FragColor.rgb = mix( gl_FragColor.rgb, mix(fogColor, fogGold, fogSun * 0.45), fogFactor );
+    gl_FragColor.rgb = mix( gl_FragColor.rgb, mix(fogColor, fogGold, fogSun * 0.3), fogFactor );
   #endif`;
 }
