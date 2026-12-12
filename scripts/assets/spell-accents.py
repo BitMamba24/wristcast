@@ -1,13 +1,23 @@
-"""Render the game's original spell accents with Python and FFmpeg. No source recordings."""
+"""Render the game's original spell accents with Python and FFmpeg. No source recordings.
+
+Usage: python3 scripts/assets/spell-accents.py [name ...]
+  With names (push_gather move_dash ...) only those are rendered, so the other files are not
+  encoded again. With --record nothing is rendered: the files on disk are measured and their
+  entries in assets-src/audio/SOURCES.json are written. Needs only the standard library
+  and ffmpeg."""
 from array import array
 import json
-from math import cos, exp, log, pi, sin, sqrt, tau
+from math import cos, exp, log, pi, sin, sqrt, tanh, tau
 from pathlib import Path
 from random import Random
+import re
 import subprocess
+import sys
 
 RATE = 44100
-OUT = Path(__file__).resolve().parents[2] / "public" / "audio"
+ROOT = Path(__file__).resolve().parents[2]
+OUT = ROOT / "public" / "audio"
+SOURCES = ROOT / "assets-src" / "audio" / "SOURCES.json"
 
 
 class Accent:
@@ -15,25 +25,40 @@ class Accent:
         self.samples = array('f', [0]) * round(duration * RATE)
         self.random = Random(1733)
 
-    def layer(self, at, duration, attack, decay, level, render):
+    def layer(self, at, duration, attack, decay, level, render, release=.012):
         first = round(at * RATE)
         count = min(round(duration * RATE), len(self.samples) - first)
         for i in range(count):
             t = i / RATE
             # A half-cosine at both edges avoids a click, even for the short electric arcs.
             fade = (1 - cos(pi * min(1, t / attack))) / 2
-            fade *= min(1, (count - i) / (RATE * .012))
+            fade *= min(1, (count - i) / (RATE * release))
             self.samples[first + i] += level * fade * exp(-t / decay) * render(t)
 
-    def tone(self, at, duration, start, end, gain, decay, attack=.004, vibrato=0, tremolo=0):
+    def tone(self, at, duration, start, end, gain, decay, attack=.004, vibrato=0, tremolo=0, release=.012, drive=0):
         slope = log(end / start) / duration
         def wave(t):
             phase = start * (exp(slope * t) - 1) / slope if slope else start * t
             trill = 1 - .38 * (1 - cos(tau * tremolo * t)) if tremolo else 1
-            return trill * sin(tau * phase + vibrato * sin(tau * 8 * t))
-        self.layer(at, duration, attack, decay, gain, wave)
+            sample = sin(tau * phase + vibrato * sin(tau * 8 * t))
+            # Driven, the sine grows overtones: a sub-bass blow that small speakers still show.
+            return trill * (tanh(drive * sample) / tanh(drive) if drive else sample)
+        self.layer(at, duration, attack, decay, gain, wave, release)
 
-    def air(self, at, duration, start, end, gain, attack, decay, flutter=0):
+    def rumble(self, at, duration, start, end, gain, attack, decay, flutter=0, release=.012):
+        # Noise through two one-pole low-passes whose corner moves: the body of a roar, with no pitch of its own.
+        slope = log(end / start) / duration
+        a = b = 0.
+        def roar(t):
+            nonlocal a, b
+            k = 1 - exp(-tau * start * exp(slope * t) / RATE)
+            a += k * (self.random.uniform(-1, 1) - a)
+            b += k * (a - b)
+            pulse = .62 + .38 * cos(tau * flutter * t) if flutter else 1
+            return 1.7 * pulse * b / sqrt(k)
+        self.layer(at, duration, attack, decay, gain, roar, release)
+
+    def air(self, at, duration, start, end, gain, attack, decay, flutter=0, release=.012):
         # A two-pole resonator follows a moving band of wind through the spectrum.
         slope = log(end / start) / duration
         radius = exp(-pi * 260 / RATE)
@@ -46,7 +71,7 @@ class Accent:
             b, a = a, sample
             pulse = .62 + .38 * cos(tau * flutter * t) if flutter else 1
             return 15 * pulse * sample
-        self.layer(at, duration, attack, decay, gain, wind)
+        self.layer(at, duration, attack, decay, gain, wind, release)
 
 
 def fireball(s):
@@ -205,27 +230,158 @@ def sunfall_impact(s):
         s.air(at, .70, 2200 / (1 + i*.27), 230, .85 / (1 + i*.30), .065, .19)
 
 
+
+def push_gather(s):
+    # Air is drawn in toward the caster: wind climbs and tightens while a pressure tone
+    # under it rises an octave. In the last half second all of it lets go but one thread.
+    s.air(0, 3.3, 210, 1500, 1.0, 2.5, 30, 2.5, release=.55)
+    s.air(.35, 2.95, 560, 4600, .6, 2.3, 30, release=.5)
+    s.rumble(0, 3.3, 90, 520, .8, 2.6, 30, release=.6)
+    for pitch, gain in [(36.7, 1.0), (55, .62), (73.4, .40), (110, .22), (146.8, .12)]:
+        s.tone(0, 3.3, pitch, pitch * 2, gain, 30, 2.6, .22, release=.6)
+    s.tone(0, 3.3, 37.9, 77.0, .5, 30, 2.6, release=.6)
+    s.tone(2.45, 1.05, 2960, 3136, .06, 30, .5, .1, release=.4)
+
+
+def push_release(s):
+    # A crack of pressure, over in a twentieth of a second, and under it one dry blow that
+    # falls from 82 Hz to below 30. No ring: the air has nothing left to ring in.
+    s.air(0, .045, 9500, 3000, 1.3, .0004, .009)
+    s.air(.002, .11, 5200, 700, 1.0, .0008, .026)
+    s.tone(0, .05, 3100, 240, .8, .010, .0004)
+    s.tone(0, 1.45, 82, 27, 2.4, .40, .003, drive=2.2)
+    s.tone(.004, .9, 123, 41, .9, .17, .003)
+    s.tone(0, .22, 210, 55, .9, .05, .0015)
+    s.rumble(.01, .5, 900, 60, .9, .003, .09)
+
+
+def piece(s, at, size):
+    # One piece of stone coming down: a knock with a pitch of its own, a second partial out
+    # of tune with it (stone, not a bell) and the grit it throws.
+    pitch = (170 + 1100 * s.random.random() ** 2) / (.55 + size)
+    s.tone(at, .09 + .1 * size, pitch, pitch * .9, .5 * size, .016 + .03 * size, .001)
+    s.tone(at, .06, pitch * 2.7, pitch * 2.5, .2 * size, .008, .0008)
+    band = 1800 + 3500 * s.random.random()
+    s.air(at, .05 + .06 * size, band, band * .7, .42 * size, .0008, .008 + .016 * size)
+
+
+def push_wave(s):
+    # A wall of wind and stone. It rises in a third of a second, passes over, and falls in
+    # pitch as it goes away across the valley.
+    s.rumble(0, 4.6, 1500, 70, 1.6, .32, 1.15, 9, release=1.2)
+    s.rumble(.05, 3.6, 5200, 300, .7, .28, .7, 23, release=.8)
+    s.air(0, 3.2, 1500, 170, 1.2, .3, .95, 13, release=.6)
+    s.air(.08, 2.6, 3100, 380, .7, .26, .65, 19, release=.5)
+    s.air(.12, 4.2, 520, 80, 1.3, .4, 1.3, 6, release=1)
+    # Stone grinding on stone under the wind: low growls that slide down as the wall leaves.
+    for i, pitch in enumerate([61.7, 82.4, 110, 155.6]):
+        s.tone(.03 * i, 3.8, pitch * 1.42, pitch * .6, .8 / sqrt(i + 1), 1.2, .3, .9, 23 + 5 * i, release=.8)
+    s.tone(0, 3.5, 58, 29, 1.3, 1.1, .25, release=.6)
+    # What it knocks loose on the way.
+    for i in range(30):
+        piece(s, .3 + 3.9 * (i / 30) ** 1.25 + s.random.uniform(-.05, .05), s.random.uniform(.35, 1) * (1 - .6 * i / 30))
+
+
+def push_tail(s):
+    # Afterwards: the last of the wind dying off, and pieces still coming down for seven
+    # seconds, fewer and further apart. Some land twice.
+    s.rumble(0, 5.5, 380, 90, .25, .8, 2.2, release=2)
+    s.air(0, 6, 900, 300, .12, 1.2, 2.5, 3, release=2)
+    at = .2
+    while at < 7.1:
+        size = s.random.uniform(.3, 1) * (1 - .45 * at / 7.5)
+        piece(s, at, size)
+        if s.random.random() < .45:
+            gap = s.random.uniform(.09, .2)
+            piece(s, at + gap, size * .55)
+            if s.random.random() < .5:
+                piece(s, at + gap * 1.6, size * .3)
+        at += s.random.uniform(.08, .34) * (1 + at * .4)
+
+
+def move_dash(s):
+    # A robe snapping taut and the air closing behind it: two quick sweeps and a soft push under them.
+    s.air(0, .16, 420, 3400, 1.0, .05, .08, 34)
+    s.air(.07, .36, 3600, 380, 1.1, .03, .11, 27)
+    s.rumble(0, .34, 1400, 180, .8, .04, .1)
+    s.tone(0, .22, 128, 58, .6, .07, .012)
+
+
+def move_hop(s):
+    # A second jump off nothing: a puff of air under the feet and three glass notes going up.
+    s.air(0, .2, 700, 4200, .9, .03, .07)
+    s.rumble(0, .16, 900, 250, .5, .01, .05)
+    for at, pitch, gain in [(0, 880, .5), (.045, 1318.5, .42), (.09, 1760, .2)]:
+        s.tone(at, .5, pitch * .985, pitch, gain, .11, .004)
+        s.tone(at, .3, pitch * 2.76, pitch * 2.75, gain * .18, .05, .002)
+    s.air(.05, .3, 5200, 7600, .25, .02, .09, 31)
+
+
+VOICES = [(fireball, .54), (meteor, 1.18), (singularity, .82), (tornado, .81),
+          (rasengan, .78), (chidori, .60), (kamehameha, .83), (spirit_bomb, 2.75),
+          (skyrend_call, .85), (skyrend_cut, 2.1), (eclipse_charge, 2.6),
+          (eclipse_open, 3.05), (eclipse_fall, 3.25),
+          (sunfall_grab, 1.42), (sunfall_hold, 3.20), (sunfall_throw, 1.12), (sunfall_impact, 4.52),
+          (push_gather, 3.5), (push_release, 1.5), (push_wave, 5.0), (push_tail, 7.6),
+          (move_dash, .46), (move_hop, .62)]
+PROCESSING = "synthesized (no source recording); peak-normalised to -4 dBFS before encoding; AAC-LC 96 kbps mono 44.1 kHz .m4a"
+
+
+def levels(path):
+    """Peak and mean level (dBFS) and integrated loudness (LUFS, None under 0.4 s) of a file."""
+    def ffmpeg(effect):
+        return subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af", effect, "-f", "null", "-"],
+                              check=True, capture_output=True, text=True).stderr
+    err = ffmpeg("volumedetect")
+    peak = float(re.search(r"max_volume: (-?[\d.]+)", err).group(1))
+    mean = float(re.search(r"mean_volume: (-?[\d.]+)", err).group(1))
+    found = re.findall(r"I:\s+(-?[\d.]+) LUFS", ffmpeg("ebur128"))
+    lufs = float(found[-1]) if found and float(found[-1]) > -69 else None
+    return peak, mean, lufs
+
+
+def record(sources, render, duration):
+    """The same record the recordings have in SOURCES.json, for a sound made here."""
+    name = f"accent_{render.__name__}"
+    path = OUT / f"{name}.m4a"
+    peak, mean, lufs = levels(path)
+    loop = render is sunfall_hold
+    sources[name] = dict(file=f"{name}.m4a", kind="loop" if loop else "shot", loop=loop,
+                         title=f"{render.__name__} (synthesized)", author="Wristcast (made in code)", url="",
+                         licence="Original to Wristcast: rendered by scripts/assets/spell-accents.py, no source recording",
+                         origin="scripts/assets/spell-accents.py", original="", remix_sources=[],
+                         processing=PROCESSING, duration=duration, channels=1, size=path.stat().st_size,
+                         peak_db=round(peak, 2), mean_db=round(mean, 1), lufs=lufs)
+    print(f"{name:26s} {duration:5.2f} s  peak {peak:6.2f} dBFS  mean {mean:6.1f} dB  {lufs if lufs is not None else '   -'} LUFS  {path.stat().st_size // 1024} KB")
+
+
 def main():
-    voices = [(fireball, .54), (meteor, 1.18), (singularity, .82), (tornado, .81),
-              (rasengan, .78), (chidori, .60), (kamehameha, .83), (spirit_bomb, 2.75),
-              (skyrend_call, .85), (skyrend_cut, 2.1), (eclipse_charge, 2.6),
-              (eclipse_open, 3.05), (eclipse_fall, 3.25),
-              (sunfall_grab, 1.42), (sunfall_hold, 3.20), (sunfall_throw, 1.12), (sunfall_impact, 4.52)]
+    args = sys.argv[1:]
+    only = [a for a in args if not a.startswith("--")]
+    known = {render.__name__ for render, _ in VOICES}
+    if set(only) - known:
+        sys.exit(f"unknown accent: {', '.join(sorted(set(only) - known))}")
     manifest_path = OUT / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
-    for render, duration in voices:
-        s = Accent(duration)
-        render(s)
-        # Keep each layer at -4 dBFS before the per-event gain and the game's master limiter.
-        scale = .631 / max(map(abs, s.samples))
-        pcm = array('f', (v * scale for v in s.samples))
+    sources = json.loads(SOURCES.read_text())
+    for render, duration in VOICES:
+        if only and render.__name__ not in only:
+            continue
         name = f"accent_{render.__name__}"
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "f32le", "-ac", "1",
-                        "-ar", str(RATE), "-i", "pipe:0", "-c:a", "aac", "-b:a", "96k",
-                        "-movflags", "+faststart", str(OUT / f"{name}.m4a")],
-                       input=pcm.tobytes(), check=True)
-        manifest["files"][name] = dict(file=f"{name}.m4a", duration=duration, loop=(render is sunfall_hold), channels=1)
+        if "--record" not in args:
+            s = Accent(duration)
+            render(s)
+            # Keep each layer at -4 dBFS before the per-event gain and the game's master limiter.
+            scale = .631 / max(map(abs, s.samples))
+            pcm = array('f', (v * scale for v in s.samples))
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "f32le", "-ac", "1",
+                            "-ar", str(RATE), "-i", "pipe:0", "-c:a", "aac", "-b:a", "96k",
+                            "-movflags", "+faststart", str(OUT / f"{name}.m4a")],
+                           input=pcm.tobytes(), check=True)
+            manifest["files"][name] = dict(file=f"{name}.m4a", duration=duration, loop=(render is sunfall_hold), channels=1)
+        record(sources, render, duration)
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    SOURCES.write_text(json.dumps(sources, indent=1))
 
 
 if __name__ == "__main__":

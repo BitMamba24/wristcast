@@ -12,13 +12,14 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import type { Pass } from 'three/addons/postprocessing/Pass.js';
 import type { QualitySettings } from './quality';
 import type { Grade } from './reaction';
+import { ShockPass } from './shockpass';
 
 const GradeShader = {
   name: 'WristcastFinal',
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     uAberration: { value: 0 },
-    uVignette: { value: 0.2 },
+    uVignette: { value: 0.27 },
     uTime: { value: 0 },
     uGrain: { value: 0.02 },
     uFlash: { value: new THREE.Vector3(0, 0, 0) },
@@ -122,10 +123,12 @@ const GradeShader = {
         hdr += rays * 0.11 * fall * uSun.z * vec3(1.0, 0.93, 0.78);
       }
       vec3 col = toDisplay(hdr);
-      // Clean, saturated grade (display space): a light S-curve, vivid colour, neutral whites.
-      col = mix(col, col * col * (3.0 - 2.0 * col), 0.22);
+      // A painted grade (display space): a soft S-curve for depth, colour a touch richer than
+      // the scene gives, shadows leaning cool and lights leaning warm.
+      col = mix(col, col * col * (3.0 - 2.0 * col), 0.3);
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(l), col, 1.16);
+      col = mix(vec3(l), col, 1.1);
+      col *= mix(vec3(0.95, 0.985, 1.05), vec3(1.035, 1.0, 0.95), smoothstep(0.1, 0.8, l));
       // The spell mood: tint, exposure (folded into the tint) and saturation.
       col *= uTint;
       col = mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, uSat);
@@ -182,6 +185,7 @@ export class PostFX {
   private bloom: UnrealBloomPass;
   private grade: ShaderPass;
   private bokeh: Pass | null = null;
+  private shock = new ShockPass();
   private aberration = 0;
   private flash = new THREE.Vector3();
   private punchAmount = 0;
@@ -241,6 +245,7 @@ export class PostFX {
     this.composer.addPass(this.renderPass);
     this.composer.addPass(this.gtao);
     this.composer.addPass(this.bloom);
+    this.composer.addPass(this.shock);
     this.composer.addPass(this.grade);
     this.apply(settings);
   }
@@ -251,6 +256,7 @@ export class PostFX {
     this.bloom.enabled = s.bloom;
     this.grade.uniforms.uGrain.value = s.fancyGrade ? 0.016 : 0;
     this.fancy = s.fancyGrade;
+    this.shock.allowed = s.fancyGrade;
     this.rays = s.rays;
     const rt = this.composer.renderTarget1;
     if (rt.samples !== s.msaa) {
@@ -299,7 +305,7 @@ export class PostFX {
     const lit = 1 - 0.94 * this.dark;
     // In the dark what is left is violet, not grey.
     u.uTint.value.set(g.tint[0] * g.exposure * lit, g.tint[1] * g.exposure * lit * (1 - 0.25 * this.dark), g.tint[2] * g.exposure * (lit + 0.05 * this.dark));
-    u.uSat.value = g.saturation;
+    this.sat = g.saturation;
     u.uHaze.value = this.fancy ? g.haze : 0;
     const k = focus ? focus.strength : 0;
     u.uLens.value.set(focus?.u ?? 0.5, focus?.v ?? 0.5, g.lens * k, this.camera.aspect);
@@ -316,6 +322,9 @@ export class PostFX {
 
   private impactAmount = 0;
   private impactInverted = false;
+  private sat = 1;
+  /** 0..1 after an impact frame: the picture is washed pale, then stays a little drained for two seconds. */
+  private hush = 0;
   private speed = 0;
   private sunU = 0.5;
   private sunV = 0.5;
@@ -330,6 +339,11 @@ export class PostFX {
 
   /** The impact frame for this render: `amount` 0..1, black on white or white on black. */
   setImpact(amount: number, inverted: boolean) {
+    // The ink frame has just ended: a short pale wash, then the colour comes back slowly.
+    if (this.impactAmount > 0 && amount <= 0) {
+      this.hush = 1;
+      this.flash.addScalar(0.24);
+    }
     this.impactAmount = amount;
     this.impactInverted = inverted;
   }
@@ -350,12 +364,20 @@ export class PostFX {
     this.sunK = strength;
   }
 
+  /** A pressure wave that bends the picture, out from a place in the world (off on Low). */
+  shockwave(at: THREE.Vector3, radius: number, power = 1, life = 0.5) {
+    this.shock.pulse(at, radius, power, life);
+  }
+
   /** Clears every transient (R key, respawn). */
   calm() {
+    this.shock.calm();
     this.aberration = 0;
     this.punchAmount = 0;
     this.flash.set(0, 0, 0);
     this.dark = 0;
+    this.hush = 0;
+    this.impactAmount = 0;
   }
 
   render(dt: number, time: number) {
@@ -363,7 +385,9 @@ export class PostFX {
     this.dark = Math.max(0, this.dark - dt * 4.5);
     this.flash.multiplyScalar(Math.max(0, 1 - dt * 7));
     this.punchAmount = Math.max(0, this.punchAmount - dt * 2.2);
+    this.hush = Math.max(0, this.hush - dt * 0.5);
     const u = this.grade.uniforms;
+    u.uSat.value = this.sat * (1 - 0.3 * this.hush * this.hush * (3 - 2 * this.hush));
     // Low skips the extra taps; the flash and the shake carry the impact there.
     const punch = this.fancy ? this.punchAmount * this.punchAmount : 0;
     const mood = this.fancy ? this.moodBlur : 0;
@@ -375,6 +399,7 @@ export class PostFX {
     u.uImpact.value.set(this.impactAmount, this.impactInverted ? 1 : 0);
     u.uSpeed.value = this.fancy ? this.speed : this.speed * 0.6;
     u.uSun.value.set(this.sunU, this.sunV, this.rays ? this.sunK : 0);
+    this.shock.tick(dt, this.camera);
     this.composer.render(dt);
   }
 

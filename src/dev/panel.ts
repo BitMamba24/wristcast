@@ -9,7 +9,7 @@ import { openStore } from './store';
 
 const CSS = `
 #dev { position: fixed; top: 0; right: 0; bottom: 0; width: min(430px, 100vw); z-index: 60; display: none; flex-direction: column;
-  background: rgba(18, 12, 34, 0.96); border-left: 1px solid rgba(255, 255, 255, 0.14); color: #ece6f7; font: 13px/1.4 Inter, system-ui, sans-serif; pointer-events: auto; }
+  background: rgba(21, 16, 31, 0.97); border-left: 1px solid rgba(201, 162, 74, 0.55); color: #f1e9d6; font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif; pointer-events: auto; }
 #dev.open { display: flex; }
 #dev header { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
 #dev header h2 { margin: 0; font-size: 15px; font-weight: 700; flex: 1; }

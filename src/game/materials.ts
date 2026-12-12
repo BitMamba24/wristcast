@@ -7,13 +7,16 @@
 // the texture layer comes from a vertex attribute.
 
 import * as THREE from 'three';
+import { cloudsOver, FRAG_WORLD_GLSL } from './shade';
+import { SUN_DIR } from './sun';
 
 /** Texture array layers (order of the packed strips, see scripts/assets/pack-textures.sh). */
 export const LAYER = { plaster: 0, stone: 1, roof: 2, wood: 3, broken: 4, moss: 5, glass: 6 } as const;
 export type Layer = (typeof LAYER)[keyof typeof LAYER];
 /** World metres per texture repeat, per layer. */
 const LAYER_SCALE = [2.2, 2.6, 1.6, 1.6, 1.4, 2.4, 1, 1];
-const LAYER_ROUGH = [0.92, 0.86, 0.72, 0.8, 0.95, 0.9, 0.25, 0.9];
+// Roof tiles are the smoothest thing on a house: they catch the sun (the shader caps the shine).
+const LAYER_ROUGH = [0.92, 0.86, 0.64, 0.8, 0.95, 0.9, 0.25, 0.9];
 const LAYERS = 6;
 const SIZE = 512;
 
@@ -186,6 +189,10 @@ export function makeSurfaceMaterial(): THREE.MeshStandardMaterial {
         uniform float uLum[8]; uniform float uTexOn; uniform float uTime, uDaylight;
         varying vec2 vAUv; varying vec3 vTanV; varying float vLayer;
         float surfHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float surfNoise(vec2 p) {
+          vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(surfHash(i), surfHash(i + vec2(1.0, 0.0)), f.x), mix(surfHash(i + vec2(0.0, 1.0)), surfHash(i + vec2(1.0, 1.0)), f.x), f.y);
+        }
         const float ROUGH[8] = float[8](${LAYER_ROUGH.map((r) => r.toFixed(2)).join(',')});`,
       )
       .replace(
@@ -200,6 +207,16 @@ export function makeSurfaceMaterial(): THREE.MeshStandardMaterial {
           // Painted, not photographed: the texture only breaks the flat colour up a little.
           vec3 detail = mix(vec3(texLum), texel.rgb, 0.2) / avg;
           diffuseColor.rgb *= clamp(mix(vec3(1.0), detail, 0.34), 0.0, 1.6);
+        }
+        if (li != ${LAYER.glass}) {
+          // Weather on the walls: soft lighter and darker blotches, small stains, and a drift
+          // between warm and cool from house to house, so no two are quite the same colour.
+          // The blotches ride on the surface (its own uv), so they stay put on a piece that flies off.
+          float blot = surfNoise(vAUv * 1.3 + vLayer * 7.0);
+          float streak = surfNoise(vAUv * 4.7 + 13.0);
+          diffuseColor.rgb *= (0.9 + 0.16 * blot) * (1.0 - 0.12 * smoothstep(0.55, 0.9, streak));
+          vec3 gw = ${FRAG_WORLD_GLSL};
+          diffuseColor.rgb *= mix(vec3(1.04, 1.0, 0.94), vec3(0.95, 0.99, 1.05), surfNoise(gw.xz * 0.11 + 5.0));
         }`,
       )
       .replace(
@@ -219,19 +236,26 @@ export function makeSurfaceMaterial(): THREE.MeshStandardMaterial {
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        // A little self-light: walls in shade stay the colour they were painted.
-        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.3, 0.27, 0.22) * uDaylight;
+        // A little self-light, on the cool side: walls in shade keep their colour but read as shade.
+        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.13, 0.14, 0.18) * uDaylight;
         if (li == ${LAYER.glass}) {
           // Warm window glow with a slow candle flicker; bright enough to bloom.
           float flick = 0.85 + 0.15 * sin(uTime * 5.0 + surfHash(floor(vAUv * 0.5)) * 30.0) * sin(uTime * 2.3 + vAUv.x * 3.0);
           // Brighter toward the middle of the pane, like light from inside.
           float glow = 0.75 + 0.25 * sin(vAUv.y * 4.0 + 1.0);
-          totalEmissiveRadiance += vec3(1.0, 0.56, 0.24) * 2.4 * flick * glow;
+          totalEmissiveRadiance += vec3(1.0, 0.5, 0.17) * 2.3 * flick * glow;
         }
         `,
       );
+    cloudsOver(sh);
+    // A low sun glances off roofs and wet stone: let it shine, never burn out to white.
+    sh.fragmentShader = sh.fragmentShader.replace(
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>
+      if (li != ${LAYER.glass}) reflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(0.3));`,
+    );
   };
-  m.customProgramCacheKey = () => 'surface';
+  m.customProgramCacheKey = () => 'surface3';
   return m;
 }
 
@@ -240,22 +264,29 @@ export function makeSurfaceMaterial(): THREE.MeshStandardMaterial {
 // ------------------------------------------------------------------ height fog
 
 let fogPatched = false;
-/** Adds height falloff to three's exponential fog (thicker in the valley, thin up high). */
+/**
+ * The air of the valley, for every fogged material: three's exponential fog with height
+ * falloff (thicker in the valley, thin up high), plus aerial perspective. Long before the far
+ * fog takes over, the air in between tints things blue, and warm when you look toward the sun.
+ * Built from the fog colour alone, so spell weather and nightfall carry over by themselves.
+ */
 export function patchHeightFog() {
   if (fogPatched) return;
   fogPatched = true;
   const C = THREE.ShaderChunk as unknown as Record<string, string>;
   C.fog_pars_vertex = `#ifdef USE_FOG
-    varying float vFogDepth; varying float vFogY;
+    varying float vFogDepth; varying float vFogY; varying float vFogSun;
   #endif`;
   C.fog_vertex = `#ifdef USE_FOG
     vFogDepth = - mvPosition.z;
     // World height without a matrix inverse: mvPosition is view space, so rotate it back.
     // world = R^T (mv - t), so world.y = column 1 of R dotted with (mv - t).
     vFogY = dot(mvPosition.xyz - viewMatrix[3].xyz, viewMatrix[1].xyz);
+    // How nearly the line of sight points at the sun (1 = straight at it).
+    vFogSun = dot(normalize(mvPosition.xyz), (viewMatrix * vec4(${SUN_DIR.x.toFixed(4)}, ${SUN_DIR.y.toFixed(4)}, ${SUN_DIR.z.toFixed(4)}, 0.0)).xyz);
   #endif`;
   C.fog_pars_fragment = `#ifdef USE_FOG
-    uniform vec3 fogColor; varying float vFogDepth; varying float vFogY;
+    uniform vec3 fogColor; varying float vFogDepth; varying float vFogY; varying float vFogSun;
     #ifdef FOG_EXP2
       uniform float fogDensity;
     #else
@@ -265,10 +296,23 @@ export function patchHeightFog() {
   C.fog_fragment = `#ifdef USE_FOG
     #ifdef FOG_EXP2
       float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
+      float fogAir = 1.0 - exp( - fogDensity * 2.0 * vFogDepth );
     #else
       float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+      float fogAir = fogFactor;
     #endif
-    fogFactor *= mix(0.45, 1.0, exp(-max(vFogY, 0.0) * 0.03));
-    gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
+    float fogLow = exp(-max(vFogY, 0.0) * 0.03);
+    fogFactor *= mix(0.45, 1.0, fogLow);
+    float fogSun = max(vFogSun, 0.0);
+    fogSun *= fogSun * fogSun;
+    fogSun *= fogSun;
+    // Golden toward the sun: as bright as the fog, but its own colour (blue haze plus warm light would only make grey).
+    float fogLum = dot(fogColor, vec3(0.2126, 0.7152, 0.0722));
+    vec3 fogGold = fogLum * vec3(1.42, 1.16, 0.8);
+    // No gold once the fog has gone dark: the sun is taken, or spell weather hides it.
+    fogSun *= smoothstep(0.2, 0.55, fogLum);
+    vec3 fogAirColor = mix(fogColor * vec3(0.6, 0.8, 1.08), fogGold, fogSun * 0.4);
+    gl_FragColor.rgb = mix( gl_FragColor.rgb, fogAirColor, fogAir * mix(0.16, 0.34, fogLow) );
+    gl_FragColor.rgb = mix( gl_FragColor.rgb, mix(fogColor, fogGold, fogSun * 0.3), fogFactor );
   #endif`;
 }

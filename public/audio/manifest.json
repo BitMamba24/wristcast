@@ -521,6 +521,42 @@
       "duration": 4.52,
       "loop": false,
       "channels": 1
+    },
+    "accent_push_gather": {
+      "file": "accent_push_gather.m4a",
+      "duration": 3.5,
+      "loop": false,
+      "channels": 1
+    },
+    "accent_push_release": {
+      "file": "accent_push_release.m4a",
+      "duration": 1.5,
+      "loop": false,
+      "channels": 1
+    },
+    "accent_push_wave": {
+      "file": "accent_push_wave.m4a",
+      "duration": 5.0,
+      "loop": false,
+      "channels": 1
+    },
+    "accent_push_tail": {
+      "file": "accent_push_tail.m4a",
+      "duration": 7.6,
+      "loop": false,
+      "channels": 1
+    },
+    "accent_move_dash": {
+      "file": "accent_move_dash.m4a",
+      "duration": 0.46,
+      "loop": false,
+      "channels": 1
+    },
+    "accent_move_hop": {
+      "file": "accent_move_hop.m4a",
+      "duration": 0.62,
+      "loop": false,
+      "channels": 1
     }
   }
 }

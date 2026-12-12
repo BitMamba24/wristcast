@@ -29,6 +29,7 @@ export const POSES = {
   threeSide: { thumb: 'in', fingers: ['ext', 'ext', 'ext', 'curl'], roll: Math.PI / 2 },
   rockSide: { thumb: 'in', fingers: ['ext', 'curl', 'curl', 'ext'], roll: Math.PI / 2 },
   pinkySide: { thumb: 'in', fingers: ['curl', 'curl', 'curl', 'ext'], roll: Math.PI / 2 },
+  twoDown: { thumb: 'in', fingers: ['ext', 'ext', 'curl', 'curl'], roll: Math.PI },
 } satisfies Record<string, PoseSpec>;
 export type PoseName = keyof typeof POSES;
 

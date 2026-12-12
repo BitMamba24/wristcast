@@ -25,6 +25,9 @@ import { Hand3D } from './hand3d';
 import { Staff } from './staff';
 import { Sfx, type LoopHandle } from './audio';
 import { Player, type MoveInput } from './player';
+import { LAND_DUST, LAND_SHAKE, landImpact } from './movement';
+import { MoveKeys } from './moveKeys';
+import { HandLag, loadReducedMotion, prefersReducedMotion, saveReducedMotion, shakeNoise, Trauma, VIEW, ViewMotion, type ViewFrame } from './viewMotion';
 import { Debris, DEBRIS_MAX } from './debris';
 import { Shards } from './shards';
 import { HitStop, ImpactFrame, ZoomPunch } from './juice';
@@ -32,7 +35,7 @@ import { chargeEase } from './anim';
 import { TREE_KINDS, treeParts, type TreeParts } from './scenery';
 import { Monster, Monsters, type MonsterDeps } from './monsters';
 import type { MonsterKind } from './monsterAI';
-import { AimSmoother, anglesToward, applyLook, clampPitch, handEdgeTurn, forward, handAimNdc, handScreenNdc, marchHeight, rayFromNdc } from './aim';
+import { AimSmoother, anglesToward, applyLook, clampPitch, handEdgeTurn, forward, handAimNdc, handScreenNdc, marchHeight, rayFromNdc, wrapAngle } from './aim';
 import { GRID, lakeDistance, rapierHeights, riverDistance, smooth, WORLD_SIZE } from './world/heightmap';
 import { GestureRecognizer, handsRaised, handsStacked, handsTogether, PushDetector, type RecognizerState, type Vec3 } from '../tracking/gestures';
 import { toImageSpace } from '../tracking/synth';
@@ -47,6 +50,8 @@ import type { HandFrame } from '../tracking/tracker';
 
 const BASE_FOV = 62;
 
+const NO_KEYS: MoveInput = { forward: 0, right: 0, sprint: false, jump: false, turn: 0 };
+
 export interface GameEvents {
   onSpell(s: SpellId): void;
   onGesture(state: RecognizerState, action: string): void;
@@ -54,6 +59,10 @@ export interface GameEvents {
   onCharge(level: number): void;
   /** Short messages for the middle of the screen (waves, death, respawn). */
   onMessage(text: string, ms: number): void;
+  /** A spell hurt the giant: `amount` of health, `lethal` when it killed it, `at` its body (world). Heavy hits and kills only. */
+  onHit?(amount: number, lethal: boolean, at: THREE.Vector3): void;
+  /** The player dashed; the next dash is ready in `readyIn` seconds. */
+  onDash?(readyIn: number): void;
 }
 
 /** A glowing ring on the ground that hugs the terrain: where an area spell will land. */
@@ -114,7 +123,7 @@ class GroundMarker {
   }
 }
 
-const STAT_KEYS = ['explosions', 'fireballs', 'casts', 'meteors', 'singularities', 'tornadoes', 'vortexes', 'storms', 'sunlances', 'stars', 'skyrends', 'eclipses', 'sunsTaken', 'sunsThrown', 'sunbursts', 'consumed', 'kills', 'kills_golem', 'damageDealt', 'damageTaken', 'treesFelled', 'trampled', 'hitStops', 'impactFrames'];
+const STAT_KEYS = ['explosions', 'fireballs', 'casts', 'meteors', 'singularities', 'tornadoes', 'vortexes', 'storms', 'sunlances', 'stars', 'skyrends', 'eclipses', 'sunsTaken', 'sunsThrown', 'sunbursts', 'consumed', 'kills', 'kills_golem', 'damageDealt', 'damageTaken', 'treesFelled', 'trampled', 'hitStops', 'impactFrames', 'pushes', 'pushBlocks', 'pushTrees'];
 
 export class Game implements SpellContext {
   readonly renderer: THREE.WebGLRenderer;
@@ -158,6 +167,7 @@ export class Game implements SpellContext {
       // Fresh, strong burns catch fire; the flames follow the heat in the grass map.
       if ((amount ?? 1) > 0.5 && r >= 1.2) this.fires.note(x, z, r);
     },
+    scour: (x: number, z: number, r: number) => this.env.grassState.scour(x, z, r),
   };
   /** Counters for the HUD and the tests. */
   stats: Record<string, number> = Object.fromEntries(STAT_KEYS.map((k) => [k, 0]));
@@ -177,13 +187,28 @@ export class Game implements SpellContext {
   private timer = new THREE.Timer();
   time = 0;
   private accumulator = 0;
-  private shake = 0;
+  /** Camera shake: knocks add up as trauma, the shake is its square (see viewMotion.ts). */
+  private trauma = new Trauma();
+  private shakeN = { x: 0, y: 0, r: 0 };
+  /** Head bob, roll, the sprint's wider view and the landing dip: for the picture only, never the aim. */
+  private view = new ViewMotion();
+  private viewFrame: ViewFrame = { speed: 0, grounded: true, strafe: 0, turn: 0, stride: 0, dashing: false, reduced: false, level: false };
+  /** How the staff and the posed hands trail a fast turn, a jump and a landing. */
+  private handLag = new HandLag();
+  private staffRig = new THREE.Group();
+  /**
+   * For players that motion makes ill: no head bob, no roll, no widening of the view at a
+   * sprint or a dash, and much less dip and shake. Follows the browser's
+   * prefers-reduced-motion until the player chooses (setReducedMotion).
+   */
+  reducedMotion = loadReducedMotion() ?? prefersReducedMotion();
 
   /** How the game is being played: 'camera' = webcam hand, 'mouse' = mouse and keys. */
   mode: 'none' | 'camera' | 'mouse' = 'none';
   /** Mouse look is engaged (pointer locked, or free look where locking is unavailable). */
   looking = false;
-  readonly input: MoveInput = { forward: 0, right: 0, sprint: false, jump: false, turn: 0 };
+  /** The movement keys. The page writes them; a tap of the sprint key and a held jump are read from when they change (moveKeys.ts). */
+  readonly input = new MoveKeys();
   /** Where the reticle is on screen (NDC). The crosshair with the mouse, the hand with the webcam. */
   readonly aimNdc = new THREE.Vector2();
   aim: Aim = { eye: new THREE.Vector3(), dir: new THREE.Vector3(0, 0, -1), origin: new THREE.Vector3(), point: new THREE.Vector3(), ground: new THREE.Vector3() };
@@ -200,7 +225,10 @@ export class Game implements SpellContext {
     return this.handAiming;
   }
   private lastYaw = 0;
+  private lastPitch = 0;
+  /** How fast the view turns and tips (rad/s), from every source: keys, mouse, the hand at the edge. */
   private turnRate = 0;
+  private tiltRate = 0;
   private deadTilt = 0;
   /** Review shots only: raises the eye this many metres. */
   eyeLift = 0;
@@ -302,7 +330,10 @@ export class Game implements SpellContext {
     this.camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.03, 1600);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
-    this.camera.add(this.hand.group, this.hand2.group, this.staff.group);
+    // The staff hangs from a small rig so it can trail the view (the hands are placed in
+    // camera space by the spells, so they stay on the camera itself).
+    this.staffRig.add(this.staff.group);
+    this.camera.add(this.hand.group, this.hand2.group, this.staffRig);
   }
 
   get monsters(): SpellTarget[] {
@@ -343,8 +374,16 @@ export class Game implements SpellContext {
     };
     const pl = this.player;
     pl.onStep = () => this.sfx.step(pl.inWater);
-    pl.onJump = () => this.sfx.jump();
-    pl.onLand = (v) => this.sfx.land(v);
+    pl.onJump = () => {
+      this.sfx.jump();
+      this.view.jump();
+    };
+    pl.onAirJump = () => this.airJumpFx();
+    pl.onDash = (readyIn) => this.dashFx(readyIn);
+    pl.onLand = (v) => {
+      this.sfx.land(v);
+      this.landFx(v);
+    };
     pl.onHurt = (n) => {
       this.stats.damageTaken += n;
       this.sfx.hurt();
@@ -365,8 +404,39 @@ export class Game implements SpellContext {
     this.applyQuality();
     this.resize();
     window.addEventListener('resize', () => this.resize());
+    this.listenForTaps();
     this.placeCamera(0);
     this.warmUp();
+  }
+
+  /**
+   * The page (main.ts) owns the keys; these listeners only tell a tap from a hold. Space
+   * coming up ends "jump held". Any key that is not a movement key, pressed while Shift is
+   * down, spoils the dash tap, so Shift with "?" or a digit never dashes. They listen in
+   * the capture phase, ahead of the page's own: a key that makes the page let go of every
+   * key ("?" opening the help sheet, the window losing focus) would otherwise look like
+   * Shift coming up a moment after it went down, which is a tap.
+   */
+  private listenForTaps() {
+    window.addEventListener('keyup', (e) => this.input.keyUp(e.code));
+    window.addEventListener('keydown', (e) => {
+      if (!e.repeat) this.input.keyDown(e.code);
+    }, true);
+    window.addEventListener('blur', () => this.input.blur(), true);
+    // Until the player chooses for themselves, follow the system setting as it changes.
+    try {
+      matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', (e) => {
+        if (loadReducedMotion() === null) this.reducedMotion = e.matches;
+      });
+    } catch {
+      /* no matchMedia: the value read at the start stands */
+    }
+  }
+
+  /** Turns head bob, roll and the widening of the view off (or back on). `persist` stores the choice; null goes back to following the browser. */
+  setReducedMotion(on: boolean | null, persist = true) {
+    if (persist) saveReducedMotion(on);
+    this.reducedMotion = on ?? prefersReducedMotion();
   }
 
   private monsterDeps(): MonsterDeps {
@@ -375,6 +445,11 @@ export class Game implements SpellContext {
       groundHeight: (x, z) => this.groundHeight(x, z), fx: this.fx, debris: this.debris, grass: this.grass, player: this.player, sfx: this.sfx,
       addShake: (a) => this.addShake(a), stats: this.stats, camera: this.camera,
       trample: (at, radius, dir) => this.trample(at, radius, dir),
+      onHit: (amount, lethal, at) => this.events.onHit?.(amount, lethal, at),
+      // A slam that lands on the player: the world holds its breath, as for the player's own great hits.
+      onSlam: (at, struck) => {
+        if (struck) this.impact(at, 1, [0.35, 1, 0.8]);
+      },
     };
   }
 
@@ -512,7 +587,7 @@ export class Game implements SpellContext {
     if (s === 'skyrend') this.aimSmooth.reset();
     this.spell = s;
     this.announceSpell();
-    this.sfx.select();
+    this.sfx.select(this.spells.findIndex((sp) => sp.id === s));
   }
 
   announceSpell() {
@@ -543,7 +618,7 @@ export class Game implements SpellContext {
     this.hitStop.reset();
     this.impactFrame.reset();
     this.zoom.reset();
-    this.shake = 0;
+    this.trauma.reset();
     this.debris.clear();
     this.shards.clear();
     this.env.restoreTrees();
@@ -575,39 +650,94 @@ export class Game implements SpellContext {
 
   private placeCamera(dt: number) {
     const pl = this.player;
+    // The steady eye: the aim ray starts here too. Everything added below is for the
+    // picture only, so bob, roll, dip and shake never move where a spell goes.
     pl.eye(this.camera.position);
     this.camera.position.y += this.eyeLift;
     // Fallen: the view sinks and rolls to the side.
     this.deadTilt += ((pl.dead ? 1 : 0) - this.deadTilt) * Math.min(1, dt * 3);
     this.camera.position.y -= this.deadTilt * 1.1;
+    // On foot: the head bobs with the stride, leans into a sidestep or a turn, and dips on a landing.
+    const yaw = pl.view.yaw, cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const carried = pl.dead || pl.hovering;
+    const vf = this.viewFrame;
+    vf.speed = carried ? 0 : pl.speed;
+    vf.grounded = pl.grounded && !carried;
+    vf.strafe = carried ? 0 : pl.vel.x * cy - pl.vel.z * sy;
+    // The keys' turn in full, the mouse's at half: a flick of the wrist should not swim.
+    vf.turn = pl.dead ? 0 : pl.turning + 0.5 * THREE.MathUtils.clamp(this.turnRate - pl.turning, -4, 4);
+    vf.stride = pl.stride;
+    vf.dashing = pl.dashing;
+    vf.reduced = this.reducedMotion;
+    // Level while a webcam hand aims: its reticle is off-centre, and a rolled view would slide out from under it.
+    vf.level = this.handAiming;
+    const m = this.view.step(dt, vf);
+    this.camera.position.x += cy * m.x;
+    this.camera.position.z -= sy * m.x;
+    this.camera.position.y += m.y;
     // A spell may tip the view up to show what hangs overhead; it eases there and back.
     this.lift += (this.liftWant - this.lift) * Math.min(1, dt * 3);
     this.liftWant = 0;
-    this.camera.rotation.set(THREE.MathUtils.clamp(pl.view.pitch + this.lift, -1.45, 1.45), pl.view.yaw, this.deadTilt * 0.6);
-    if (this.shake > 0) {
-      this.shake = Math.max(0, this.shake - dt * (0.9 + this.shake * 1.1));
-      // Trauma squared, driven by a few fast sines: a shudder with weight, not white noise.
-      const s = this.shake * this.shake;
-      const t = this.time;
-      const nx = Math.sin(t * 61.3) * 0.6 + Math.sin(t * 37.1 + 1.7) * 0.4;
-      const ny = Math.sin(t * 53.7 + 0.6) * 0.6 + Math.sin(t * 29.9 + 4.1) * 0.4;
-      const nr = Math.sin(t * 47.3 + 2.2) * 0.6 + Math.sin(t * 23.3 + 0.3) * 0.4;
-      this.camera.position.x += nx * s * 0.2;
-      this.camera.position.y += ny * s * 0.24;
-      this.camera.rotation.x += ny * s * 0.022;
-      this.camera.rotation.y += nx * s * 0.016;
-      this.camera.rotation.z += nr * s * 0.03;
+    this.camera.rotation.set(THREE.MathUtils.clamp(pl.view.pitch + this.lift, -1.45, 1.45), pl.view.yaw, this.deadTilt * 0.6 + m.roll);
+    // Trauma squared, driven by a few fast sines: a shudder with weight, not white noise.
+    const s = this.trauma.step(dt) * (this.reducedMotion ? VIEW.reducedShake : 1);
+    if (s > 0) {
+      const n = shakeNoise(this.time, this.shakeN);
+      this.camera.position.x += n.x * s * 0.2;
+      this.camera.position.y += n.y * s * 0.24;
+      this.camera.rotation.x += n.y * s * 0.022;
+      this.camera.rotation.y += n.x * s * 0.016;
+      this.camera.rotation.z += n.r * s * 0.03;
     }
+    // Field of view: wider at a sprint, a kick wider on a dash or a lunge, punched in on a release.
     const zoom = this.zoom.step(dt);
-    if (this.fovPunch > 0 || zoom !== 0 || this.camera.fov !== BASE_FOV) {
-      this.fovPunch = Math.max(0, this.fovPunch - dt * 2.2);
-      const fov = BASE_FOV + 16 * this.fovPunch * this.fovPunch * (3 - 2 * this.fovPunch) + zoom;
-      if (Math.abs(fov - this.camera.fov) > 0.01) {
-        this.camera.fov = fov;
-        this.camera.updateProjectionMatrix();
-      }
+    this.fovPunch = Math.max(0, this.fovPunch - dt * 2.2);
+    const punch = 16 * this.fovPunch * this.fovPunch * (3 - 2 * this.fovPunch) * (this.reducedMotion ? 0.4 : 1);
+    const fov = BASE_FOV + m.fov + punch + zoom;
+    if (Math.abs(fov - this.camera.fov) > 0.01) {
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
     }
     this.camera.updateMatrixWorld();
+  }
+
+  private fxP = new THREE.Vector3();
+  private fxV = new THREE.Vector3();
+
+  /** The feet come down: a hard landing dips the view, bumps what is held and kicks up dust; a soft one barely shows. */
+  private landFx(fallSpeed: number) {
+    const pl = this.player;
+    this.view.land(fallSpeed);
+    this.handLag.land(fallSpeed);
+    const k = landImpact(fallSpeed);
+    if (k < LAND_DUST) return;
+    if (k > LAND_SHAKE) this.addShake(0.2 * k);
+    const p = this.fxP.set(pl.pos.x, pl.pos.y + 0.15, pl.pos.z);
+    if (pl.inWater) this.fx.mist.emit({ count: Math.round(4 + 8 * k), pos: p, spread: 0.8, vel: this.fxV.set(0, 1.5 + 2 * k, 0), color: '#e4f3f7', color2: '#a9d3e0', size: 0.6 + 0.5 * k, life: 0.7, speed: 1.5 + 1.5 * k, gravity: 5, drag: 1.2, grow: 1.3 });
+    else this.fx.dust.emit({ count: Math.round(2 + 10 * k), pos: p, spread: 0.7 + 0.6 * k, vel: this.fxV.set(0, 0.4 + 0.8 * k, 0), color: '#d9c9a4', color2: '#b7c08a', size: 0.55 + 0.75 * k, life: 0.7 + 0.6 * k, speed: 1.4 + 2.2 * k, drag: 2.4, grow: 1.6 });
+  }
+
+  /** The player's own dash: its sound, the HUD's cooldown, a kick of the view with speed lines, dust off the heels. */
+  private dashFx(readyIn: number) {
+    const pl = this.player;
+    this.sfx.dash();
+    this.events.onDash?.(readyIn);
+    if (!this.reducedMotion) {
+      this.fovKick(0.5);
+      this.post.kick(0.12);
+    }
+    const p = this.fxP.set(pl.pos.x, pl.pos.y + 0.2, pl.pos.z);
+    const d = pl.dashDir;
+    if (pl.grounded && !pl.inWater) this.fx.dust.emit({ count: 6, pos: p, spread: 0.6, vel: this.fxV.set(-d.x * 2.5, 0.8, -d.z * 2.5), color: '#d9c9a4', color2: '#b7c08a', size: 0.7, life: 0.7, speed: 1.2, drag: 2.2, grow: 1.7 });
+    else this.fx.mist.emit({ count: 6, pos: p, spread: 0.5, vel: this.fxV.set(-d.x * 3, 0.3, -d.z * 3), color: '#ffffff', color2: '#cfe6ee', size: 0.5, life: 0.4, speed: 1, drag: 2.5, grow: 1.5 });
+  }
+
+  /** The second jump: its own sound and a small ring of pale air pushed down from under the feet. */
+  private airJumpFx() {
+    const pl = this.player;
+    this.sfx.airJump();
+    this.view.jump();
+    this.fx.mist.emit({ count: 9, pos: this.fxP.set(pl.pos.x, pl.pos.y + 0.05, pl.pos.z), spread: 0.5, vel: this.fxV.set(0, -2.2, 0), color: '#ffffff', color2: '#cfe6ee', size: 0.5, life: 0.45, speed: 2.4, drag: 3, grow: 1.6 });
   }
 
   private frame() {
@@ -638,10 +768,16 @@ export class Game implements SpellContext {
     }
     this.edgeTurn.x += (edgeX - this.edgeTurn.x) * Math.min(1, dt * 12);
     this.edgeTurn.y += (edgeY - this.edgeTurn.y) * Math.min(1, dt * 12);
-    pl.step(dt, this.mode === 'none' ? { forward: 0, right: 0, sprint: false, jump: false, turn: 0 } : this.input);
+    pl.step(dt, this.mode === 'none' ? NO_KEYS : this.input);
     this.input.jump = false;
-    if (dt > 0) this.turnRate = (pl.view.yaw - this.lastYaw) / dt;
+    this.input.dash = false;
+    if (dt > 0) {
+      // (The mouse keeps the yaw within half a turn either way: take the short way round.)
+      this.turnRate = wrapAngle(pl.view.yaw - this.lastYaw) / dt;
+      this.tiltRate = (pl.view.pitch - this.lastPitch) / dt;
+    }
     this.lastYaw = pl.view.yaw;
+    this.lastPitch = pl.view.pitch;
     this.placeCamera(dt);
     // Game logic reads mesh poses: put moving pieces back on their real physics pose.
     this.destructibles.snap();
@@ -691,6 +827,10 @@ export class Game implements SpellContext {
       orbTarget = new THREE.Vector3(this.aimNdc.x * d * th * this.camera.aspect, (this.aimNdc.y - 0.06) * d * th, -d);
     }
     this.staff.visible = !pl.dead && this.bare < 0.97;
+    // What is held trails the view a little: down as the player rises, up as they fall, a bump on landing.
+    // Not while the staff floats at a tracked hand: there its orb has to sit on the reticle.
+    const lag = this.handLag.step(dt, this.turnRate, this.tiltRate, pl.grounded || pl.hovering || pl.dead ? 0 : pl.vel.y);
+    this.staffRig.position.y = this.handAiming ? 0 : lag.y;
     this.staff.update(dt, { time: this.time, charge: this.charging ? this.charge : 0, sway: pl.sway, speed: pl.speed, turn: this.turnRate, orbTarget: this.bare > 0.5 ? null : orbTarget, followScale: 0.4, stow: this.bare }, this.fx);
 
     // Area spells show where they will land.
@@ -725,7 +865,7 @@ export class Game implements SpellContext {
     const look = this.impactFrame.step(dt);
     this.post.setImpact(look.amount, look.inverted);
     // Speed lines: while a charge builds, and through a dash (the widened view).
-    const wantLines = Math.max(this.fovPunch, this.charging ? Math.pow(this.charge, 1.6) * 0.75 : 0);
+    const wantLines = Math.max(this.fovPunch, this.charging && this.spell !== 'push' ? Math.pow(this.charge, 1.6) * 0.75 : 0);
     this.speedLines += (wantLines - this.speedLines) * Math.min(1, dt * (wantLines > this.speedLines ? 10 : 5));
     this.post.setSpeed(this.speedLines);
     const tRender = performance.now();
@@ -912,15 +1052,19 @@ export class Game implements SpellContext {
       const cuppingSun = this.spell === 'sunfall' && this.sunfall.phase === 'held';
       const poses = spellHandPoses(this.spell, { charge: cuppingSun ? 1 : this.charging ? this.charge : 0, cast: this.thrust, appear: this.bare, time: this.time });
       const hands = [this.hand, this.hand2];
+      // The posed hands trail a fast turn like the staff does (tracked hands stay where the real ones are).
+      const lag = this.handLag.out;
       poses.forEach((p, i) => {
         hands[i].forceChirality(p.right);
-        hands[i].setLandmarks(toImageSpace(p.world, 0.5, 0.5, p.size), p.world, this.camera, 1, p.right ? 'Right' : 'Left', p.ndc);
+        hands[i].setLandmarks(toImageSpace(p.world, 0.5, 0.5, p.size), p.world, this.camera, 1, p.right ? 'Right' : 'Left', this.lagNdc.set(p.ndc.x + lag.x * 2, p.ndc.y + lag.y * 3.2));
       });
       for (let i = poses.length; i < 2; i++) hands[i].hide();
     } else this.hand.forceChirality(null);
     if (!n) return;
     for (const h of [this.hand, this.hand2]) if (h.visibleTarget) this.palms.push(h.palmPoint());
   }
+
+  private lagNdc = new THREE.Vector2();
 
   private startCharge(source: 'hand' | 'mouse') {
     if (this.charging === source) return;
@@ -929,7 +1073,8 @@ export class Game implements SpellContext {
     this.charging = source;
     this.charge = 0;
     this.chargeSound?.stop(0.1);
-    this.chargeSound = this.spell === 'eclipse' ? null : this.sfx.chargeLoop();
+    // Eclipse Gate and Almighty Push bring their own sound for the gather; Push wants quiet.
+    this.chargeSound = this.spell === 'eclipse' || this.spell === 'push' ? null : this.sfx.chargeLoop();
   }
 
   private stopCharge() {
@@ -1250,8 +1395,9 @@ export class Game implements SpellContext {
       return;
     }
     this.castInCharge = true;
+    // A spell that refuses the cast (too little charge, still resting) is not counted and gets no recoil.
+    if (this.current.cast?.(this, aim, power) === false) return;
     if (bareHands(this.spell)) this.castAge = 0;
-    this.current.cast?.(this, aim, power);
     const direction = stroke ? new THREE.Vector2((stroke.end.x - stroke.start.x) * this.camera.aspect, stroke.end.y - stroke.start.y).normalize() : undefined;
     this.afterCast(0.6 + power * 0.6, direction);
   }
@@ -1294,8 +1440,7 @@ export class Game implements SpellContext {
   // ---------------------------------------------------------------- shared spell helpers
 
   addShake(amount: number, at?: THREE.Vector3, reach = 70) {
-    const a = at ? shakeAt(amount, at.distanceTo(this.player.pos), reach) : amount;
-    this.shake = Math.min(1, this.shake + a);
+    this.trauma.add(at ? shakeAt(amount, at.distanceTo(this.player.pos), reach) : amount);
   }
 
   // ---------------------------------------------------------------- breaking the scenery
@@ -1430,7 +1575,7 @@ export class Game implements SpellContext {
     // A big hit near enough to matter: the world holds its breath, and the biggest flash to ink.
     // (`k` already carries both the size of the blast and how far away it is.)
     if (k > 0.3 && this.hitStop.trigger((k - 0.3) / 0.5)) this.stats.hitStops++;
-    if (k > 0.5 && s.strength > 0 && this.impactFrame.trigger()) {
+    if (k > 0.5 && s.strength > 0 && this.impactFrame.trigger((k - 0.5) / 0.5)) {
       this.post.aimImpact(s.u, s.v, flash);
       this.stats.impactFrames++;
     }
@@ -1489,12 +1634,17 @@ export class Game implements SpellContext {
 
   /** Turns the view to look at a world point. */
   lookAt(x: number, y: number, z: number) {
-    this.player.view = anglesToward(this.camera.position, { x, y, z });
+    // From the steady eye (where the aim ray starts), not from a camera in mid bob or shake.
+    const eye = this.player.eye(this.fxP);
+    eye.y += this.eyeLift;
+    this.player.view = anglesToward(eye, { x, y, z });
     this.placeCamera(0);
   }
 
   teleport(x: number, z: number, yaw = 0) {
     this.player.teleport(x, z, yaw);
+    this.view.reset();
+    this.handLag.reset();
     this.placeCamera(0);
   }
 

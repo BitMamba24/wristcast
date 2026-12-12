@@ -12,7 +12,7 @@ import type { VolumeFx } from '../volume';
 import type { Bolts } from '../bolts';
 import type { MoodId } from '../reaction';
 
-export type SpellId = 'fireball' | 'meteor' | 'singularity' | 'tornado' | 'vortex' | 'storm' | 'sunlance' | 'star' | 'skyrend' | 'eclipse' | 'sunfall';
+export type SpellId = 'fireball' | 'meteor' | 'singularity' | 'tornado' | 'vortex' | 'storm' | 'sunlance' | 'star' | 'skyrend' | 'eclipse' | 'sunfall' | 'push';
 
 /**
  * How a spell is cast.
@@ -68,6 +68,8 @@ export interface DebrisApi {
 
 export interface GrassApi {
   burn(x: number, z: number, radius: number, amount?: number): void;
+  /** Strips the grass to bare earth in a circle, with no heat and no flames. */
+  scour?(x: number, z: number, radius: number): void;
 }
 
 export interface SpellContext {
@@ -117,6 +119,8 @@ export interface SpellContext {
   player: {
     pos: THREE.Vector3;
     readonly dead: boolean;
+    /** True while some spell holds the player in the air (see hover). */
+    readonly hovering: boolean;
     /** Holds the player this many metres above where they stood (call every frame); null sets them down. */
     hover(height: number | null): void;
     heal(amount: number): void;

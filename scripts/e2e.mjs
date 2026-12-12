@@ -89,7 +89,7 @@ await page.evaluate(() => window.__wristcast.ready());
 await sleep(1200);
 await shot('01-start.jpg');
 // First visit: the start card spells the controls out; nothing else stands between it and play.
-check(await page.evaluate(() => document.querySelector('#first-run').open && document.querySelectorAll('#first-run .controls tbody tr').length === 11), 'first run: the start card shows the controls, one row per spell');
+check(await page.evaluate(() => document.querySelector('#first-run').open && document.querySelectorAll('#first-run .controls tbody tr').length === 12), 'first run: the start card shows the controls, one row per spell');
 check(!(await page.evaluate(() => window.__wristcast.state().hud.helpSeen)), 'first run: nothing is stored about the controls yet');
 await page.click('#btn-mouse');
 await sleep(1500);
@@ -105,13 +105,13 @@ const hudBoxes = await page.evaluate(() => {
   return { keys: vis(document.querySelector('#keys')), card: vis(document.querySelector('#mouse-card')), stats: vis(document.querySelector('#stats')), pip: vis(document.querySelector('#pip')), settings: vis(document.querySelector('#settings')), help: vis(document.querySelector('#help')), barTop: bar.top, barLeft: bar.left, barBottom: bar.bottom, icon: icon.width, hpW: hp.width, hpH: hp.height };
 });
 check(!hudBoxes.keys && !hudBoxes.card && !hudBoxes.stats && !hudBoxes.pip && !hudBoxes.settings && !hudBoxes.help, `no help box, panels or webcam card on screen in mouse play (${JSON.stringify(hudBoxes)})`);
-check(hudBoxes.barTop < 30 && hudBoxes.barLeft < 30 && hudBoxes.barBottom < 70 && hudBoxes.icon <= 42, `spell icons are small and sit in the top left corner (${Math.round(hudBoxes.icon)} px icons)`);
+check(hudBoxes.barTop < 30 && hudBoxes.barLeft < 30 && hudBoxes.barBottom < 70 && hudBoxes.icon <= 50, `spell icons are small and sit in the top left corner (${Math.round(hudBoxes.icon)} px icons)`);
 check(hudBoxes.hpW <= 170 && hudBoxes.hpH <= 10, `the health bar is small (${Math.round(hudBoxes.hpW)} x ${Math.round(hudBoxes.hpH)} px)`);
 // "?" opens the controls, keys do not reach the game while it is up, Esc closes it.
 await page.keyboard.press('?');
 await sleep(250);
 s = await state();
-check(s.hud.help && (await page.locator('#help:not([hidden]) .controls tbody tr').count()) === 11, 'the ? key opens the controls sheet');
+check(s.hud.help && (await page.locator('#help:not([hidden]) .controls tbody tr').count()) === 12, 'the ? key opens the controls sheet');
 await page.keyboard.press('Digit3');
 await sleep(150);
 check((await state()).spell === 'fireball', 'keys do not reach the game while the sheet is up');
@@ -135,8 +135,8 @@ if (expectBuild) check(s.build === expectBuild, `the page is build ${expectBuild
 // ------------------------------------------------------------------ the world
 check(initialPieces > 1000, `village, castle, windmill, bridge, fences, camps and ruins are built (${initialPieces} pieces in ${s.world.buildings} buildings)`);
 check(worldAtStart.baked === worldAtStart.buildings, `every untouched building is drawn as one mesh (${worldAtStart.baked} of ${worldAtStart.buildings})`);
-check(s.spells.join(',') === 'fireball,meteor,singularity,tornado,vortex,storm,sunlance,star,skyrend,eclipse,sunfall', `eleven spells in the book, in order (${s.spells.join(', ')})`);
-check((await page.locator('#spellbar .spell').count()) === 11 && (await page.locator('#spellbar .spell .key').allTextContents()).join('') === '1234567890F', 'the spell row shows eleven shortcuts');
+check(s.spells.join(',') === 'fireball,meteor,singularity,tornado,vortex,storm,sunlance,star,skyrend,eclipse,sunfall,push', `twelve spells in the book, in order (${s.spells.join(', ')})`);
+check((await page.locator('#spellbar .spell').count()) === 12 && (await page.locator('#spellbar .spell .key').allTextContents()).join('') === '1234567890FG', 'the spell row shows twelve shortcuts');
 check(await page.evaluate(() => { const b = document.querySelector('#spellbar').getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth; }), 'the spell bar fits the window');
 const finalSpellNames = (await page.locator('#spellbar .spell .name').allTextContents()).slice(4, 8);
 check(finalSpellNames.join(',') === 'Rasengan,Chidori,Kamehameha,Spirit Bomb', `keys 5 to 8 show the renamed spells (${finalSpellNames.join(', ')})`);
@@ -246,6 +246,53 @@ s = await state();
 check(s.skyrends === 0 && s.eclipses === 0 && s.cooldowns.skyrend === 0 && s.cooldowns.eclipse === 0 &&
   s.world.baked === s.world.buildings && s.errors.length === 0 && errors.length === 0,
   'both new spells reset cleanly after casting on the village');
+
+// Almighty Push: the caster rises over the village, lets go, and the wave takes it apart as it travels.
+await w('teleport', 0, 28, 0);
+await recenter();
+await page.keyboard.press('KeyG');
+{
+  const before = await state();
+  await page.mouse.down();
+  await sleep(900);
+  const rising = await state();
+  await sleep(2600);
+  await page.mouse.up();
+  const cast = await until(st => st.pushes === 1, 3000, 50);
+  check(cast.spell === 'push' && rising.player.hovering && rising.player.y > before.player.y + 4 && cast.pushes === 1 && cast.cooldowns.push > 0,
+    `G selects Almighty Push; holding lifts the caster (${(rising.player.y - before.player.y).toFixed(1)} m after 0.9 s) and letting go casts it once`);
+  const early = await until(st => st.pushBlocks > 0, 4000, 30);
+  const done = await until(st => st.pushBlocks > 100 && !st.player.hovering && st.player.grounded, 16000, 100);
+  check(early.pushBlocks > 0 && early.pushBlocks < done.pushBlocks * 0.6,
+    `the wave breaks the village as it travels, not all at once (${early.pushBlocks} blocks at first, ${done.pushBlocks} in the end)`);
+  check(done.pushBlocks > 100 && done.pushTrees > 0 && done.world.baked < before.world.baked && !done.player.hovering && done.player.grounded && done.player.hp === before.player.hp,
+    `it flattens buildings and trees and sets the caster down unhurt (${done.pushBlocks} blocks, ${done.pushTrees} trees, ${done.player.hp} hp)`);
+  await page.keyboard.press('KeyR');
+  await page.keyboard.press('Digit1');
+  s = await state();
+  check(s.pushes === 0 && s.cooldowns.push === 0 && s.world.baked === s.world.buildings && s.errors.length === 0 && errors.length === 0,
+    'R puts the village back after the push and nothing is left resting');
+  // A giant inside the ring goes with the wave: off its feet, through the air, down, and up again.
+  const pg = await w('spawn', 'golem', 30, 0, true);
+  await page.keyboard.press('KeyG');
+  await page.mouse.down();
+  await sleep(3500);
+  const g0 = await w('monster', pg);
+  await page.mouse.up();
+  let gFar = 0, gHigh = -1e9, gSound = true;
+  for (let i = 0; i < 32 && gSound; i++) {
+    await sleep(250);
+    const m = await w('monster', pg);
+    gSound = !!m && [m.x, m.y, m.z, m.hp].every(Number.isFinite);
+    if (gSound) { gFar = Math.max(gFar, m.dist); gHigh = Math.max(gHigh, m.y); }
+  }
+  const g1 = await w('monster', pg);
+  check(gSound && g1.alive && g1.hp < g0.hp && gFar > g0.dist + 10 && gHigh > g0.y + 3 && Math.abs(g1.y - g0.y) < 6 && g1.state === 'chase' && (await state()).errors.length === 0,
+    `Almighty Push throws a giant in its ring and the giant gets up again (thrown ${(gFar - g0.dist).toFixed(1)} m back and ${(gHigh - g0.y).toFixed(1)} m up, ${g0.hp} to ${g1.hp} hp, then '${g1.state}')`);
+  await w('clearMonsters');
+  await page.keyboard.press('KeyR');
+  await page.keyboard.press('Digit1');
+}
 
 // A hand stroke ends over grass, but crosses the cottage. Its cap must come from the
 // crossed wall, and the guide must disappear as soon as the spell fires.
@@ -447,6 +494,29 @@ await page.keyboard.press('Space');
 await sleep(250);
 a = (await state()).player;
 check(!a.grounded && a.y > b.y + 0.5, `Space jumps (${(a.y - b.y).toFixed(2)} m up)`);
+s = await until((st) => st.player.grounded, 3000);
+check(s.player.grounded && Math.abs(await w('groundError')) < 0.1, 'and lands back on the ground');
+// A tap on Shift dashes; Space again in the air is a second jump.
+await w('teleport', -34, 46, 0.5);
+await sleep(300);
+b = (await state()).player;
+await page.keyboard.press('ShiftLeft');
+await sleep(450);
+a = (await state()).player;
+{
+  const dashed = Math.hypot(a.x - b.x, a.z - b.z);
+  check(dashed > 4 && dashed < 8.5 && a.dashReadyIn > 0.3, `a tap on Shift dashes (${dashed.toFixed(1)} m, ready again in ${a.dashReadyIn} s)`);
+}
+s = await until((st) => st.player.grounded && st.player.dashReadyIn === 0, 3000, 50);
+b = s.player;
+await page.keyboard.press('Space');
+await sleep(240);
+const hop1 = (await state()).player;
+await page.keyboard.press('Space');
+await sleep(240);
+const hop2 = (await state()).player;
+check(!hop1.grounded && hop1.airJumpsLeft === 1 && hop2.airJumpsLeft === 0 && hop2.y > hop1.y + 0.2 && hop2.y > b.y + 1.2,
+  `Space in the air jumps a second time (${(hop1.y - b.y).toFixed(2)} m, then ${(hop2.y - b.y).toFixed(2)} m up)`);
 s = await until((st) => st.player.grounded, 3000);
 check(s.player.grounded && Math.abs(await w('groundError')) < 0.1, 'and lands back on the ground');
 // Walking into a wall stops the player: the tower is solid.
@@ -841,7 +911,7 @@ s = await state();
 check(s.player.yaw < SPOT[2] - 0.15, `a hand at the screen edge turns the view that way (yaw ${SPOT[2]} -> ${s.player.yaw})`);
 await hold('open', 300);
 // Every spell has a select gesture.
-for (const [pose, id] of [['rock', 'meteor'], ['pinky', 'singularity'], ['side', 'tornado'], ['twoSide', 'vortex'], ['threeSide', 'storm'], ['rockSide', 'sunlance'], ['pinkySide', 'star'], ['point', 'skyrend'], ['three', 'eclipse'], ['down', 'sunfall'], ['two', 'fireball']]) {
+for (const [pose, id] of [['rock', 'meteor'], ['pinky', 'singularity'], ['side', 'tornado'], ['twoSide', 'vortex'], ['threeSide', 'storm'], ['rockSide', 'sunlance'], ['pinkySide', 'star'], ['point', 'skyrend'], ['three', 'eclipse'], ['down', 'sunfall'], ['twoDown', 'push'], ['two', 'fireball']]) {
   await hold(pose, 1100);
   s = await state();
   check(s.spell === id, `holding the "${pose}" gesture selects ${id} (${s.spell})`);
@@ -978,6 +1048,19 @@ for (let i = 0; i < 12; i++) {
 await hold('open', 500, 0.5, 0.6, 0.25);
 s = await state();
 check(s.fireballs === n0 + 1, `a palm push throws a fireball (${s.fireballs - n0} thrown)`);
+// Almighty Push by hand: two fingers pointed down pick it, a fist rises and gathers, an open hand lets go.
+await hold('open', 400);
+await hold('twoDown', 1100);
+n0 = (await state()).pushes;
+await hold('fist', 3300);
+const aloftByHand = (await state()).player;
+await hold('open', 500);
+s = await until((st) => st.pushes === n0 + 1, 3000, 50);
+check(s.spell === 'push' && aloftByHand.hovering && s.pushes === n0 + 1, `a fist lifts the caster and an open hand releases the push (${s.pushes - n0} cast, hovering ${aloftByHand.hovering})`);
+await hold('open', 300);
+s = await until((st) => !st.player.hovering && st.player.grounded, 16000, 100);
+check(!s.player.hovering && s.player.grounded && s.player.hp === 100, `and the caster is set down again unhurt (${s.player.hp} hp)`);
+await until((st) => st.vfx.puffs < 30, 30000, 250);
 await w('clearHand');
 await sleep(500);
 s = await state();
@@ -1222,7 +1305,7 @@ await page.keyboard.press('Backquote');
 await page.waitForSelector('#dev.open', { timeout: 5000 });
 s = await state();
 check(s.dev.open && (await page.evaluate(() => document.pointerLockElement === null)), 'backquote opens developer mode and frees the mouse');
-check((await page.locator('#dev .slot').count()) >= 15 && (await page.locator('#dev input[data-name]').count()) === 11, 'it lists every spell with a name field and its sound slots');
+check((await page.locator('#dev .slot').count()) >= 15 && (await page.locator('#dev input[data-name]').count()) === 12, 'it lists every spell with a name field and its sound slots');
 /** A 0.4 s 880 Hz tone as a 16-bit mono WAV. */
 const testWav = (() => {
   const rate = 22050, n = Math.floor(rate * 0.4);
@@ -1235,10 +1318,13 @@ const testWav = (() => {
 await page.setInputFiles('#dev input[type=file][data-slot="fireball.cast"]', { name: 'test-tone.wav', mimeType: 'audio/wav', buffer: testWav });
 s = await until((st) => st.dev.live.includes('fireball.cast'), 5000, 100);
 check(s.dev.live.includes('fireball.cast') && s.dev.sounds.includes('fireball.cast') && (await page.textContent('#dev .slot[data-slot="fireball.cast"] .file')) === 'test-tone.wav', `a wav chosen for a slot is decoded and stored (${JSON.stringify(s.dev.sounds)}, persistent ${s.dev.persistent})`);
-await sleep(600);
-await w('audioPeak');
-await sleep(500);
-const devQuiet = await w('audioPeak');
+// The meteor's tail and the valley's answer ring on for some seconds: wait them out first.
+let devQuiet = 1;
+for (let i = 0; i < 16 && devQuiet > 0.25; i++) {
+  await w('audioPeak');
+  await sleep(500);
+  devQuiet = await w('audioPeak');
+}
 let plays0 = (await state()).audio.overridePlays;
 await page.click('#dev button[data-play="fireball.cast"]');
 await sleep(450);

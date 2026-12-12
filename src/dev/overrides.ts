@@ -42,6 +42,9 @@ export const SOUND_SLOTS: SoundSlot[] = [
   { id: 'sunfall.hold', spell: 'sunfall', label: 'Sun in the hand (loop)' },
   { id: 'sunfall.cast', spell: 'sunfall', label: 'Throw the sun' },
   { id: 'sunfall.impact', spell: 'sunfall', label: 'Solar blast' },
+  { id: 'push.charge', spell: 'push', label: 'Rise and gather' },
+  { id: 'push.cast', spell: 'push', label: 'Release' },
+  { id: 'push.impact', spell: 'push', label: 'The wave crosses the valley' },
 ];
 
 export const MAX_NAME = 24;

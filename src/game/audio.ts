@@ -1,11 +1,20 @@
 // Sound. Recorded samples (CC0, see public/audio/CREDITS.txt) are layered per event, placed
-// in 3D with HRTF panners, sent partly to a generated outdoor reverb, and limited on the
-// master bus. Every play varies pitch and level a little so repeats never sound identical.
-// Nothing is created or downloaded until the first user gesture (unlock), so the page is
-// silent until the player clicks or presses a key. If a sample is missing or still
-// loading, a small synthesized stand-in plays for the main spell sounds.
+// in 3D with HRTF panners, sent partly to a generated outdoor reverb and to one echo off
+// the far hills, and limited on the master bus. Every play varies pitch and level a little
+// so repeats never sound identical. Nothing is created or downloaded until the first user
+// gesture (unlock), so the page is silent until the player clicks or presses a key. If a
+// sample is missing or still loading, a small synthesized stand-in plays for the main
+// spell sounds. The decisions (which surface, how loud the birds) are pure math in audioMix.ts.
+//
+//   one-shot or loop -> filters -> gain -> panner -+-> dry (or the ambience bus, which impacts dip)
+//                                                  +-> reverb send, echo send
+//   dry + reverb + echo -> master (volume) -> thinner -> duck -> muffle -> limiter -> soft clip -> out
+//   interface sounds -> ui (volume) -> limiter: never ducked or muffled
 
 import type * as THREE from 'three';
+import { ambienceMix, chargeFromRate, CHARGE_FULL, dipDepth, EARS_UP, fearAfter, fearDecay, giantFresh, giantNearness, landMix, selectRate, shimmerMix, softClipCurve, sprinting, stepMix, surfaceAt, type Surface } from './audioMix';
+import { buildWorld, WATER_LEVEL } from './world/heightmap';
+import { PUSH_STILL } from './spells/pushWave';
 
 interface ManifestEntry {
   file: string;
@@ -43,6 +52,14 @@ export interface PlayOptions {
   bend?: [number, number];
   /** Plays it backwards, so that it swells and ends `reverse` seconds after it starts. */
   reverse?: number;
+  /** Plain left-right panning instead of HRTF: for many small far sounds at once. */
+  flat?: boolean;
+  /** Share sent to the echo off the far hills (0..1): only the largest sounds. */
+  echo?: number;
+  /** Part of the ambience: impacts make it step back for a moment. */
+  ambient?: boolean;
+  /** An interface sound: straight to the output, never ducked, muffled or given a room. */
+  ui?: boolean;
 }
 
 export interface LoopHandle {
@@ -57,7 +74,13 @@ export interface LoopHandle {
 
 const VOLUME_KEY = 'wristcast.volume';
 const MUTE_KEY = 'wristcast.muted';
-const MAX_VOICES = 56;
+const MAX_VOICES = 64;
+/**
+ * Almighty Push: seconds of true silence between the release and its blow. The spell
+ * holds still this long after it calls `pushRelease` (its PUSH_STILL) and then lets the
+ * wave leave with a flash: the two must stay equal, so the blow lands on the flash.
+ */
+export const PUSH_BEAT = PUSH_STILL;
 const DEAD_LOOP: LoopHandle = { setGain() {}, setRate() {}, setPos() {}, stop() {}, alive: false };
 
 /**
@@ -77,6 +100,7 @@ export const SLOT_METHODS: Record<string, string> = {
   'sunfall.grab': 'sunfallGrab', 'sunfall.hold': 'sunfallHold',
   'sunfall.cast': 'sunfallThrow', 'sunfall.impact': 'sunfallImpact',
   'eclipse.charge': 'eclipseCharge', 'eclipse.cast': 'eclipseOpen', 'eclipse.impact': 'eclipseFall',
+  'push.charge': 'pushGather', 'push.cast': 'pushRelease', 'push.impact': 'pushWave',
 };
 
 /** Slots whose sound goes on for as long as the spell does: a custom file there is looped. */
@@ -88,11 +112,21 @@ export class Sfx {
   /** Between the master and the limiter: a gap of silence before a great blast, and the muffled ears after it. */
   private duck: GainNode | null = null;
   private muffle: BiquadFilterNode | null = null;
+  /** A high-pass ahead of the duck: raised, it takes the body out of the world (the push gathering). */
+  private thinner: BiquadFilterNode | null = null;
   private post: AudioNode | null = null;
   private reversed = new Map<AudioBuffer, AudioBuffer>();
   private clickBuf: AudioBuffer | null = null;
   private dry: GainNode | null = null;
   private wet: GainNode | null = null;
+  /** The ambient beds go through here, so an impact can push them back for a moment. */
+  private amb: GainNode | null = null;
+  /** Interface sounds: after the duck and the muffle. */
+  private ui: GainNode | null = null;
+  /** The send into the echo off the far hills. */
+  private echo: GainNode | null = null;
+  /** The very last node (after the soft clip): what the player hears. */
+  private out: AudioNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
   private manifest: Record<string, ManifestEntry> = {};
   private buffers = new Map<string, AudioBuffer>();
@@ -113,7 +147,22 @@ export class Sfx {
   /** Samples decoded so far / known (for the HUD and tests). */
   loaded = 0;
   total = 0;
-  private ambient: { wind: LoopHandle; birds: LoopHandle; water: LoopHandle; crackle: LoopHandle } | null = null;
+  private ambient: { wind: LoopHandle; howl: LoopHandle; birds: LoopHandle; water: LoopHandle; crackle: LoopHandle; rumble: LoopHandle } | null = null;
+  /** 0..1: how much has just blown up nearby. Birds go quiet with it, and it fades. */
+  private fear = 0;
+  private fearAt = 0;
+  private birdsWere = 1;
+  /** Where the ambience bus rests: 1, or lower while a dark spell is over the valley. Impacts dip from here. */
+  private bed = 1;
+  /** Dark spells that are open now (a singularity, a storm, a taken sun), and a time until which the sky stays wrong. */
+  private darkLoops = new Set<LoopHandle>();
+  private darkUntil = 0;
+  /** Where the giant last put a foot down, and when (seconds). */
+  private giantPos: { x: number; y: number; z: number } | null = null;
+  private giantAt = -99;
+  private stepN = 0;
+  private lastStepAt = -9;
+  private earsFwd = { x: 0, z: -1 };
 
   // Developer mode: custom files per slot, and which slot is sounding right now.
   private custom = new Map<string, AudioBuffer>();
@@ -164,8 +213,20 @@ export class Sfx {
     this.muffle.type = 'lowpass';
     this.muffle.frequency.value = 20000;
     this.muffle.Q.value = 0.5;
-    this.master.connect(this.duck).connect(this.muffle).connect(limiter).connect(ctx.destination);
+    this.thinner = ctx.createBiquadFilter();
+    this.thinner.type = 'highpass';
+    this.thinner.frequency.value = 10;
+    this.thinner.Q.value = 0.5;
+    // The thinner sits before the duck: a filter moved fast rings low for a moment, and a gap must stay silent.
+    // Last of all a soft clip: straight until 0.8, then bent, so no peak the limiter lets through reaches full scale.
+    const clip = ctx.createWaveShaper();
+    clip.curve = softClipCurve();
+    this.master.connect(this.thinner).connect(this.duck).connect(this.muffle).connect(limiter).connect(clip).connect(ctx.destination);
     this.post = limiter;
+    this.out = clip;
+    this.ui = ctx.createGain();
+    this.ui.gain.value = this.muted ? 0 : this.volume;
+    this.ui.connect(limiter);
     // A 40 ms click of noise: one grain of crackle.
     this.clickBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.04), ctx.sampleRate);
     const cd = this.clickBuf.getChannelData(0);
@@ -173,9 +234,24 @@ export class Sfx {
     // A meter after the limiter: the tests read it to prove sound really comes out.
     this.meter = ctx.createAnalyser();
     this.meter.fftSize = 512;
-    limiter.connect(this.meter);
+    this.out.connect(this.meter);
     this.dry = ctx.createGain();
     this.dry.connect(this.master);
+    this.amb = ctx.createGain();
+    this.amb.connect(this.dry);
+    // One echo for the whole valley: the largest sounds come back off the far hills (about
+    // a hundred metres off, so 0.62 s there and back), darker and fainter each time.
+    this.echo = ctx.createGain();
+    const delay = ctx.createDelay(1.5);
+    delay.delayTime.value = 0.62;
+    const again = ctx.createGain();
+    again.gain.value = 0.3;
+    const hills = ctx.createBiquadFilter();
+    hills.type = 'lowpass';
+    hills.frequency.value = 1400;
+    hills.Q.value = 0.5;
+    this.echo.connect(delay).connect(hills).connect(again).connect(delay);
+    hills.connect(this.master);
     const conv = ctx.createConvolver();
     conv.buffer = this.makeImpulse(ctx);
     this.wet = ctx.createGain();
@@ -338,6 +414,7 @@ export class Sfx {
       /* ignore */
     }
     if (this.master && this.ctx) this.master.gain.setTargetAtTime(m ? 0 : this.volume, this.ctx.currentTime, 0.03);
+    if (this.ui && this.ctx) this.ui.gain.setTargetAtTime(m ? 0 : this.volume, this.ctx.currentTime, 0.03);
   }
 
   setVolume(v: number) {
@@ -348,6 +425,7 @@ export class Sfx {
       /* ignore */
     }
     if (this.master && this.ctx && !this.muted) this.master.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.03);
+    if (this.ui && this.ctx && !this.muted) this.ui.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.03);
   }
 
   takePeak() {
@@ -365,6 +443,8 @@ export class Sfx {
       for (let i = 0; i < this.meterBuf.length; i += 4) this.peak = Math.max(this.peak, Math.abs(this.meterBuf[i]));
     }
     this.ears = { x: pos.x, y: pos.y, z: pos.z };
+    const flat = Math.hypot(fwd.x, fwd.z);
+    if (flat > 1e-3) this.earsFwd = { x: fwd.x / flat, z: fwd.z / flat };
     const l = ctx.listener;
     if (l.positionX) {
       const t = ctx.currentTime;
@@ -398,9 +478,9 @@ export class Sfx {
     return this.buffers.get(name)!;
   }
 
-  private panner(pos: THREE.Vector3, refDistance = 7) {
+  private panner(pos: THREE.Vector3, refDistance = 7, flat = false) {
     const p = this.ctx!.createPanner();
-    p.panningModel = 'HRTF';
+    p.panningModel = flat ? 'equalpower' : 'HRTF';
     p.distanceModel = 'inverse';
     p.refDistance = refDistance;
     p.maxDistance = 400;
@@ -455,13 +535,18 @@ export class Sfx {
     }
     let node: AudioNode = this.filtered(src, o);
     node = node.connect(g);
-    if (o.pos) node = node.connect(this.panner(o.pos, o.refDistance));
-    node.connect(this.dry);
-    const send = o.reverb ?? 0.25;
+    if (o.pos) node = node.connect(this.panner(o.pos, o.refDistance, o.flat));
+    node.connect(o.ui && this.ui ? this.ui : o.ambient && this.amb ? this.amb : this.dry);
+    const send = o.ui ? 0 : o.reverb ?? 0.25;
     if (send > 0) {
       const s = ctx.createGain();
       s.gain.value = send;
       node.connect(s).connect(this.wet);
+    }
+    if (o.echo && this.echo && !o.ui) {
+      const e = ctx.createGain();
+      e.gain.value = o.echo;
+      node.connect(e).connect(this.echo);
     }
     this.voices++;
     this.played++;
@@ -525,10 +610,57 @@ export class Sfx {
     const t = this.ctx.currentTime;
     const g = this.duck.gain;
     g.cancelScheduledValues(t);
-    g.setValueAtTime(1, t);
+    // From where the level is now: a world already thinned must not jump back up first.
+    g.setValueAtTime(Math.max(0, Math.min(1, g.value)), t);
     g.linearRampToValueAtTime(0, t + 0.006);
     g.setValueAtTime(0, t + seconds - 0.004);
     g.linearRampToValueAtTime(1, t + seconds);
+    this.gapEnds = t + seconds;
+  }
+
+  /** When the gap now running ends (audio clock). It comes back to full level by itself. */
+  private gapEnds = 0;
+  private thinOff: ((fade?: number) => void) | null = null;
+
+  /**
+   * The world thins: in the last third of `seconds` everything loses its body and sinks
+   * to `floor`, and stays there. Returns what puts it back. It also comes back by
+   * itself ten seconds later, so a spell that never lets go cannot leave the game quiet.
+   */
+  private thin(seconds: number, floor = 0.12): (fade?: number) => void {
+    const ctx = this.ctx;
+    if (!ctx || !this.duck || !this.thinner || ctx.state !== 'running' || (this.slot && this.custom.has(this.slot))) return () => {};
+    this.thinOff?.(0.02);
+    const t = ctx.currentTime;
+    const g = this.duck.gain, f = this.thinner.frequency;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(Math.max(floor, Math.min(1, g.value)), t);
+    g.linearRampToValueAtTime(1, t + 0.05);
+    g.setValueAtTime(1, t + seconds * 0.66);
+    g.exponentialRampToValueAtTime(floor, t + seconds);
+    g.setValueAtTime(floor, t + seconds + 9);
+    g.linearRampToValueAtTime(1, t + seconds + 10);
+    f.cancelScheduledValues(t);
+    f.setValueAtTime(10, t);
+    f.setValueAtTime(10, t + seconds * 0.66);
+    f.exponentialRampToValueAtTime(520, t + seconds);
+    f.setValueAtTime(520, t + seconds + 9);
+    f.exponentialRampToValueAtTime(10, t + seconds + 10);
+    let done = false;
+    const off = (fade = 0.12) => {
+      if (done) return;
+      done = true;
+      if (this.thinOff === off) this.thinOff = null;
+      const now = ctx.currentTime;
+      f.cancelScheduledValues(now);
+      f.setTargetAtTime(10, now, Math.max(0.05, fade / 3));
+      // A gap that is running ends at full level by itself: leave it its silence.
+      if (now < this.gapEnds) return;
+      g.cancelScheduledValues(now);
+      g.setTargetAtTime(1, now, Math.max(0.005, fade / 3));
+    };
+    this.thinOff = off;
+    return off;
   }
 
   /** Ears stunned: everything is muffled to `hz` after `delay`, held, then clears over `back` seconds. */
@@ -546,6 +678,16 @@ export class Sfx {
     f.exponentialRampToValueAtTime(20000, t + 0.4 + hold + back);
   }
 
+  /** The muffle follows `points` ([seconds from now, Hz]) and ends open: ears dulled in stages. */
+  private dull(points: [number, number][]) {
+    if (!this.ctx || !this.muffle || this.ctx.state !== 'running' || (this.slot && this.custom.has(this.slot))) return;
+    const now = this.ctx.currentTime;
+    const f = this.muffle.frequency;
+    f.cancelScheduledValues(now);
+    f.setValueAtTime(Math.max(300, Math.min(20000, f.value)), now);
+    for (const [at, hz] of points) f.exponentialRampToValueAtTime(Math.max(300, Math.min(20000, hz)), now + at);
+  }
+
   /** Eases the muffle toward `hz` (20000 = open): held while a singularity is open. */
   private muffleTo(hz: number, time = 0.3) {
     if (!this.ctx || !this.muffle) return;
@@ -559,8 +701,21 @@ export class Sfx {
     this.sunHum.stop(0.06);
     for (const stop of this.spellTails.values()) stop(0.06);
     this.spellTails.clear();
+    this.thinOff = null;
+    this.gathering = false;
+    this.gapEnds = 0;
+    this.pushLands = 0;
+    this.fear = 0;
+    this.darkUntil = 0;
+    this.darkLoops.clear();
+    this.giantAt = -99;
     if (!this.ctx || !this.duck || !this.muffle) return;
     const t = this.ctx.currentTime;
+    this.thinner?.frequency.cancelScheduledValues(t);
+    this.thinner?.frequency.setTargetAtTime(10, t, 0.02);
+    this.bed = 1;
+    this.amb?.gain.cancelScheduledValues(t);
+    this.amb?.gain.setTargetAtTime(1, t, 0.05);
     this.duck.gain.cancelScheduledValues(t);
     this.duck.gain.setTargetAtTime(1, t, 0.02);
     this.muffle.frequency.cancelScheduledValues(t);
@@ -598,7 +753,7 @@ export class Sfx {
     let pan: PannerNode | null = null;
     let node: AudioNode = own ? out : this.filtered(out, o);
     if (o.pos) node = node.connect((pan = this.panner(o.pos, o.refDistance)));
-    node.connect(this.dry);
+    node.connect(o.ambient && this.amb ? this.amb : this.dry);
     if ((o.reverb ?? 0.15) > 0) {
       const s = ctx.createGain();
       s.gain.value = o.reverb ?? 0.15;
@@ -671,29 +826,96 @@ export class Sfx {
   // ------------------------------------------------------------------ ambience
 
   private startAmbient() {
+    const bed = { ambient: true };
     this.ambient = {
-      wind: this.loop('amb_wind_loop', { gain: 0.3, reverb: 0 }),
-      birds: this.loop('amb_birds_loop', { gain: 0.16, reverb: 0.1 }),
-      water: this.loop('amb_water_loop', { gain: 0, reverb: 0.05 }),
-      crackle: this.loop('fire_crackle_loop', { gain: 0, reverb: 0.1 }),
+      wind: this.loop('amb_wind_loop', { ...bed, gain: 0.3, reverb: 0 }),
+      // The wind's voice on a hilltop and at a run: the same kind of wind, howling.
+      howl: this.loop('wind_howl_loop', { ...bed, gain: 0, highpass: 220, reverb: 0.1 }),
+      birds: this.loop('amb_birds_loop', { ...bed, gain: 0.16, reverb: 0.1 }),
+      water: this.loop('amb_water_loop', { ...bed, gain: 0, reverb: 0.05 }),
+      crackle: this.loop('fire_crackle_loop', { ...bed, gain: 0, reverb: 0.1 }),
+      // The giant in the ground. Not part of the bed: a blast does not push it back.
+      rumble: this.loop(this.has('sn_quake') ? 'sn_quake' : 'drone_low', { gain: 0, rate: 0.6, lowpass: 150, reverb: 0 }),
     };
   }
 
   /**
    * `water` 0..1: how close the river or lake is. `height` lifts the wind on hilltops.
    * `burning` 0..1: how hot the grass under the player is (crackle of a grass fire).
+   * What the engine knows by itself is added: blasts nearby silence the birds for a while,
+   * dark spells keep them away, and the ground rumbles as the giant comes near.
    */
   setAmbience(water: number, speed: number, height: number, burning = 0) {
+    const now = performance.now() / 1000;
+    this.fear = fearDecay(this.fear, now - this.fearAt);
+    this.fearAt = now;
     const a = this.ambient;
     if (!a) return;
-    a.crackle.setGain(0.55 * burning, 0.4);
-    a.water.setGain(0.5 * water * water, 0.3);
-    a.wind.setGain(0.24 + Math.min(0.3, height * 0.012) + Math.min(0.12, speed * 0.012), 0.5);
+    const g = this.giantPos;
+    const giant = g ? giantNearness(Math.hypot(g.x - this.ears.x, g.y - this.ears.y, g.z - this.ears.z)) * giantFresh(now - this.giantAt) : 0;
+    const m = ambienceMix({ water, speed, height, burning, fear: this.fear, dark: this.dark(), giant });
+    a.crackle.setGain(m.crackle, 0.4);
+    a.water.setGain(m.water, 0.3);
+    a.wind.setGain(m.wind, 0.5);
+    a.wind.setRate(m.windRate, 0.8);
+    a.howl.setGain(m.howl, 0.8);
+    // Birds stop at once and take their time to come back.
+    a.birds.setGain(m.birds, m.birds < this.birdsWere ? 0.25 : 2.5);
+    this.birdsWere = m.birds;
+    a.rumble.setGain(m.rumble, 0.6);
+    // Written only when it changes, so a dip that is running is left to finish.
+    if (m.bed !== this.bed && this.ctx && this.amb) {
+      this.bed = m.bed;
+      this.amb.gain.cancelScheduledValues(this.ctx.currentTime);
+      this.amb.gain.setTargetAtTime(m.bed, this.ctx.currentTime, 0.6);
+    }
+  }
+
+  /** 1 while a dark spell is open or the sky is still wrong after one, else 0. */
+  private dark() {
+    for (const l of this.darkLoops) if (!l.alive) this.darkLoops.delete(l);
+    return this.darkLoops.size > 0 || performance.now() / 1000 < this.darkUntil ? 1 : 0;
+  }
+
+  /** A spell that darkens the valley: while this loop lives, or for `seconds`. */
+  private darken<T extends LoopHandle | number>(what: T): T {
+    if (typeof what === 'number') this.darkUntil = Math.max(this.darkUntil, performance.now() / 1000 + what);
+    else if (what.alive) this.darkLoops.add(what);
+    return what;
+  }
+
+  /**
+   * Something blew up, `size` big (1 = a fireball, 2 and more = a meteor): the ambience
+   * steps back to make room for it and the birds go quiet, more so when it was close.
+   */
+  private scare(size: number, pos?: THREE.Vector3 | null, delay = 0) {
+    const near = this.near(pos), now = performance.now() / 1000;
+    this.fear = fearAfter(fearDecay(this.fear, now - this.fearAt), size, near);
+    this.fearAt = now;
+    const depth = dipDepth(size, near);
+    if (!this.ctx || !this.amb || depth < 0.03) return;
+    const t = this.ctx.currentTime + delay;
+    const g = this.amb.gain;
+    g.cancelScheduledValues(t);
+    g.setTargetAtTime((1 - depth) * this.bed, t, 0.015);
+    g.setTargetAtTime(this.bed, t + 0.25 + 0.2 * size, 0.5);
+  }
+
+  /**
+   * The valley answers a great blast `at` seconds from now: it is heard once more from far
+   * off, and then twice from the hills, each time slower and darker.
+   */
+  private answer(pos: THREE.Vector3, at: number, refDistance = 60, gain = 1) {
+    const sn = this.has('sn_far');
+    const o = { pos, refDistance, rateVar: 0.03 };
+    this.play(sn ? 'sn_far' : 'explosion_big', { ...o, delay: at + 0.6, gain: 0.5 * gain, rate: sn ? 0.8 : 0.5, lowpass: 1500, reverb: 0.2, echo: 0.6, shape: [[0, 1], [3, 0.4], [6, 0.01]] });
+    this.play(sn ? 'sn_boom' : 'explosion_big', { ...o, delay: at + 2.2, gain: 0.55 * gain, rate: 0.55, lowpass: 900, reverb: 0.5, echo: 0.3 });
+    this.play(sn ? 'sn_dark' : 'explosion', { ...o, delay: at + 3.3, gain: 0.45 * gain, rate: 0.55, lowpass: 600, reverb: 0.5, echo: 0.2 });
   }
 
   // ------------------------------------------------------------------ synthesized stand-ins
 
-  private noise(dur: number, filter: BiquadFilterType, f0: number, f1: number, gain: number, q = 1, attack = 0.005, delay = 0) {
+  private noise(dur: number, filter: BiquadFilterType, f0: number, f1: number, gain: number, q = 1, attack = 0.005, delay = 0, wet = true) {
     if (!this.ctx || !this.dry || !this.noiseBuf) return;
     if (this.slot && this.custom.has(this.slot)) return;
     gain *= this.volumeNow();
@@ -712,7 +934,7 @@ export class Sfx {
     g.gain.exponentialRampToValueAtTime(gain, t + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     src.connect(f).connect(g).connect(this.dry);
-    if (this.wet) g.connect(this.wet);
+    if (this.wet && wet) g.connect(this.wet);
     src.start(t, Math.random());
     src.stop(t + dur + 0.05);
   }
@@ -809,7 +1031,7 @@ export class Sfx {
 
   /** How near a place is to the ears, 0 (far) to 1 (right here). */
   private near(pos?: THREE.Vector3 | null) {
-    return Math.min(1, this.dist(pos) * 2.4);
+    return Math.min(1, this.dist(pos, 7) * 2.4);
   }
 
   /** Several loops and drones moved and stopped as one. `parts` are layers whose level is set by name. */
@@ -866,28 +1088,142 @@ export class Sfx {
     o.stop(t + dur + 0.05);
   }
 
-  private dist(pos?: THREE.Vector3 | null) {
-    // Sub-bass layers are not panned; scale them by distance instead.
+  private dist(pos?: THREE.Vector3 | null, ref = 7) {
+    // Sub-bass layers are not panned; scale them by distance instead (`ref`: their full-level radius, as a panner's).
     if (!pos || !this.ctx) return 1;
     const l = this.ctx.listener;
     const lx = l.positionX ? l.positionX.value : 0, ly = l.positionY ? l.positionY.value : 0, lz = l.positionZ ? l.positionZ.value : 0;
     const d = Math.hypot(pos.x - lx, pos.y - ly, pos.z - lz);
-    return 7 / (7 + 1.15 * Math.max(0, d - 7));
+    return ref / (ref + 1.15 * Math.max(0, d - ref));
   }
 
   // ------------------------------------------------------------------ UI and casting
 
-  select() {
-    if (!this.play('ui_select', { gain: 0.5, reverb: 0.05 })) this.tone('sine', 660, 990, 0.12, 0.06);
+  /** A short tone straight to the output: the voice of the interface. */
+  private blip(type: OscillatorType, f0: number, f1: number, dur: number, gain: number, delay = 0) {
+    const ctx = this.ctx;
+    if (!ctx || !this.ui || ctx.state !== 'running' || gain <= 0) return;
+    const t = ctx.currentTime + delay;
+    const o = ctx.createOscillator();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(this.ui);
+    o.start(t);
+    o.stop(t + dur + 0.03);
+    this.played++;
   }
 
-  /** The hum of a charging spell. `rate` rises with the charge. */
+  /**
+   * A spell is picked: a tick, with a note of its own when the game says which place in
+   * the bar it has (`index`, from 0), and a breath of air after it.
+   */
+  select(index?: number) {
+    const rate = selectRate(index);
+    if (!this.play('ui_select', { ui: true, gain: 0.42, rate, rateVar: index === undefined ? 0.05 : 0 })) this.blip('sine', 660 * rate, 990 * rate, 0.12, 0.06);
+    this.blip('triangle', 1320 * rate, 1300 * rate, 0.09, 0.022, 0.012);
+    this.noise(0.22, 'highpass', 5200, 7400, 0.012, 0.5, 0.05, 0.02);
+  }
+
+  /** The pointer moves onto something that can be pressed: barely there. */
+  uiHover() {
+    const now = performance.now() / 1000;
+    if (now - (this.lastPlayed.get('uiHover') ?? -9) < 0.05) return;
+    this.lastPlayed.set('uiHover', now);
+    this.blip('sine', 2100, 1750, 0.04, 0.035);
+  }
+
+  /** A button is pressed. */
+  uiClick() {
+    this.play('ui_select', { ui: true, gain: 0.3, rate: 1.35, rateVar: 0.03 });
+    this.blip('triangle', 700, 470, 0.05, 0.045);
+  }
+
+  /** A spell landed on the giant: a dry tick. A kill is lower, with two notes falling after it. */
+  hitConfirm(lethal = false) {
+    if (!lethal) {
+      if (!this.throttled('hitConfirm', 0.08, 'hit_3', { ui: true, gain: 0.22, rate: 1.9, highpass: 700, rateVar: 0.06 })) return;
+      this.blip('sine', 1500, 1150, 0.05, 0.05);
+      return;
+    }
+    this.play('hit_1', { ui: true, gain: 0.3, rate: 1.1, rateVar: 0.03 });
+    this.play('rune_chime_2', { ui: true, gain: 0.14, rate: 0.75, rateVar: 0 });
+    this.blip('triangle', 880, 880, 0.1, 0.05);
+    this.blip('triangle', 587.3, 587.3, 0.2, 0.05, 0.09);
+    this.blip('sine', 110, 55, 0.25, 0.09);
+  }
+
+  /** A spell that was resting can be cast again: two soft notes going up. */
+  cooldownReady() {
+    this.play('rune_chime_2', { ui: true, gain: 0.09, rate: 1.5, rateVar: 0 });
+    this.blip('sine', 784, 784, 0.08, 0.05);
+    this.blip('sine', 1174.7, 1174.7, 0.14, 0.05, 0.065);
+  }
+
+  /** Puts out the plain charge hum that is playing, if any (see chargeLoop). */
+  private chargeHush: (() => void) | null = null;
+  /** True while Almighty Push gathers: a plain charge hum started in that time is put out as well. */
+  private gathering = false;
+
+  /** The charge is full: a small bell, once. */
+  chargeFull() {
+    this.play('rune_chime_2', { gain: 0.2, rate: 1.5, rateVar: 0.01, reverb: 0.5 });
+    this.tone('sine', 1318.5, 1318.5, 0.3, 0.035);
+    this.tone('sine', 1975.5, 1975.5, 0.22, 0.02, 0.03);
+  }
+
+  /**
+   * The hum of a charging spell. The game sets its rate from the charge (0.75 + 0.9 x
+   * charge): the hum climbs with it, a shimmer above it opens and rises an octave, and a
+   * small bell says when the charge is full.
+   */
   chargeLoop(): LoopHandle {
-    return this.loop('magic_charge', { gain: 0.5, reverb: 0.3 });
+    this.chargeHush = null;
+    const hum = this.loop('magic_charge', { gain: 0.5, reverb: 0.3 });
+    if (!hum.alive) return hum;
+    // Pairs of sines a few hertz apart, so that it beats.
+    const shimmer = this.drone([['sine', 880, 0.5], ['sine', 886, 0.5], ['sine', 1320, 0.32], ['sine', 1327, 0.32], ['triangle', 2640, 0.08]], 7000, 0.04);
+    shimmer.setGain(shimmerMix(0).gain, 0.05);
+    let full = false, hushed = false;
+    // A spell with a charge sound of its own (Almighty Push) puts this one out.
+    this.chargeHush = () => {
+      hushed = true;
+      hum.setGain(0, 0.05);
+      shimmer.setGain(0, 0.05);
+    };
+    // The game may start this hum before or after the spell starts its gather.
+    if (this.gathering) this.chargeHush();
+    return {
+      get alive() {
+        return hum.alive;
+      },
+      setGain: (g, t) => !hushed && hum.setGain(g, t),
+      setRate: (r, t) => {
+        hum.setRate(r, t);
+        if (hushed) return;
+        const charge = chargeFromRate(r), m = shimmerMix(charge);
+        shimmer.setGain(m.gain, 0.08);
+        shimmer.setDetune(m.cents, 0.08);
+        if (charge >= CHARGE_FULL && !full) {
+          full = true;
+          this.chargeFull();
+        }
+      },
+      setPos: () => {},
+      stop: (f) => {
+        hum.stop(f);
+        shimmer.stop(f ?? 0.15);
+      },
+    };
   }
 
   crack(size = 1, pos?: THREE.Vector3 | null) {
     const k = Math.min(2, size);
+    this.scare(0.4 * k, pos);
     const ok = this.play('rock_hit', { pos, gain: 0.6 + k * 0.25, rateVar: 0.15 });
     this.play('stone_crumble', { pos, gain: 0.45 + k * 0.3, delay: 0.05, rate: 1.05 - k * 0.1, reverb: 0.35 });
     if (k > 0.8) this.play('debris_rattle', { pos, gain: 0.3 + k * 0.2, delay: 0.25 });
@@ -927,7 +1263,8 @@ export class Sfx {
   fireBurst(pos?: THREE.Vector3 | null) {
     if (!this.has('sn_boom')) return this.explosion(pos, 1);
     const d = this.dist(pos);
-    this.play('sn_boom', { pos, gain: 0.8, rate: 1.15, reverb: 0.45, bass: 6, shape: [[0, 1], [0.8, 0.3], [2.2, 0.001]] });
+    this.scare(1, pos);
+    this.play('sn_boom', { pos, gain: 0.8, rate: 1.15, reverb: 0.45, echo: 0.2, bass: 6, shape: [[0, 1], [0.8, 0.3], [2.2, 0.001]] });
     this.play('sn_fireball', { pos, gain: 0.8, rate: 1.1, reverb: 0.3, shape: [[0, 1], [1, 0.3], [3, 0.001]] });
     this.play('sn_slam', { pos, gain: 0.8, rate: 0.65, reverb: 0.3, bass: 6 });
     this.play('debris_rattle', { pos, gain: 0.4, delay: 0.3 + Math.random() * 0.15, reverb: 0.3 });
@@ -954,7 +1291,8 @@ export class Sfx {
 
   explosion(pos?: THREE.Vector3 | null, scale = 1) {
     const big = scale > 1.3;
-    const ok = this.play(big ? 'explosion_big' : 'explosion', { pos, gain: Math.min(1.5, 0.95 + scale * 0.2), rate: big ? 0.9 : 1 / Math.sqrt(Math.max(0.6, scale)), reverb: 0.55 });
+    this.scare(scale, pos);
+    const ok = this.play(big ? 'explosion_big' : 'explosion', { pos, gain: Math.min(1.5, 0.95 + scale * 0.2), rate: big ? 0.9 : 1 / Math.sqrt(Math.max(0.6, scale)), reverb: 0.55, echo: big ? 0.35 : 0.15 });
     if (big) this.play('explosion', { pos, gain: 1, rate: 0.75, reverb: 0.5 });
     // Low end first: the weight of a blast is below 120 Hz.
     this.play('explosion_sub', { pos, gain: 1.1, rate: 0.9 / Math.sqrt(Math.max(0.7, scale)), reverb: 0.25 });
@@ -1039,26 +1377,30 @@ export class Sfx {
    * seconds, and at last what it broke coming down.
    */
   meteorImpact(pos: THREE.Vector3) {
-    this.accent('meteor', pos, 0.9, 0.16);
+    this.accent('meteor', pos, 1.0, 0.16);
     if (!this.has('sn_boom')) {
       this.explosion(pos, 2);
       this.play('rock_impact', { pos, gain: 1.2, rate: 0.8, reverb: 0.6 });
       this.play('stone_crumble', { pos, gain: 0.8, delay: 0.35, rate: 0.8, reverb: 0.5 });
       this.tone('sine', 46, 22, 2.2, 0.8 * this.dist(pos), 0.02);
+      this.answer(pos, 0, 14);
       return;
     }
-    const d = this.dist(pos), n = this.near(pos);
+    // A meteor is always called down a long way off: its blast keeps its level twice as far as a small sound does.
+    const blast = { pos, refDistance: 14 };
+    const d = this.dist(pos, 14), n = this.near(pos);
     const at = 0.13;
     this.gap(at);
+    this.scare(2.5, pos, at);
     this.deafen(20000 * Math.pow(0.12, Math.min(1, n * 1.1)), at, 0.8, 3.6);
     const rv = { rateVar: 0.02 };
-    this.play('sn_boom', { pos, ...rv, delay: at, gain: 1.25, rate: 0.8, reverb: 0.5, bass: 9 });
-    this.play('sn_deep', { pos, ...rv, delay: at, gain: 1.2, rate: 0.66, reverb: 0.3, bass: 9 });
-    this.play('sn_dark', { pos, ...rv, delay: at, gain: 1.0, rate: 0.7, bass: 9 });
-    this.play('sn_slam', { pos, ...rv, delay: at, gain: 1.0, rate: 0.5, reverb: 0.3, bass: 9 });
-    this.play('sn_quake', { pos, ...rv, delay: at, gain: 1.3, rate: 0.85, lowpass: 260, shape: [[0, 1], [2, 0.8], [5, 0.4], [9, 0.06], [11.5, 0.001]] });
-    this.play('sn_fireball', { pos, ...rv, delay: at + 0.05, gain: 0.5, reverb: 0.2, shape: [[0, 1], [1.5, 0.4], [5, 0.07], [9.5, 0.002]] });
-    this.play('sn_tail', { pos, ...rv, delay: at + 0.06, gain: 0.6, rate: 0.78, reverb: 0.3, bass: 6, shape: [[0, 1], [2, 0.8], [5, 0.4], [9, 0.1], [12.5, 0.003]] });
+    this.play('sn_boom', { ...blast, ...rv, delay: at, gain: 1.25, rate: 0.8, reverb: 0.5, echo: 0.5, bass: 9 });
+    this.play('sn_deep', { ...blast, ...rv, delay: at, gain: 1.2, rate: 0.66, reverb: 0.3, echo: 0.4, bass: 9 });
+    this.play('sn_dark', { ...blast, ...rv, delay: at, gain: 1.0, rate: 0.7, bass: 9 });
+    this.play('sn_slam', { ...blast, ...rv, delay: at, gain: 1.0, rate: 0.5, reverb: 0.3, bass: 9 });
+    this.play('sn_quake', { ...blast, ...rv, delay: at, gain: 1.3, rate: 0.85, lowpass: 260, shape: [[0, 1], [2, 0.8], [5, 0.4], [9, 0.06], [11.5, 0.001]] });
+    this.play('sn_fireball', { ...blast, ...rv, delay: at + 0.05, gain: 0.5, reverb: 0.2, shape: [[0, 1], [1.5, 0.4], [5, 0.07], [9.5, 0.002]] });
+    this.play('sn_tail', { ...blast, ...rv, delay: at + 0.06, gain: 0.6, rate: 0.78, reverb: 0.3, bass: 6, shape: [[0, 1], [2, 0.8], [5, 0.4], [9, 0.1], [12.5, 0.003]] });
     // It comes back from the hills, lower each time.
     this.play('sn_far', { pos, delay: at + 0.9, gain: 0.5, rate: 0.9, lowpass: 1500, reverb: 0.5, shape: [[0, 1], [3, 0.5], [6.5, 0.02]] });
     this.play('sn_deep', { pos, delay: at + 1.15, gain: 0.8, rate: 0.5, reverb: 0.4, bass: 6 });
@@ -1079,7 +1421,7 @@ export class Sfx {
     this.play('sn_rubble', { pos, delay: at + 2.3, gain: 0.5, rate: 0.75, reverb: 0.35 });
     // Ears ringing, when it was close.
     const ctx = this.ctx;
-    if (ctx && this.post && n > 0.3 && !(this.slot && this.custom.has(this.slot))) {
+    if (ctx && this.post && ctx.state === 'running' && n > 0.3 && !(this.slot && this.custom.has(this.slot))) {
       const g = ctx.createGain();
       const t = ctx.currentTime + at;
       g.gain.setValueAtTime(1e-4, t);
@@ -1106,7 +1448,7 @@ export class Sfx {
     if (!this.has('sn_wind')) {
       this.play('suction', { pos, gain: 0.9, reverb: 0.4 });
       this.play('magic_whoosh_3', { pos, gain: 0.5, rate: 0.6, reverb: 0.5 });
-      return this.loop('drone_low', { pos, gain: 1.3, rate: 0.7, reverb: 0.4 });
+      return this.darken(this.loop('drone_low', { pos, gain: 1.3, rate: 0.7, reverb: 0.4 }));
     }
     const d = this.dist(pos), n = this.near(pos);
     // Opening: two blows played backwards so that they swell into the moment it tears open.
@@ -1128,10 +1470,10 @@ export class Sfx {
       ['sn_quake', { gain: 0.9, rate: 0.55, lowpass: 220, reverb: 0.2 }],
       ['sn_grind', { gain: 0.35, rate: 0.5, reverb: 0.3 }],
     ];
-    const loops = specs.map(([name, o]) => this.loop(name, { pos, ...o }));
+    const loops = specs.map(([name, o]) => this.loop(name, { pos, refDistance: 11, ...o }));
     const drone = this.drone([['sine', 29.1, 1], ['sine', 29.9, 1], ['sawtooth', 58.3, 0.4], ['sawtooth', 87.3, 0.25]], 130, 0.3 * d);
     this.muffleTo(20000 * Math.pow(0.1, Math.min(1, n * 0.9)), 0.5);
-    return this.layers(loops, specs.map(([, o]) => o.gain ?? 1), specs.map(([, o]) => o.rate ?? 1), [drone], {}, () => this.muffleTo(20000, 0.15));
+    return this.darken(this.layers(loops, specs.map(([, o]) => o.gain ?? 1), specs.map(([, o]) => o.rate ?? 1), [drone], {}, () => this.muffleTo(20000, 0.15)));
   }
 
   /** The beat of the open hole: something huge struck, far down. Faster as it closes. */
@@ -1169,10 +1511,12 @@ export class Sfx {
     const d = this.dist(pos);
     const at = 0.15;
     this.gap(at);
+    this.scare(2.5, pos, at);
+    this.darken(3);
     // Ears open again slowly: the first of it is heard through a wall.
     this.deafen(1500, -1, 0.5, 3.2);
     const rv = { rateVar: 0.02 };
-    this.play('sn_boom', { pos, ...rv, delay: at, gain: 1.2, rate: 0.55, bend: [2.2, 3.5], bass: 9, reverb: 0.5, shape: [[0, 1], [1.5, 0.5], [4, 0.1], [7, 0.002]] });
+    this.play('sn_boom', { pos, ...rv, delay: at, gain: 1.2, rate: 0.55, bend: [2.2, 3.5], bass: 9, reverb: 0.5, echo: 0.4, shape: [[0, 1], [1.5, 0.5], [4, 0.1], [7, 0.002]] });
     this.play('sn_deep', { pos, ...rv, delay: at, gain: 1.2, rate: 0.45, bend: [1.8, 4], bass: 9, reverb: 0.4, shape: [[0, 1], [2, 0.5], [5, 0.1], [8, 0.002]] });
     this.play('sn_dark', { pos, ...rv, delay: at, gain: 1.0, rate: 0.5, bass: 9, shape: [[0, 1], [1.5, 0.4], [4, 0.05], [7, 0.001]] });
     this.play('sn_slam', { pos, ...rv, delay: at, gain: 1.1, rate: 0.35, bass: 9, reverb: 0.4 });
@@ -1202,7 +1546,8 @@ export class Sfx {
     for (const [at, len, hz, g] of [[0, 0.07, 2200, 1.0], [0.035, 0.1, 1200, 0.75], [0.09, 0.2, 500, 0.65]]) this.noise(len, 'highpass', hz, hz, g * d, 0.5, 0.002, at);
     this.grains(16, 0.18, 0.5 * d);
     const rv = { rateVar: 0.03 };
-    this.play('sn_boom', { pos, ...rv, gain: 1.1, rate: 1.2, bass: 8, reverb: 0.5 });
+    this.scare(1.5, pos);
+    this.play('sn_boom', { pos, ...rv, gain: 1.1, rate: 1.2, bass: 8, reverb: 0.5, echo: 0.45 });
     this.play('sn_slam', { pos, ...rv, gain: 1.0, rate: 0.7, bass: 8, reverb: 0.4 });
     this.play('sn_deep', { pos, ...rv, gain: 1.1, rate: 0.5, bass: 8, shape: [[0, 1], [2, 0.5], [6, 0.01]] });
     this.play('sn_dark', { pos, ...rv, delay: 0.02, gain: 0.8, rate: 0.8, shape: [[0, 1], [1.5, 0.3], [4, 0.001]] });
@@ -1240,25 +1585,25 @@ export class Sfx {
   tornadoLoop(pos: THREE.Vector3): LoopHandle {
     if (!this.has('sn_gusts')) {
       this.play('fire_whoosh', { pos, gain: 0.8, rate: 0.7 });
-      return this.loop('wind_howl_loop', { pos, gain: 1.1, reverb: 0.3 });
+      return this.darken(this.loop('wind_howl_loop', { pos, gain: 1.1, reverb: 0.3 }));
     }
     this.thunderStrike(pos);
     const specs: [string, PlayOptions][] = [
-      ['sn_gusts', { gain: 1.5, rate: 0.7, reverb: 0.3 }],
-      ['sn_wind', { gain: 1.0, rate: 0.55, reverb: 0.3 }],
-      ['sn_quake', { gain: 0.9, rate: 0.7, lowpass: 200, reverb: 0.2 }],
+      ['sn_gusts', { gain: 2.1, rate: 0.7, reverb: 0.3 }],
+      ['sn_wind', { gain: 1.4, rate: 0.55, reverb: 0.3 }],
+      ['sn_quake', { gain: 1.25, rate: 0.7, lowpass: 200, reverb: 0.2 }],
       ['sn_whistle', { gain: 6, band: [349, 13], reverb: 0.9 }],
       ['sn_whistle', { gain: 5, band: [523, 14], reverb: 0.9 }],
-      ['sn_grind', { gain: 0.3, rate: 0.9, reverb: 0.3 }],
+      ['sn_grind', { gain: 0.4, rate: 0.9, reverb: 0.3 }],
     ];
-    const loops = specs.map(([name, o]) => this.loop(name, { pos, ...o }));
+    const loops = specs.map(([name, o]) => this.loop(name, { pos, refDistance: 11, ...o }));
     const fire: [LoopHandle, number][] = [
       [this.loop('sn_firetex', { pos, gain: 0, rate: 0.8, reverb: 0.3 }), 0.8],
       [this.loop('sn_firetex', { pos, gain: 0, rate: 0.35, lowpass: 300, reverb: 0.2 }), 0.6],
       [this.loop('sn_firewind', { pos, gain: 0, reverb: 0.3 }), 0.7],
     ];
     const floor = this.drone([['sine', 36.7, 1], ['sine', 38.9, 1]], 120, 0.22 * this.dist(pos));
-    return this.layers(loops, specs.map(([, o]) => o.gain ?? 1), specs.map(([, o]) => o.rate ?? 1), [floor], { fire });
+    return this.darken(this.layers(loops, specs.map(([, o]) => o.gain ?? 1), specs.map(([, o]) => o.rate ?? 1), [floor], { fire }));
   }
 
   // ------------------------------------------------------------------ the newest four
@@ -1277,6 +1622,7 @@ export class Sfx {
     this.accent('rasengan', pos, 0.62);
     this.play('vortex_orb', { pos, gain: 0.54, reverb: 0.35, rateVar: 0.03 });
     this.play('magic_whoosh', { pos, gain: 0.35, rate: 0.8 });
+    this.tone('sine', 96, 46, 0.32, 0.3 * this.dist(pos));
     return this.loop('vortex_orb_loop', { pos, gain: 0.5, rate: 1.3, reverb: 0.25 });
   }
 
@@ -1286,46 +1632,54 @@ export class Sfx {
   }
 
   vortexBurst(pos: THREE.Vector3) {
+    this.scare(1, pos);
     this.play('vortex_orb', { pos, gain: 0.5, rate: 1.45, offset: 0.9, duration: 1.5, reverb: 0.5 });
-    this.play('explosion_sub', { pos, gain: 0.8, rate: 1.2, reverb: 0.3 });
+    // The body of the burst: a blast pitched up (a gale, not fire), and the weight under it.
+    this.play('explosion', { pos, gain: 0.55, rate: 1.3, reverb: 0.45, echo: 0.15, lowpass: 2600 });
+    this.play('explosion_sub', { pos, gain: 1.0, rate: 1.2, reverb: 0.3 });
+    this.play('thump_deep', { pos, gain: 0.6, rate: 1.1, reverb: 0.3 });
     this.play('debris_rattle', { pos, gain: 0.45, delay: 0.2 });
-    this.tone('sine', 110, 40, 0.5, 0.4 * this.dist(pos));
+    this.tone('sine', 110, 40, 0.5, 0.6 * this.dist(pos));
   }
 
-  /** Storm Edge selected: lightning worrying at the hand. -15.3 LUFS file, target -28 (it never stops). */
+  /** Storm Edge selected: lightning worrying at the hand. -15.3 LUFS file, target -31 (it never stops), its top rolled off. */
   stormCrackle(): LoopHandle {
-    return this.loop('storm_edge_loop', { gain: 0.23, reverb: 0.15 });
+    return this.loop('storm_edge_loop', { gain: 0.15, lowpass: 7000, reverb: 0.15 });
   }
 
   /** Lightning leaves the hand when the dash starts. */
   stormStrike() {
-    this.accent('chidori', null, 0.62);
-    this.play('storm_edge_strike', { gain: 0.52, reverb: 0.4, rateVar: 0.03 });
-    this.play('magic_whoosh', { gain: 0.5, rate: 1.4 });
+    this.accent('chidori', null, 0.45);
+    this.play('storm_edge_strike', { gain: 0.35, lowpass: 8500, reverb: 0.4, rateVar: 0.03 });
+    this.play('magic_whoosh', { gain: 0.4, rate: 1.4 });
+    // A body under the crackle: the dash kicking off.
+    this.play('thump_deep', { gain: 0.4, rate: 1.5, reverb: 0.2, duration: 0.4 });
+    this.tone('sine', 120, 50, 0.3, 0.28);
   }
 
   /** The low hit belongs to the contact frame. A short dash reaches it earlier. */
   stormContact(pos: THREE.Vector3, delay = 0) {
     if (this.hasOverride('storm.cast')) return;
     this.inSlot('storm.cast', () => {
+      this.scare(0.8, pos, delay);
       this.play('explosion_sub', { pos, gain: 0.7, rate: 1.35, delay, reverb: 0.3 });
       this.play('rock_hit', { pos, gain: 0.5, rate: 1.3, delay, reverb: 0.5 });
       this.tone('sine', 140, 45, 0.35, 0.35 * this.dist(pos), delay);
     });
   }
 
-  /** Sunlance building: the last 2.8 s of the rise. -13.4 LUFS file, target -20. Returns its stop. */
+  /** Sunlance building: the last 2.8 s of the rise. -13.4 LUFS file, target -21. Returns its stop. */
   sunlanceCharge(): (fade?: number) => void {
-    return this.playStop('sunlance_charge', { gain: 0.47, reverb: 0.3, offset: 3.4, rateVar: 0 });
+    return this.playStop('sunlance_charge', { gain: 0.42, reverb: 0.3, offset: 3.4, rateVar: 0 });
   }
 
-  /** The beam itself, for about two seconds. -11.9 LUFS file, target -16: the loudest thing but a blast. */
+  /** The beam itself, for about two seconds. -11.9 LUFS file, target -18.5: level with a blast, not over it. */
   sunlanceBeam(pos: THREE.Vector3, seconds: number): LoopHandle {
-    this.accent('kamehameha', pos, 0.70);
-    this.play('sunlance_beam', { gain: 0.62, reverb: 0.45, duration: seconds + 0.5, rateVar: 0 });
-    this.play('fire_whoosh', { pos, gain: 0.6, rate: 0.55, reverb: 0.4 });
+    this.accent('kamehameha', pos, 0.6);
+    this.play('sunlance_beam', { gain: 0.47, reverb: 0.45, duration: seconds + 0.5, rateVar: 0 });
+    this.play('fire_whoosh', { pos, gain: 0.5, rate: 0.55, reverb: 0.4 });
     this.tone('sine', 62, 48, seconds, 0.3);
-    return this.loop('fire_loop', { pos, gain: 0.7, rate: 1.3, reverb: 0.3 });
+    return this.loop('fire_loop', { pos, gain: 0.55, rate: 1.3, reverb: 0.3 });
   }
 
   /** Gathering Star: light streaming in over four seconds. -16.2 LUFS file, target -18. Returns its stop. */
@@ -1343,10 +1697,11 @@ export class Sfx {
   starImpact(pos: THREE.Vector3) {
     this.accent('spirit_bomb', pos, 0.95, 0.34);
     this.explosion(pos, 2.6);
-    this.play('explosion_big', { pos, gain: 1.2, rate: 0.7, delay: 0.08, reverb: 0.7 });
+    this.play('explosion_big', { pos, gain: 1.2, rate: 0.7, delay: 0.08, reverb: 0.7, echo: 0.5 });
     this.play('gathering_star', { pos, gain: 0.6, rate: 1.6, reverb: 0.9 });
     this.play('stone_crumble', { pos, gain: 0.8, delay: 0.5, rate: 0.7, reverb: 0.5 });
     this.tone('sine', 40, 18, 3, 0.85 * this.dist(pos), 0.02);
+    this.answer(pos, 0.08, 20);
   }
 
   // These long events have distinct phases. Release, interruption and world reset can
@@ -1366,7 +1721,11 @@ export class Sfx {
 
   skyRendCut(pos: THREE.Vector3) {
     this.spellTails.get('skyrend_call')?.(0.025);
-    this.score('skyrend_cut', { pos, gain: 1.10, refDistance: 42, reverb: 0.36 });
+    this.scare(1.5, pos);
+    this.score('skyrend_cut', { pos, gain: 1.10, refDistance: 42, reverb: 0.36, echo: 0.3 });
+    // The weight of the shear, which the made accent alone is too thin to carry.
+    this.play('explosion_sub', { pos, gain: 0.8, rate: 0.9, refDistance: 42, reverb: 0.25, delay: 0.1 });
+    this.tone('sine', 72, 30, 0.8, 0.5 * this.dist(pos, 42), 0.1);
   }
 
   eclipseCharge() {
@@ -1374,12 +1733,148 @@ export class Sfx {
   }
 
   eclipseOpen(pos: THREE.Vector3) {
+    this.darken(4);
     this.score('eclipse_open', { pos, gain: 0.89, refDistance: 56, reverb: 0.40 });
   }
 
   eclipseFall(pos: THREE.Vector3) {
     this.spellTails.get('eclipse_open')?.(0.045);
-    this.score('eclipse_fall', { pos, gain: 1.18, refDistance: 54, reverb: 0.32 });
+    this.scare(2.5, pos);
+    this.darken(2.5);
+    this.score('eclipse_fall', { pos, gain: 1.18, refDistance: 54, reverb: 0.32, echo: 0.35 });
+    this.answer(pos, 0, 54, 0.4);
+  }
+
+  // ------------------------------------------------------------------ Almighty Push
+  // Its own sounds are made in code (scripts/assets/spell-accents.py) and laid over wind,
+  // stone and timber from the library. The caster is the listener: the world thins while
+  // the push gathers, stops dead for a beat at the release, and comes back dulled.
+
+  /** When the blow of the last release lands (audio clock): the wave waits for it. */
+  private pushLands = 0;
+
+  /** A place `r` metres from the ears in a random direction, `down` metres below them. */
+  private around(r: number, down = 0): THREE.Vector3 {
+    const a = Math.random() * Math.PI * 2;
+    return { x: this.ears.x + Math.cos(a) * r, y: this.ears.y - down, z: this.ears.z + Math.sin(a) * r } as unknown as THREE.Vector3;
+  }
+
+  /**
+   * The gather, while the caster rises for about three seconds: air drawn in, a pressure
+   * tone that climbs, and the world thinning to almost nothing at full charge (the gather
+   * with it, down to one thread). Returns what stops it and gives the world back.
+   */
+  pushGather(): (fade?: number) => void {
+    const seconds = 3.2;
+    this.gathering = true;
+    this.chargeHush?.();
+    this.darken(seconds + 1.5);
+    const own = this.score('push_gather', { gain: 0.7, reverb: 0.12, rateVar: 0 });
+    // Recorded air under the made one: a dark riser, a swell that ends at full charge, and wind rising.
+    const riser = this.playStop('suction', { gain: 0.26, rate: 1.05, reverb: 0.3, rateVar: 0, lowpass: 4200 });
+    const swell = this.playStop('suction_2', { gain: 0.26, rate: 0.9, reverb: 0.4, rateVar: 0, delay: seconds - 2.75 });
+    const wind = this.playStop(this.has('sn_wind') ? 'sn_wind' : 'wind_howl_loop', { gain: 0.6, rate: 1.3, highpass: 380, reverb: 0.3, rateVar: 0.03, offset: Math.random() * 5, shape: [[0, 0.02], [seconds * 0.8, 1], [seconds, 0.5], [seconds + 0.25, 0.001]] });
+    const back = this.thin(seconds);
+    return (fade = 0.12) => {
+      this.gathering = false;
+      own(fade);
+      riser(fade);
+      swell(fade);
+      wind(fade);
+      back(fade);
+    };
+  }
+
+  /**
+   * The release, at the caster: a beat of true silence (PUSH_BEAT), then one huge dry blow
+   * far below the wind and stone that follow, with a crack of pressure on its front edge.
+   */
+  pushRelease(pos: THREE.Vector3) {
+    const ctx = this.ctx;
+    const custom = !!(this.slot && this.custom.has(this.slot));
+    // The gather may not have been let go: the world comes back here in any case.
+    this.gathering = false;
+    this.thinOff?.(0.02);
+    this.spellTails.get('push_gather')?.(0.03);
+    const at = custom ? 0 : PUSH_BEAT;
+    this.gap(at);
+    this.scare(4, pos, at);
+    this.pushLands = ctx ? ctx.currentTime + at : 0;
+    const d = this.dist(pos);
+    const dry = { pos, refDistance: 80, reverb: 0, delay: at };
+    this.score('push_release', { ...dry, gain: 1.3, rateVar: 0 });
+    this.play('explosion_sub', { ...dry, gain: 1.0, rate: 0.8, rateVar: 0.02, duration: 1.1 });
+    this.play('thump_deep', { ...dry, gain: 0.9, rate: 0.72, rateVar: 0.02, duration: 0.9 });
+    if (this.has('sn_slam')) {
+      this.play('sn_slam', { ...dry, gain: 1.1, rate: 0.45, bass: 9, rateVar: 0.02 });
+      this.play('sn_deep', { ...dry, gain: 1.0, rate: 0.5, bass: 9, rateVar: 0.02, shape: [[0, 1], [0.5, 0.35], [1.2, 0.001]] });
+    } else this.play('explosion', { ...dry, gain: 0.8, rate: 0.6, lowpass: 900, duration: 0.8 });
+    // The crack, with no echo of its own, and the weight below what a recording holds.
+    this.noise(0.05, 'highpass', 2600, 2600, 0.9 * d, 0.5, 0.001, at, false);
+    this.noise(0.13, 'bandpass', 1500, 420, 0.55 * d, 0.7, 0.002, at + 0.004, false);
+    this.tone('sine', 84, 26, 1.3, 1.0 * d, at);
+    this.tone('sine', 55, 24, 1.6, 0.8 * d, at + 0.005);
+    this.tone('triangle', 150, 46, 0.3, 0.6 * d, at);
+    // A second blow an eighth of a second behind the first: the weight arriving after the crack.
+    if (this.has('sn_dark')) this.play('sn_dark', { ...dry, delay: at + 0.13, gain: 0.7, rate: 0.5, bass: 6, rateVar: 0.02, shape: [[0, 1], [0.6, 0.4], [1.4, 0.001]] });
+    else this.play('thump_deep', { ...dry, delay: at + 0.13, gain: 0.6, rate: 0.5, rateVar: 0.02, duration: 1 });
+    this.tone('sine', 48, 22, 0.9, 0.5 * d, at + 0.13);
+  }
+
+  /**
+   * The wave crossing the valley, and what it leaves: a wall of wind and grinding stone
+   * that swells, passes over and drops in pitch as it goes, timber and masonry breaking a
+   * long way off on every side, and then a long quiet in which pieces still come down. Ears
+   * are dulled from the blow and clear slowly. Called with the release or after it: the
+   * wave waits for the blow to land.
+   */
+  pushWave(pos: THREE.Vector3) {
+    const ctx = this.ctx;
+    const t = ctx ? Math.max(0, this.pushLands - ctx.currentTime) : 0;
+    const sn = this.has('sn_gusts');
+    const wide = { pos, refDistance: 90 };
+    const pass: [number, number][] = [[0, 0.04], [0.4, 1], [1.3, 0.7], [2.5, 0.18], [4.4, 0.001]];
+    // Nothing sings for a while after this.
+    this.scare(4, pos, t);
+    this.darken(t + 6);
+    // The blow dulls the ears at once, most as the wall leaves; they clear over four seconds.
+    this.dull([[t + 0.1, 20000], [t + 0.45, 3200], [t + 2.4, 2400], [t + 3.4, 2400], [t + 7.6, 20000]]);
+    this.answer(pos, t, 90, 0.5);
+    this.score('push_wave', { ...wide, delay: t + 0.03, gain: 1.15, reverb: 0.3, echo: 0.3, rateVar: 0 });
+    if (sn) {
+      this.play('sn_gusts', { ...wide, delay: t, gain: 1.5, rate: 0.78, bend: [1.7, 2.6], bass: 6, reverb: 0.35, rateVar: 0.03, offset: Math.random() * 6, shape: pass });
+      this.play('sn_wind', { ...wide, delay: t, gain: 1.1, rate: 0.6, bend: [1.6, 2.4], reverb: 0.35, rateVar: 0.03, offset: Math.random() * 6, shape: [[0, 0.04], [0.5, 1], [1.7, 0.6], [3.3, 0.1], [5.2, 0.001]] });
+      this.play('sn_grind', { ...wide, delay: t + 0.05, gain: 0.8, rate: 0.5, bass: 4, reverb: 0.3, rateVar: 0.03, offset: Math.random() * 5, shape: [[0, 0.04], [0.5, 1], [1.9, 0.55], [3.6, 0.001]] });
+      this.play('sn_quake', { ...wide, delay: t, gain: 1.2, rate: 0.8, lowpass: 240, reverb: 0.2, rateVar: 0.02, shape: [[0, 0.1], [0.4, 1], [2, 0.5], [4, 0.1], [6, 0.001]] });
+    } else {
+      this.play('wind_howl_loop', { ...wide, delay: t, gain: 1.7, rate: 0.7, bend: [1.6, 2.5], bass: 6, reverb: 0.35, rateVar: 0.03, offset: Math.random() * 5, shape: pass });
+      this.play('amb_wind_loop', { ...wide, delay: t, gain: 1.5, rate: 0.5, reverb: 0.3, rateVar: 0.03, offset: Math.random() * 5, shape: [[0, 0.04], [0.5, 1], [1.7, 0.6], [3.3, 0.1], [5.2, 0.001]] });
+      this.play('stone_crumble_3', { ...wide, delay: t + 0.1, gain: 0.55, rate: 0.5, lowpass: 1500, reverb: 0.3, shape: [[0, 1], [1.8, 0.6], [3.6, 0.001]] });
+      this.play('drone_low', { ...wide, delay: t, gain: 0.7, rate: 0.8, lowpass: 220, reverb: 0.2, rateVar: 0.02, shape: [[0, 0.1], [0.4, 1], [2, 0.5], [4, 0.08], [5.5, 0.001]] });
+    }
+    this.noise(2.6, 'lowpass', 3000, 140, 0.4, 0.6, 0.35, t);
+    this.tone('sine', 62, 27, 2.6, 0.7, t);
+    // Timber and masonry breaking in the distance, all round, as the wall reaches them.
+    const far = (r: number): PlayOptions => ({ pos: this.around(r, 12), refDistance: 34, lowpass: 2800, reverb: 0.6, flat: true });
+    for (const [at, r] of [[0.5, 45], [0.95, 70], [1.5, 100]]) this.play('wood_break', { ...far(r), delay: t + at + Math.random() * 0.15, gain: 0.9, rate: 0.85, rateVar: 0.12 });
+    for (const at of [0.7, 1.25]) this.play('wood_creak', { ...far(55), delay: t + at + Math.random() * 0.2, gain: 0.6, rate: 0.6, rateVar: 0.1 });
+    if (sn) {
+      this.play('sn_bricks', { ...far(50), delay: t + 0.7, gain: 0.8 });
+      this.play('sn_rubble', { ...far(75), delay: t + 1.1, gain: 0.9, rate: 0.9 });
+      this.play('sn_dust', { ...far(60), delay: t + 2, gain: 0.7 });
+      this.play('sn_rubble', { ...far(95), delay: t + 2.4, gain: 0.5, rate: 0.75 });
+    } else {
+      for (const [at, r] of [[0.75, 50], [1.3, 80]]) this.play('rock_impact', { ...far(r), delay: t + at, gain: 0.8, rate: 0.8, rateVar: 0.1 });
+      for (const [at, r, take] of [[0.9, 60, 1], [1.6, 85, 2], [2.3, 100, 1]]) this.play(`stone_crumble_${take}`, { ...far(r), delay: t + at, gain: 1.3, rate: 0.8, rateVar: 0.1 });
+    }
+    // The long quiet after: the last pieces coming down, fewer and further apart.
+    this.score('push_tail', { ...wide, delay: t + 2.6, gain: 0.8, reverb: 0.35, rateVar: 0.02 });
+    for (let i = 0, at = 3; i < 7; i++) {
+      this.play('rock_hit', { ...far(25 + Math.random() * 50), delay: t + at, gain: 0.55 - 0.05 * i, rateVar: 0.25, lowpass: 3400 });
+      at += 0.5 + Math.random() * 0.5 + i * 0.22;
+    }
+    this.play('debris_rattle', { ...far(30), delay: t + 3.1, gain: 0.8 });
+    this.play('debris_rattle', { ...far(55), delay: t + 5.4, gain: 0.55, rate: 0.9 });
   }
 
   private sunHum: LoopHandle = DEAD_LOOP;
@@ -1390,7 +1885,7 @@ export class Sfx {
 
   sunfallHold(pos: THREE.Vector3) {
     this.sunHum.stop(0.10);
-    this.sunHum = this.loop('accent_sunfall_hold', { pos, gain: 0.34, refDistance: 8, reverb: 0.18 });
+    this.sunHum = this.darken(this.loop('accent_sunfall_hold', { pos, gain: 0.34, refDistance: 8, reverb: 0.18 }));
     return this.sunHum;
   }
 
@@ -1401,18 +1896,30 @@ export class Sfx {
 
   sunfallImpact(pos: THREE.Vector3) {
     this.spellTails.get('sunfall_throw')?.(0.045);
-    this.score('sunfall_impact', { pos, gain: 1.24, refDistance: 78, reverb: 0.32 });
+    this.scare(3, pos);
+    this.score('sunfall_impact', { pos, gain: 1.24, refDistance: 78, reverb: 0.32, echo: 0.4 });
+    this.play('explosion_sub', { pos, gain: 0.9, rate: 0.75, refDistance: 78, reverb: 0.25, delay: 0.035 });
+    this.play('thump_deep', { pos, gain: 0.7, rate: 0.7, refDistance: 78, reverb: 0.3, delay: 0.035 });
+    this.tone('sine', 62, 26, 1.6, 0.55 * this.dist(pos, 78), 0.035);
+    this.answer(pos, 0.035, 78, 0.4);
   }
 
+  /** Any spell leaving the staff or the hand: a snap, the whoosh, and air settling after it. */
   cast(pos?: THREE.Vector3 | null) {
+    const d = this.dist(pos);
+    this.grains(5, 0.03, 0.1 * d, 0, 1800, 5200);
+    this.tone('triangle', 520, 190, 0.07, 0.06 * d);
     this.play('magic_whoosh', { pos, gain: 0.6, rateVar: 0.12, reverb: 0.4 });
+    this.noise(0.55, 'highpass', 4200, 7000, 0.03 * d, 0.5, 0.2, 0.05);
   }
 
   // ------------------------------------------------------------------ monsters
 
   monsterStep(pos: THREE.Vector3) {
+    this.giantPos = { x: pos.x, y: pos.y, z: pos.z };
+    this.giantAt = performance.now() / 1000;
     // The low-pass takes the metal out of the heavier takes: stone on earth.
-    this.play('stomp', { pos, gain: 1.4, rateVar: 0.1, reverb: 0.45, lowpass: 420, rate: 0.62 });
+    this.play('stomp', { pos, gain: 1.4, rateVar: 0.1, reverb: 0.45, echo: 0.15, lowpass: 420, rate: 0.62 });
     this.play('thump_deep', { pos, gain: 0.7, rate: 0.8, reverb: 0.4 });
   }
   /** The giant's voice: a growl pitched far down. */
@@ -1424,6 +1931,8 @@ export class Sfx {
   }
   /** It comes apart: stone on stone, a last groan, then the rubble landing. */
   monsterDeath(_kind: string, pos: THREE.Vector3) {
+    this.scare(1.5, pos);
+    this.giantAt = -99;
     this.play('stone_crumble', { pos, gain: 1.3, rate: 0.6, reverb: 0.6 });
     this.play('growl', { pos, gain: 1, rate: 0.4, reverb: 0.7 });
     this.play('rock_impact', { pos, gain: 1.1, rate: 0.7, delay: 0.25, reverb: 0.5 });
@@ -1432,21 +1941,100 @@ export class Sfx {
     this.tone('sine', 50, 22, 1.6, 0.7 * this.dist(pos), 0.05);
   }
   monsterSlam(pos: THREE.Vector3) {
-    this.play('rock_impact', { pos, gain: 1.1, rateVar: 0.1, reverb: 0.5 });
+    this.scare(1.2, pos);
+    this.play('rock_impact', { pos, gain: 1.1, rateVar: 0.1, reverb: 0.5, echo: 0.3 });
     this.play('thump_deep', { pos, gain: 0.8 });
     this.tone('sine', 70, 30, 0.5, 0.5 * this.dist(pos));
   }
   // ------------------------------------------------------------------ player
 
-  step(inWater: boolean) {
-    if (inWater) this.play('step_grass', { gain: 0.3, rate: 0.7, lowpass: 900, reverb: 0.1 });
-    else this.play('step_grass', { gain: 0.32, rateVar: 0.14, reverb: 0.08 });
+  /** What the player stands on, worked out from where the ears are. */
+  private surface(inWater?: boolean): Surface {
+    const { x, y, z } = this.ears;
+    const ground = buildWorld().height(x, z), feet = y - EARS_UP;
+    return surfaceAt(x, z, feet - ground, inWater ?? (ground < WATER_LEVEL - 0.2 && feet < WATER_LEVEL + 0.1));
   }
+
+  /** A place by the player's feet, `side` metres to the right (negative: left) and a little ahead. */
+  private foot(side: number): THREE.Vector3 {
+    const f = this.earsFwd;
+    return { x: this.ears.x - f.z * side + f.x * 0.25, y: this.ears.y - EARS_UP + 0.05, z: this.ears.z + f.x * side + f.z * 0.25 } as unknown as THREE.Vector3;
+  }
+
+  /** One foot coming down on a surface: `gain` and `rate` scale the weight (a sprint, a landing). */
+  private footfall(on: Surface, pos: THREE.Vector3, gain: number, rate: number) {
+    const base = { pos, reverb: 0.08 };
+    const short = (a: number, b: number): [number, number][] => [[0, 1], [a, 0.45], [b, 0.001]];
+    if (on === 'grass') {
+      this.play('step_grass', { ...base, gain: 0.32 * gain, rate, rateVar: 0.14, lowpass: 5000 + Math.random() * 7000 });
+    } else if (on === 'path') {
+      // Packed earth: the same foot, duller, and the grit it turns over.
+      this.play('step_grass', { ...base, gain: 0.3 * gain, rate: 0.82 * rate, rateVar: 0.1, lowpass: 3200 });
+      this.play('debris_rattle', { ...base, gain: 0.6 * gain, rate: (1.1 + Math.random() * 0.5) * rate, rateVar: 0, offset: 0.3 + Math.random() * 2.2, highpass: 900, shape: short(0.05, 0.17) });
+    } else if (on === 'stone') {
+      // A sole on stone: the knock of a stone hit, small and high, and a little of the shoe.
+      this.play('rock_hit', { ...base, gain: 0.5 * gain, rate: (1.5 + Math.random() * 0.5) * rate, rateVar: 0, highpass: 250, reverb: 0.14, shape: short(0.05, 0.2) });
+      this.play('step_grass', { ...base, gain: 0.16 * gain, rate: 1.15 * rate, lowpass: 2500 });
+    } else if (on === 'wood') {
+      // Planks: a hollow knock, and now and then one creaks.
+      this.play('hit_3', { ...base, gain: 0.28 * gain, rate: 1.5 * rate, rateVar: 0.1, lowpass: 1100, shape: short(0.05, 0.16) });
+      this.tone('sine', (150 + Math.random() * 30) * rate, 90, 0.09, 0.11 * gain);
+      if (Math.random() < 0.2) this.play('wood_creak', { ...base, gain: 0.07 * gain, rate: 1.2 + Math.random() * 0.3, reverb: 0.1 });
+    } else {
+      // Shallow water: the foot under it, and what it throws up (a moment of the creek).
+      this.play('step_grass', { ...base, gain: 0.24 * gain, rate: 0.7 * rate, lowpass: 900, reverb: 0.1 });
+      this.play('amb_water_loop', { ...base, gain: 0.4 * gain, rate: 1.2 + Math.random() * 0.4, rateVar: 0, offset: Math.random() * 10, highpass: 500, reverb: 0.12, shape: [[0, 1], [0.08, 0.7], [0.4, 0.001]] });
+      this.noise(0.18, 'bandpass', 1100, 3200, 0.03 * gain, 0.8, 0.008, 0, false);
+    }
+  }
+
+  /**
+   * A footstep. The engine works out the surface (grass, path, stone, shallow water) from
+   * where the player is and a sprint from how fast the steps come; a caller that knows
+   * better can pass both. Feet alternate left and right.
+   */
+  step(inWater: boolean, surface?: Surface, sprint?: boolean) {
+    const now = performance.now() / 1000;
+    const gap = now - this.lastStepAt;
+    this.lastStepAt = now;
+    const m = stepMix(this.stepN++, sprint ?? sprinting(gap, inWater));
+    const pos = this.foot(0.4 * m.side);
+    this.footfall(surface ?? this.surface(inWater), pos, m.gain, m.rate);
+    if (m.thud) this.tone('sine', 92, 52, 0.08, 0.035);
+    // The robe moves with the stride: not on every step, more at a run.
+    if (Math.random() < (m.thud ? 0.5 : 0.25)) this.play('jump', { pos, gain: 0.05 + 0.03 * m.thud, rate: 1.1 + Math.random() * 0.5, offset: Math.random() * 0.2, reverb: 0.05, shape: [[0, 1], [0.12, 0.5], [0.3, 0.001]] });
+  }
+
+  /** A dash along the ground: the robe snapping taut, the air closing behind, a push underneath. */
+  dash() {
+    this.play('accent_move_dash', { gain: 0.7, rateVar: 0.06, reverb: 0.12 });
+    this.play('jump', { gain: 0.4, rate: 0.75, rateVar: 0.08, reverb: 0.1 });
+    this.tone('sine', 110, 58, 0.18, 0.07);
+  }
+
+  /** A second jump in the air: lighter than the first, with glass in it. */
+  airJump() {
+    this.play('accent_move_hop', { gain: 0.6, rateVar: 0.04, reverb: 0.3 });
+    this.play('jump', { gain: 0.22, rate: 1.3, rateVar: 0.08, reverb: 0.1 });
+  }
+
   jump() {
     this.play('jump', { gain: 0.4, reverb: 0.1 });
+    this.noise(0.16, 'bandpass', 500, 1500, 0.02, 0.8, 0.04, 0, false);
   }
+
+  /** Landing at `speed` m/s: a thud that grows with the fall, both feet on whatever is there, and the robe settling. */
   land(speed: number) {
-    this.play('land', { gain: Math.min(0.9, 0.3 + speed * 0.04), reverb: 0.15 });
+    const m = landMix(speed);
+    this.play('land', { gain: m.gain, rate: m.rate, rateVar: 0.05, reverb: 0.15 });
+    const on = this.surface();
+    this.footfall(on, this.foot(-0.3), 0.9 + 0.7 * m.hard, 0.95 - 0.1 * m.hard);
+    this.footfall(on, this.foot(0.3), 0.8 + 0.6 * m.hard, 0.9 - 0.1 * m.hard);
+    this.play('jump', { gain: m.cloth, rate: 0.8, rateVar: 0.1, delay: 0.04, reverb: 0.1 });
+    if (m.sub > 0) {
+      this.tone('sine', 88, 40, 0.2, 0.22 * m.sub);
+      this.play('thump_deep', { gain: 0.35 * m.sub, rate: 1.35, reverb: 0.2, duration: 0.3 });
+    }
   }
   hurt() {
     this.play('hurt', { gain: 0.8, rateVar: 0.08, reverb: 0.2 });

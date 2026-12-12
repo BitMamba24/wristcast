@@ -3,7 +3,7 @@
 An open-world wizard game for the browser that you play with your real hands through a
 laptop webcam (or with mouse and keys). You walk a drawn, cel-shaded valley of flower
 meadows, woods, a river and a lake, with a village, a castle, a windmill and ruins in it,
-with eleven spells and one enormous problem: a moss giant that is walking toward you.
+with twelve spells and one enormous problem: a moss giant that is walking toward you.
 Nearly everything in the valley can be broken.
 
 Live: https://game.sulnius.com
@@ -18,7 +18,8 @@ Working name; rename freely.
   **Move the hand to aim.** Near a screen edge the view turns that way.
 - **Walk with the keyboard** while the hand casts: `W` / `S` or `↑` / `↓` forward and back,
   `A` / `D` or `←` / `→` to turn (so `W` with `D` walks forward while turning right), `Q` /
-  `E` to step sideways, `Shift` to sprint, `Space` to jump.
+  `E` to step sideways, `Shift` to sprint (tap it to dash), `Space` to jump (press it again
+  in the air for a second jump).
 - **Turn** with the mouse too (click the scene to take it, or hold the button and drag), or
   hold your hand in the outer quarter of the webcam picture: the view turns that way and
   that edge of the screen lights up. Two small chevrons mark the zones.
@@ -37,6 +38,7 @@ Working name; rename freely.
   | 9 | Sky Rend | index finger up | swipe across the target with that finger raised or with an open palm, then stop |
   | 0 | Eclipse Gate | three fingers upright | make a fist to charge, then open your hand |
   | F | Sunfall | point at the sun, or hold an open hand facing down | close your fist over the sun to take it, then aim and push an open palm to throw |
+  | G | Almighty Push | 2 fingers pointing down | make a fist and hold it to rise over the valley, open your hand to let the push go |
 
   Holding a fist never switches spells, so a long charge is safe.
 
@@ -44,7 +46,7 @@ Working name; rename freely.
   The disc leaves the sky and settles over your palm. Aim at the valley and push an open palm
   forward. If you hold it, the valley stays dark. The throw restores daylight after impact.
 - **Staff or hands, never both.** Spells 1 to 4, 9 and 0 are cast with the staff: it floats where
-  your hand is and your hand itself is not drawn. Spells 5 to 8 and Sunfall are cast with bare hands:
+  your hand is and your hand itself is not drawn. Spells 5 to 8, Sunfall and Almighty Push are cast with bare hands:
   the staff sinks out of view and your own hands are drawn instead, copied from the 21
   tracked points of each (pointing, pinching, a roll of the wrist all show), where they are
   in the picture and nearer or further by their size, each on a robed arm that runs down to
@@ -82,25 +84,30 @@ Working name; rename freely.
 - Press **F** for Sunfall. Follow the hint to find the sun, click it to pull it down, then aim
   at a building or the giant and click again to throw. Switching spells while holding it releases
   the sun back into the sky.
+- Press **G** for Almighty Push. Hold the button and you rise; let go once the charge is past
+  a third and the push leaves in every direction. Letting go earlier sets you down again.
 - **Click** casts Fireball, Fire Tornado, Chidori and Sky Rend. **Hold and let go** charges and
-  releases Meteor, Singularity, Rasengan, Kamehameha, Spirit Bomb and Eclipse Gate.
-- With spells 5 to 8 and Sunfall the staff is put away and one or two hands appear, posed for the
+  releases Meteor, Singularity, Rasengan, Kamehameha, Spirit Bomb, Eclipse Gate and Almighty Push.
+- With spells 5 to 8, Sunfall and Almighty Push the staff is put away and one or two hands appear, posed for the
   spell: an open palm under the orb, wrists together for the Kamehameha, both arms raised
   under the star (the view tips up to show it), and a thrust forward on the cast.
 - **Mouse or `←` / `→` to turn.** `W` / `S` or `↑` / `↓` walk forward and back; `A` / `D`
   turn like the arrows, at about 120 degrees a second, easing in and out, a little faster
   at a sprint; `Q` / `E` step sideways. Before the mouse is taken, holding the button and
   dragging turns the view as well.
-- `Shift` sprints, `Space` jumps, `1`–`9` and `0` pick a
-  spell, `R` puts the valley back as it was, `M` mutes, `H` hides the webcam preview,
+- `Shift` sprints and a tap of it dashes about six metres the way you are moving (it is ready
+  again in 1.2 seconds). `Space` jumps, and once more in the air. `1`–`9`, `0`, `F` and `G`
+  pick a spell, `R` puts the valley back as it was, `M` mutes, `H` hides the webcam preview,
   `?` shows the controls.
 
 Area spells show a ring on the ground where they will land. At zero health you fall and
 wake up at the start.
 
-**The screen is kept clear.** Top left: eleven small spell icons with their keys (a ring
-sweeps round an icon while its gesture is held, and empties while the spell rests), the
-spell's name, a slim health bar and the count of giants felled. Top centre: the giant's
+**The screen is kept clear.** Top left: twelve painted spell medallions with their keys (a ring
+sweeps round one while its gesture is held, and a dark wipe drains off it while the spell
+rests), the spell's name, a slim health bar and the count of giants felled. A hit on the
+giant throws up its damage as a number, and a small pip by the reticle shows when the dash
+is ready. Top centre: the giant's
 health as one thin line. Top right: `?` (the controls) and a gear (quality, sound, volume,
 webcam preview). The webcam picture is small, bottom right, and only there in webcam play.
 The controls are spelled out on the start card the first time you visit.
@@ -144,14 +151,19 @@ so and the changes last until the page is closed.
   singularity, the tornado, the beam, the orb and the lightning strike all do it, and so
   does the giant, which smashes through whatever stands between it and you. `R` puts it
   all back.
-- **The giant**: one monster at a time, a moss golem about eleven metres tall (the Moss
-  Colossus), modelled and animated in code. It rises about a hundred metres away and walks
-  straight at you at 1.5 m/s, well under a third of your walking pace, so it takes over a
-  minute to arrive: you always see it coming. Every footfall is heard and shakes the view
-  more the nearer it is. Small hits do not stop it; a heavy one (a meteor, a star, the
-  Chidori) makes it flinch and shoves it back. When it reaches you it winds up and slams
-  the ground, which takes almost half your health. When it dies it falls apart into physics
-  rubble, and after a few seconds another rises far away.
+- **The giant**: one monster at a time, a plated stone colossus about eleven metres tall (the
+  Moss Colossus), modelled and animated in code: slab shoulders and fists, a horned head, moss,
+  trees and a ruined arch on its back, runes and eyes that glow hotter as its health falls. It
+  hauls itself out of the ground about a hundred metres away and walks straight at you at
+  1.5 m/s, well under a third of your walking pace, so it takes over a minute to arrive: you
+  always see it coming. Every footfall is heard, kicks up a ring of dust and shakes the view
+  more the nearer it is. Small hits rock it; a heavy one (a meteor, a star, the Chidori) makes
+  it stagger and shoves it back, fire burns its moss off, and cracks spread and pieces drop at
+  three quarters, half and a quarter of its health. Only Almighty Push throws it: it flies,
+  lands on its back and has to push itself up. When it reaches you it raises both arms, a disc
+  on the ground fills to show where the blow will land, and it slams, which takes almost half
+  your health. When it dies it locks with its arms flung wide, light fills the cracks, and it
+  bursts into physics rubble. After a few seconds another rises far away.
 - **Spells**: Fireball leaves a corkscrew wake, bursts in a ball of light and sets the grass on
   fire. Meteor writes four rune circles in the sky, one over the other, with a thread of light down
   through them. A rock with a cracked basalt shell drops through them, trailing fire. Hot fissures
@@ -176,6 +188,12 @@ so and the changes last until the page is closed.
   while debris rises. When the gate shuts, the debris falls and a shockwave crosses the ground.
 - **Sunfall** puts the daylight in your hand. The cast throws a blazing projectile that detonates
   on contact, fractures buildings and burns the ground. A pressure wave expands around the impact.
+- **Almighty Push** takes the whole valley at once. Hold it and you rise 38 metres while the
+  colour and the sound drain out of the world and a ring on the ground shows the reach. Let go:
+  one still breath, a white flash, and a wave of force leaves in every direction. It crosses 60
+  to 120 metres in about two seconds. Buildings come off the ground block by block, trees go
+  down pointing away from you, the giant is thrown back, and the grass is scoured to bare
+  earth with the wreckage piled at the rim. You float down unhurt. It rests for 28 seconds.
 - **Big hits** stop the world for a few hundredths of a second. A burst of colored ink marks the
   impact while the valley stays visible around it. A charge draws speed lines, a flame round the
   staff or the hands, and dust and stones up off the ground. A release punches the view in.
@@ -207,8 +225,11 @@ Stack: Vite, TypeScript, Three.js, Rapier (physics), MediaPipe Tasks Vision Hand
 | `src/game/toon.ts` | the drawn look: banded light, ink outlines, charge auras |
 | `src/game/shards.ts`, `pool.ts` | what trees break into: pooled, sleeping physics pieces |
 | `src/game/anim.ts`, `juice.ts`, `arm.ts` | cast and charge curves, springs, the two-bone arm (pure); hit-stop, impact frames, zoom punch (pure); the first-person arm |
-| `src/hudState.ts` | the thin HUD's state (pure) |
-| `src/game/player.ts` | Rapier kinematic character controller, health, respawn |
+| `src/hudState.ts`, `src/ui/` | the thin HUD's state (pure); the spell bar, painted icons, damage numbers and health bars |
+| `src/game/player.ts`, `movement.ts`, `moveKeys.ts`, `viewMotion.ts` | Rapier kinematic character controller, health, respawn; dash, double jump, coyote time and jump buffer (pure); key taps and holds (pure); head bob, lean, speed widening and shake (pure) |
+| `src/game/spells/push.ts`, `pushWave.ts`, `pushWreck.ts`, `pushScar.ts` | Almighty Push: what the player sees, the numbers of the wave (pure), the pooled flying wreckage, the bare-earth scar |
+| `src/game/spells/aftermath.ts`, `shockpass.ts` | shock rings, embers, dust skirts and scorch decals after a blast; the pressure wave that bends the picture |
+| `src/game/sun.ts`, `shade.ts`, `world/shadeMap.ts` | where the sun stands; the baked shade of hills and woods on the ground |
 | `src/game/aim.ts` | aim ray, mouse look, edge turning, hand-to-reticle mapping (pure) |
 | `src/game/volume.ts`, `fires.ts`, `lights.ts` | solid fire and smoke puffs, grass flames, the pooled fire light |
 | `src/game/reaction.ts`, `post.ts` | shake falloff and screen moods (pure), the post-processing chain |
@@ -216,15 +237,15 @@ Stack: Vite, TypeScript, Three.js, Rapier (physics), MediaPipe Tasks Vision Hand
 | `src/game/handPoses.ts`, `hand3d.ts` | poses of the bare hands for mouse play (pure), the rigged hand models (one per hand) |
 | `src/dev/` | hidden developer mode: override logic (pure, tested), the IndexedDB store, the panel |
 | `src/game/staff.ts`, `runes.ts` | the staff and the procedural rune shaders |
-| `src/game/monsterAI.ts`, `monsters.ts` | the giant: its state machine (pure), body, animation, one-at-a-time spawning |
+| `src/game/monsterAI.ts`, `monsters.ts`, `giantBody.ts`, `giantMotion.ts`, `giantTell.ts` | the giant: its state machine (pure), one-at-a-time spawning and reactions; its plated body and shader; walk, stagger, throw and get-up curves (pure); the slam warning on the ground |
 | `src/game/debris.ts` | pooled physics rubble |
-| `src/game/audio.ts` | sample-based sound: layering, HRTF panning, reverb, limiter |
+| `src/game/audio.ts`, `audioMix.ts` | sample-based sound: layering, HRTF panning, reverb, limiter; the mix numbers (pure) |
 | `src/game/destructibles.ts`, `hull.ts`, `village.ts` | breakable buildings made of convex blocks (an untouched building is one merged mesh); the village, castle, windmill, bridge and fences |
 | `scripts/review.mjs`, `record.mjs` | review screenshots and short recordings of single assets and spells |
 
 To add a spell: write a module that implements `Spell`, add it in `spells/index.ts`, give
-it a gesture, a key and a place in `SPELL_ORDER` in `select.ts`, an icon in `main.ts` and an orb
-style in `staff.ts`.
+it a gesture, a key and a place in `SPELL_ORDER` in `select.ts`, an icon in `main.ts` (and a painted one in `public/assets/icons/`, named in `PAINTED` in
+`src/ui/icons.ts`) and an orb style in `staff.ts`.
 
 ### How it is drawn
 
@@ -298,7 +319,10 @@ Asset rebuilds: `scripts/assets/hand.py` (headless Blender) and
 
 ## Credits
 
-- Eight original spell accents are synthesized by `scripts/assets/spell-accents.py`. Each plays through the same mix as its spell.
+- 23 original accents (spells, the Almighty Push, the dash and the second jump) are synthesized by `scripts/assets/spell-accents.py`. Each plays through the same mix as its spell.
+- Spell icons (`public/assets/icons/`) and the link preview picture (`public/og.jpg`): painted
+  for this game with Google's Nano Banana 3 image model in Google AI Studio, from our own
+  descriptions of each spell. No other art went in. See `public/assets/icons/CREDITS.txt`.
 
 - Hand model: WebXR Input Profiles `generic-hand` (MIT, Copyright 2019 Amazon), from
   `@webxr-input-profiles/assets` 1.0.20 (W3C Immersive Web), smoothed in Blender.
@@ -326,5 +350,5 @@ Asset rebuilds: `scripts/assets/hand.py` (headless Blender) and
 - Hand tracking: the MediaPipe hand landmark model (`hand_landmarker.task`, Apache 2.0) is
   loaded from Google's MediaPipe model storage.
 - Everything else (terrain, grass, flowers, trees, sky, water, staff, rune circles,
-  monsters, effects, icons) is generated in code written for this game. The spells are
+  monsters, effects) is generated in code written for this game. The spells are
   original designs.

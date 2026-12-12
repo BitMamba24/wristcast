@@ -1,7 +1,7 @@
 import './style.css';
 import * as THREE from 'three';
 import { Game } from './game/game';
-import { SPELL_KEYS, spellForKey, type SpellId } from './game/spells';
+import { SPELL_KEYS, spellForKey, type Spell } from './game/spells';
 import { DevMode } from './dev/panel';
 import { bareHands } from './game/handPoses';
 import type { HandTracker } from './tracking/tracker';
@@ -9,7 +9,10 @@ import { GESTURE_NAMES } from './tracking/gestures';
 import { synthHand, toImageSpace, POSES, type PoseName } from './tracking/synth';
 import { sharedUniforms } from './game/materials';
 import type { MonsterKind } from './game/monsterAI';
-import { CooldownRings, hudBlocksGame, hudReduce, initialHud, loadHelpSeen, saveHelpSeen, type HudAction } from './hudState';
+import { hudBlocksGame, hudReduce, initialHud, loadHelpSeen, saveHelpSeen, type HudAction } from './hudState';
+import { SpellBar, replay } from './ui/spellbar';
+import { CombatFeedback } from './ui/combat';
+import { Vitals } from './ui/vitals';
 
 declare const __BUILD__: string;
 
@@ -31,9 +34,6 @@ const chargeLabel = $<HTMLSpanElement>('#charge-label');
 const reticle = $<HTMLDivElement>('#reticle');
 const swipeGuide = $<HTMLDivElement>('#swipe-guide');
 const hurtEl = $<HTMLDivElement>('#hurt');
-const hpFill = $<HTMLDivElement>('#hp-fill');
-const hpText = $<HTMLSpanElement>('#hp-text');
-const hpEl = $<HTMLDivElement>('#hp');
 const video = $<HTMLVideoElement>('#video');
 const skeleton = $<HTMLCanvasElement>('#skeleton');
 const sk = skeleton.getContext('2d')!;
@@ -41,9 +41,6 @@ const soundBtn = $<HTMLButtonElement>('#sound');
 const volume = $<HTMLInputElement>('#volume');
 const qualityBtn = $<HTMLButtonElement>('#quality');
 const spellbar = $<HTMLDivElement>('#spellbar');
-const boss = $<HTMLDivElement>('#boss');
-const bossFill = $<HTMLDivElement>('#boss-fill');
-const bossDist = $<HTMLSpanElement>('#boss-dist');
 const spellName = $<HTMLDivElement>('#spell-name');
 const sunHint = $<HTMLDivElement>('#sun-hint');
 const helpEl = $<HTMLDivElement>('#help');
@@ -54,21 +51,6 @@ const firstRun = $<HTMLDetailsElement>('#first-run');
 const edgeEls = { l: $<HTMLDivElement>('#edge-l'), r: $<HTMLDivElement>('#edge-r'), t: $<HTMLDivElement>('#edge-t'), b: $<HTMLDivElement>('#edge-b') };
 const QUALITY_LABEL = { high: 'High', medium: 'Medium', low: 'Low' } as const;
 
-/** Spell bar icons, drawn for this game (48 x 48, currentColor). */
-const ICONS: Record<SpellId, string> = {
-  fireball: '<circle cx="28" cy="20" r="9" fill="currentColor"/><path d="M21 26 Q12 32 6 42 Q16 38 24 30" fill="currentColor" opacity="0.65"/><path d="M24 16 Q14 18 10 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.5"/>',
-  meteor: '<ellipse cx="24" cy="10" rx="17" ry="5" fill="none" stroke="currentColor" stroke-width="2" opacity="0.7"/><ellipse cx="24" cy="10" rx="9" ry="2.6" fill="none" stroke="currentColor" stroke-width="1.4" opacity="0.5"/><path d="M27 14 L22 30" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" opacity="0.6"/><path d="M32 16 L26 31" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" opacity="0.4"/><circle cx="21" cy="36" r="7" fill="currentColor"/>',
-  singularity: '<ellipse cx="24" cy="25" rx="20" ry="7" fill="none" stroke="currentColor" stroke-width="2.6" transform="rotate(-18 24 25)"/><circle cx="24" cy="25" r="9.5" fill="#120a24" stroke="currentColor" stroke-width="2"/><path d="M5.5 31 Q24 40 43 19" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>',
-  tornado: '<g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M8 9 Q24 4 40 9"/><path d="M11 17 Q25 12 37 17"/><path d="M15 25 Q25 21 33 26"/><path d="M19 33 Q25 30 29 34"/><path d="M22 41 Q24 39 26 41"/></g>',
-  vortex: '<circle cx="24" cy="24" r="6.5" fill="currentColor"/><g fill="none" stroke="currentColor" stroke-linecap="round"><path d="M24 11 A13 13 0 0 1 37 24" stroke-width="3"/><path d="M24 37 A13 13 0 0 1 11 24" stroke-width="3"/><path d="M40 12 A20 20 0 0 1 43 30" stroke-width="2" opacity="0.6"/><path d="M8 36 A20 20 0 0 1 5 18" stroke-width="2" opacity="0.6"/><path d="M14 7 A20 20 0 0 1 31 5" stroke-width="2" opacity="0.45"/><path d="M34 41 A20 20 0 0 1 17 43" stroke-width="2" opacity="0.45"/></g>',
-  storm: '<path d="M30 4 L15 25 H24 L18 44 L35 21 H26 Z" fill="currentColor"/><g stroke="currentColor" stroke-width="2.2" stroke-linecap="round" opacity="0.55"><path d="M4 14 H13"/><path d="M3 24 H10"/><path d="M5 34 H14"/></g>',
-  sunlance: '<circle cx="11" cy="24" r="7" fill="currentColor"/><path d="M18 19 H45 V29 H18 Z" fill="currentColor" opacity="0.8"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.55"><path d="M22 13 H44"/><path d="M22 35 H44"/><path d="M11 10 V13"/><path d="M11 35 V38"/></g>',
-  sunfall: '<circle cx="24" cy="24" r="10" fill="currentColor"/><path d="M24 2v7m0 30v7M2 24h7m30 0h7M8 8l5 5m22 22 5 5M8 40l5-5m22-22 5-5" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"/>',
-  skyrend: '<path d="M3 36 22 17l-2 8L45 8 26 31l2-10Z" fill="currentColor"/><path d="m8 39 12-9m12-16 8-7" fill="none" stroke="currentColor" stroke-width="1.7"/>',
-  eclipse: '<circle cx="24" cy="24" r="13" fill="none" stroke="currentColor" stroke-width="2"/><path d="M31 11a13 13 0 0 1-3 25c7-8 9-16 3-25Z" fill="currentColor"/><path d="M24 3v5m0 32v5M3 24h5m32 0h5M9 9l4 4m22 22 4 4M9 39l4-4m22-22 4-4" stroke="currentColor" stroke-width="2"/>',
-  star: '<path d="M24 5 L28 20 L43 24 L28 28 L24 43 L20 28 L5 24 L20 20 Z" fill="currentColor"/><g fill="currentColor" opacity="0.65"><circle cx="9" cy="9" r="2"/><circle cx="40" cy="10" r="1.6"/><circle cx="39" cy="39" r="2"/><circle cx="8" cy="38" r="1.6"/></g>',
-};
-
 let calibrated = false;
 let calibrateSince = 0;
 let hintTimer = 0;
@@ -76,10 +58,13 @@ let hintTimer = 0;
 const game = new Game(canvas, {
   onSpell(s) {
     const sp = game.current;
-    document.querySelectorAll<HTMLButtonElement>('.spell').forEach((b) => b.classList.toggle('active', b.dataset.spell === s));
-    reticle.style.setProperty('--c', sp.color);
-    spellName.textContent = sp.name;
-    chargeEl.style.setProperty('--c', sp.color);
+    bar.setActive(s);
+    // One colour for everything that belongs to the picked spell: reticle, charge, name.
+    hud.style.setProperty('--c', sp.color);
+    if (spellName.textContent !== sp.name) {
+      spellName.textContent = sp.name;
+      replay(spellName, 'changed');
+    }
     if (game.mode === 'mouse') showHint(`${sp.name}: ${sp.hint.mouse}`, 2000);
     else if (game.mode === 'camera') showHint(sp.name, 1100);
   },
@@ -105,46 +90,64 @@ const game = new Game(canvas, {
     pipHint.textContent = label === 'none' ? 'Hand lost: hold it up in view' : state.lost ? 'Looking for your hand...' : action || game.current.hint.ready;
   },
   onDwell(spell, progress) {
-    document.querySelectorAll<HTMLButtonElement>('.spell').forEach((b) => b.style.setProperty('--p', b.dataset.spell === spell ? String(progress) : '0'));
+    bar.setDwell(spell, progress);
   },
   onCharge(level) {
+    // Called every frame of a charge: write only what changed.
+    const pct = Math.round(level * 100);
+    if (pct === chargeShown) return;
+    chargeShown = pct;
+    const full = level >= 0.995;
     chargeEl.classList.toggle('on', level > 0);
-    chargeFill.style.width = `${Math.round(level * 100)}%`;
-    chargeLabel.textContent = `Charging ${game.current.name}`;
-    reticle.style.setProperty('--p', String(level));
+    chargeEl.classList.toggle('full', full);
+    chargeFill.style.width = `${pct}%`;
+    if (level > 0) chargeLabel.textContent = full ? `${game.current.name} at full strength` : `Charging ${game.current.name}`;
+    reticle.style.setProperty('--p', (pct / 100).toFixed(2));
+    reticle.classList.toggle('full', full);
   },
   onMessage(text, ms) {
     showHint(text, ms);
   },
+  onHit(amount, lethal, at) {
+    // `at` is the giant's own position vector: it is turned into a screen point here and now.
+    combat.hit(amount, lethal, game.screenOf(at), performance.now() / 1000);
+    game.sfx.hitConfirm(lethal);
+  },
+  onDash(readyIn) {
+    combat.dash(readyIn, performance.now() / 1000);
+  },
 });
+let chargeShown = 0;
 
 // The spell bar is built from the spell list, so a new spell module shows up by itself.
-game.spells.forEach((sp, i) => {
-  const b = document.createElement('button');
-  b.className = 'spell';
-  b.dataset.spell = sp.id;
-  b.style.setProperty('--c', sp.color);
-  const key = SPELL_KEYS[i] ?? '';
-  b.title = `${sp.name} (key ${key}, or hold the "${GESTURE_NAMES[sp.gesture]}" gesture)`;
-  b.innerHTML = `<span class="ring"></span><span class="cdring"></span><svg viewBox="0 0 48 48" aria-hidden="true">${ICONS[sp.id]}</svg><span class="key">${key}</span><span class="name">${sp.name}</span><span class="cd"></span>`;
-  b.addEventListener('click', () => {
-    game.sfx.unlock();
-    game.setSpell(sp.id);
-    b.blur(); // or Space (jump) would press the focused button again
-    syncSound();
-  });
-  spellbar.appendChild(b);
+const spellTitle = (sp: Spell, key: string) => `${sp.name} (key ${key}, or hold the "${GESTURE_NAMES[sp.gesture]}" gesture)`;
+const bar = new SpellBar(spellbar, game.spells, SPELL_KEYS, spellTitle, (id, b) => {
+  game.sfx.unlock();
+  game.setSpell(id);
+  b.blur(); // or Space (jump) would press the focused button again
+  syncSound();
+}, () => game.sfx.cooldownReady());
+
+// Buttons tick under the pointer and click when pressed (the spell medallions have their own sound).
+let hovered: Element | null = null;
+document.addEventListener('pointerover', (e) => {
+  const b = (e.target as Element).closest?.('button') ?? null;
+  if (b && b !== hovered) game.sfx.uiHover();
+  hovered = b;
+});
+document.addEventListener('click', (e) => {
+  if ((e.target as Element).closest?.('button:not(.spell)')) game.sfx.uiClick();
+});
+const combat = new CombatFeedback(reticle, $<HTMLDivElement>('#dmg'), $<HTMLDivElement>('#felled'), $<HTMLElement>('#dash-pip'));
+const vitals = new Vitals({
+  vitals: $('#vitals'), hp: $('#hp'), hpFill: $('#hp-fill'), hpTrail: $('#hp-trail'), hpText: $('#hp-text'), slain: $('#slain'), kills: $('#kills'),
+  boss: $('#boss'), bossBar: $('#boss-bar'), bossFill: $('#boss-fill'), bossTrail: $('#boss-trail'), bossDist: $('#boss-dist'),
 });
 
 /** Spell names can be changed in developer mode: redraw them on the bar. */
 function renderSpellNames() {
-  game.spells.forEach((sp, i) => {
-    const b = spellbar.querySelector<HTMLButtonElement>(`.spell[data-spell="${sp.id}"]`);
-    if (!b) return;
-    (b.querySelector('.name') as HTMLElement).textContent = sp.name;
-    if (sp.id === game.spell) spellName.textContent = sp.name;
-    b.title = `${sp.name} (key ${SPELL_KEYS[i] ?? ''}, or hold the "${GESTURE_NAMES[sp.gesture]}" gesture)`;
-  });
+  bar.renderNames();
+  spellName.textContent = game.current.name;
 }
 // Hidden developer mode: backquote, or ?dev=1.
 const dev = new DevMode(game, renderSpellNames, () => {
@@ -165,18 +168,20 @@ const devSounds = window.setInterval(() => {
 // ---------------------------------------------------------------- thin HUD: help, settings, preview
 
 let hudState = initialHud(loadHelpSeen());
-const rings = new CooldownRings();
 
+/** The spells word their hints with and without a capital: on the page each starts with one. */
+const sentence = (t: string) => (t ? t[0].toUpperCase() + t.slice(1) : t);
 /** The controls, written from the spell list so they never go stale. */
 function controlsHtml() {
   const rows = game.spells
-    .map((sp, i) => `<tr><td>${SPELL_KEYS[i] ?? ''}</td><td>${sp.name}</td><td>${sp.hint.mouse}</td><td class="cam-only">hold "${GESTURE_NAMES[sp.gesture]}" to pick; ${sp.hint.hand}</td></tr>`)
+    .map((sp, i) => `<tr><td>${SPELL_KEYS[i] ?? ''}</td><td>${sp.name}</td><td>${sentence(sp.hint.mouse)}</td><td class="cam-only">Hold “${GESTURE_NAMES[sp.gesture].toLowerCase()}” to pick it. ${sentence(sp.hint.hand)}</td></tr>`)
     .join('');
   return `<dl>
-    <dt>Turn</dt><dd><b>Mouse or ←/→ to turn</b> (A and D turn too). Click the scene to take the mouse, or hold the button and drag; Esc frees it</dd>
-    <dt>Walk</dt><dd>W S or ↑/↓ forward and back, so W with D walks while turning right · Q E step sideways · Shift sprint · Space jump</dd>
-    <dt>1–9, 0, F</dt><dd>pick a spell · R puts the valley back · M sound · H webcam preview · ? this page</dd>
-    <dt>Webcam</dt><dd>hold your hand up, palm to the screen, and move it to aim; a hand held near the edge of the picture turns the view that way (the edge lights up); hold a gesture half a second to pick a spell</dd>
+    <dt>Turn</dt><dd><b>Mouse or ←/→ to turn</b>. A and D turn too. Click the scene to take the mouse, or hold the button and drag. Esc frees it.</dd>
+    <dt>Walk</dt><dd>W and S, or ↑ and ↓, walk forward and back, so W with D walks while turning right. Q and E step sideways. Hold Shift to sprint, tap it to dash. Space jumps, and again in the air for a second jump.</dd>
+    <dt>Spells</dt><dd>${SPELL_KEYS.slice(0, -1).join(' ')} and ${SPELL_KEYS[SPELL_KEYS.length - 1]} pick a spell, or click its medallion.</dd>
+    <dt>Other keys</dt><dd>R puts the valley back as it was. M turns the sound off and on. H hides the webcam picture. ? opens this page.</dd>
+    <dt>Webcam</dt><dd>Hold your hand up, palm to the screen, and move it to aim. A hand near the edge of the picture turns the view that way, and that edge lights up. Hold a gesture for half a second to pick its spell.</dd>
   </dl>
   <table><thead><tr><th></th><th>Spell</th><th>With the mouse</th><th class="cam-only">With your hand</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
@@ -216,6 +221,11 @@ settingsBtn.addEventListener('click', () => {
   hudAct('toggleSettings');
   settingsBtn.blur();
 });
+// Head bob, lean and speed lines off: follows the browser's setting until the player chooses.
+const motionBox = $<HTMLInputElement>('#reduced-motion');
+motionBox.checked = game.reducedMotion;
+motionBox.addEventListener('change', () => game.setReducedMotion(motionBox.checked));
+
 previewBtn.addEventListener('click', () => {
   hudAct('togglePreview');
   previewBtn.blur();
@@ -513,9 +523,14 @@ $('#btn-camera').addEventListener('click', async () => {
 
 // ---------------------------------------------------------------- HUD refresh
 
+let hudAt = 0;
+let castsSeen = 0;
 function hudFrame() {
   requestAnimationFrame(hudFrame);
   if (game.mode === 'none' || !game.player) return;
+  const now = performance.now() / 1000;
+  const dt = Math.min(0.1, now - hudAt);
+  hudAt = now;
   const pl = game.player;
   // The reticle sits where the aim ray leaves the screen.
   const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -540,6 +555,16 @@ function hudFrame() {
   const low = pl.hp < 30 && !pl.dead ? 0.25 + 0.15 * Math.sin(performance.now() / 180) : 0;
   hurtEl.style.opacity = String(pl.dead ? 1 : Math.max(pl.hurtFlash * 0.9, low));
   hurtEl.classList.toggle('dead', pl.dead);
+  // Health, the giant's bar, resting spells and what the fight writes on the screen.
+  const giant = game.monsterMgr.giant;
+  vitals.frame(dt, now, pl, giant, giant ? Math.hypot(giant.pos.x - pl.pos.x, giant.pos.z - pl.pos.z) : 0);
+  bar.frame();
+  // Every cast is counted by the game: the reticle kicks when the count moves.
+  if (game.stats.casts !== castsSeen) {
+    castsSeen = game.stats.casts;
+    combat.cast();
+  }
+  combat.frame(now);
 }
 requestAnimationFrame(hudFrame);
 
@@ -548,26 +573,6 @@ setInterval(() => {
   const pl = game.player;
   sunHint.hidden = game.spell !== 'sunfall' || pl.dead || (game.mode === 'camera' && hudState.preview && calibrated);
   if (!sunHint.hidden) sunHint.textContent = game.sunHint();
-  hpFill.style.width = `${Math.max(0, (pl.hp / pl.maxHp) * 100)}%`;
-  hpText.textContent = String(Math.ceil(pl.hp));
-  hpEl.setAttribute('aria-valuenow', String(Math.ceil(pl.hp)));
-  ($('#kills') as HTMLElement).textContent = String(pl.kills);
-  const giant = game.monsterMgr.giant;
-  const far = giant ? Math.round(Math.hypot(giant.pos.x - pl.pos.x, giant.pos.z - pl.pos.z)) : 0;
-  // The giant's health, big, at the top of the screen while one walks the valley.
-  boss.classList.toggle('on', !!giant);
-  if (giant) {
-    bossFill.style.width = `${Math.max(0, (giant.hp / giant.maxHp) * 100)}%`;
-    bossDist.textContent = `${far} m`;
-  }
-  // Recharging spells show the seconds left on their button.
-  document.querySelectorAll<HTMLButtonElement>('.spell').forEach((b) => {
-    const left = game.spells.find((sp) => sp.id === b.dataset.spell)?.cooldownLeft?.() ?? 0;
-    b.classList.toggle('cooling', left > 0.9);
-    b.style.setProperty('--cd', rings.update(b.dataset.spell ?? '', left).toFixed(3));
-    const cd = b.querySelector('.cd');
-    if (cd) cd.textContent = left > 0.9 ? String(Math.ceil(left)) : '';
-  });
   // Two hands are looked for only while a two-hand spell is picked (it costs twice as much).
   void tracker?.setHands(bareHands(game.spell) === 2 ? 2 : 1);
   // Bare-hand spells show the live hand: track every camera frame while one is picked.
@@ -605,6 +610,7 @@ window.__wristcast = {
     ...game.stats,
     player: {
       x: round(game.player.pos.x), y: round(game.player.pos.y), z: round(game.player.pos.z), hovering: game.player.hovering,
+      dashReadyIn: round(game.player.dashReadyIn, 100), airJumpsLeft: game.player.airJumpsLeft, dashing: game.player.dashingOwn,
       yaw: round(game.player.view.yaw, 1000), pitch: round(game.player.view.pitch, 1000),
       hp: round(game.player.hp, 10), dead: game.player.dead, kills: game.player.kills, deaths: game.player.deaths,
       walked: round(game.player.walked), grounded: game.player.grounded, turning: round(game.player.turning, 1000),

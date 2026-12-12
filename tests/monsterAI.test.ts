@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AI_CONFIG, GIANT_SPEED, newBrain, think, type Brain, type Percept } from '../src/game/monsterAI';
+import { AI_CONFIG, GIANT_SPEED, THROWN_AT, newBrain, think, thrownBy, type Brain, type Percept } from '../src/game/monsterAI';
 import { footShake, GIANT_SCALE, RESPAWN_DELAY, SPAWN_DISTANCE, spawnPoint } from '../src/game/monsters';
 
 const cfg = AI_CONFIG.golem;
@@ -65,6 +65,50 @@ describe('the giant: a slow, straight chase', () => {
     for (let t = 0; t < cfg.stagger + 0.1; t += 0.05) think(b, see(), cfg, 0.05);
     expect(b.state).toBe('chase');
     expect(think(b, see(), cfg, 0.016).move).toBe('toward');
+  });
+
+  it('thrown off its feet, it stays out of the fight until its body is back up', () => {
+    const b = chasing();
+    // Thrown: no heavy-hit flag needed, the body being down is enough.
+    expect(think(b, see({ held: true }), cfg, 0.016).move).toBe('none');
+    expect(b.state).toBe('stagger');
+    // Far longer than a flinch, and it neither walks nor winds up, even with the player in reach.
+    for (let t = 0; t < cfg.stagger * 4; t += 0.05) {
+      const i = think(b, see({ held: true, dist: 3 }), cfg, 0.05);
+      expect(b.state).toBe('stagger');
+      expect(i.move).toBe('none');
+      expect(i.attack).toBe(false);
+    }
+    // Up again: it comes on at once.
+    think(b, see(), cfg, 0.05);
+    expect(b.state).toBe('chase');
+  });
+
+  it('a throw interrupts a wind-up: the slam does not land', () => {
+    const b = chasing();
+    think(b, see({ dist: 5 }), cfg, 0.016);
+    expect(b.state).toBe('windup');
+    let attacked = false;
+    for (let t = 0; t < cfg.windup + 1; t += 0.05) attacked = attacked || think(b, see({ dist: 5, held: true }), cfg, 0.05).attack;
+    expect(attacked).toBe(false);
+    expect(b.state).toBe('stagger');
+  });
+
+  it('only a blast far beyond the old spells throws it', () => {
+    // The hardest knock-back of the old spells is about 26, on a mass of 12.
+    expect(26 / 12).toBeLessThan(THROWN_AT * 0.6);
+    // The e2e meteor (at most 15.4) must only make it flinch.
+    expect(15.4 / 12).toBeLessThan(THROWN_AT / 3);
+  });
+
+  it('is thrown by one blow of that size, never by small ones piling up', () => {
+    // Every knock-back and every single push the old spells give a target (meteor 26 and 15.4,
+    // sunfall 21.5, star 18.7, singularity 13.2, vortex 18 and a shove of 9.2, hand blast 12).
+    for (const shove of [26, 15.4, 21.5, 18.7, 13.2, 18, 9.2, 12, 9, 5]) expect(thrownBy(shove, 12)).toBe(false);
+    // Per frame the pulls are tiny (singularity 102 a second, tornado 24, sunlance 46).
+    expect(thrownBy(102 / 30, 12)).toBe(false);
+    expect(thrownBy(THROWN_AT * 12, 12)).toBe(true);
+    expect(thrownBy(200, 12)).toBe(true);
   });
 
   it('dies at zero health and stays dead', () => {

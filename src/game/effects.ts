@@ -90,6 +90,11 @@ export interface EmitOptions {
 
 export type ParticleLook = 'glow' | 'puff' | 'star';
 
+const EMIT_C1 = new THREE.Color();
+const EMIT_C2 = new THREE.Color();
+const EMIT_CE = new THREE.Color();
+const EMIT_TMP = new THREE.Color();
+
 export class Particles {
   readonly points: THREE.Points;
   private pos: Float32Array;
@@ -168,11 +173,12 @@ export class Particles {
   }
 
   emit(o: EmitOptions) {
-    const c1 = new THREE.Color(o.color);
-    const c2 = new THREE.Color(o.color2 ?? o.color);
-    const ce = o.endColor !== undefined ? new THREE.Color(o.endColor) : null;
+    // Scratch colours: a fight emits thousands of times a second, and none of it may allocate.
+    const c1 = EMIT_C1.set(o.color);
+    const c2 = EMIT_C2.set(o.color2 ?? o.color);
+    const ce = o.endColor !== undefined ? EMIT_CE.set(o.endColor) : null;
     const k = o.intensity ?? 1;
-    const tmp = new THREE.Color();
+    const tmp = EMIT_TMP;
     const count = Math.max(1, Math.round(o.count * this.budget));
     for (let n = 0; n < count; n++) {
       const i = this.cursor;
@@ -190,10 +196,13 @@ export class Particles {
       this.vel[i * 3 + 1] = u * speed + (o.vel?.y ?? 0);
       this.vel[i * 3 + 2] = r * Math.sin(th) * speed + (o.vel?.z ?? 0);
       tmp.copy(c1).lerp(c2, Math.random()).multiplyScalar(k);
-      this.col0.set([tmp.r, tmp.g, tmp.b], i * 3);
-      if (ce) this.col1.set([ce.r * k, ce.g * k, ce.b * k], i * 3);
-      else this.col1.set([tmp.r, tmp.g, tmp.b], i * 3);
-      this.col.set([tmp.r, tmp.g, tmp.b], i * 3);
+      const j = i * 3;
+      this.col0[j] = this.col[j] = tmp.r;
+      this.col0[j + 1] = this.col[j + 1] = tmp.g;
+      this.col0[j + 2] = this.col[j + 2] = tmp.b;
+      this.col1[j] = ce ? ce.r * k : tmp.r;
+      this.col1[j + 1] = ce ? ce.g * k : tmp.g;
+      this.col1[j + 2] = ce ? ce.b * k : tmp.b;
       const life = (o.life ?? 0.8) * (0.6 + Math.random() * 0.8);
       this.life[i] = life;
       this.maxLife[i] = life;
@@ -363,11 +372,15 @@ export class Shockwave {
  * warm rim, that swells to full size in a third of a second and is then eaten from the
  * rim inward as the fire and smoke take its place.
  */
+// Cream, not white: the ball is on screen for half a second, and nothing may sit at white that long.
+const FLASH_HEART = new THREE.Color(1.5, 1.3, 0.86);
+const FLASH_RIM = new THREE.Color(1.5, 0.62, 0.14);
+
 export class Flashball {
   readonly mesh: THREE.Mesh;
   age = 0;
   private mat: THREE.ShaderMaterial;
-  constructor(at: THREE.Vector3, private size = 12, heart = new THREE.Color(1.5, 1.42, 1.2), rim = new THREE.Color(1.5, 0.62, 0.14), private life = 0.55) {
+  constructor(at: THREE.Vector3, private size = 12, heart = FLASH_HEART.clone(), rim = FLASH_RIM.clone(), private life = 0.55) {
     this.mat = new THREE.ShaderMaterial({
       fog: false,
       transparent: true,
@@ -398,6 +411,18 @@ export class Flashball {
     this.mesh.renderOrder = 6;
     this.mesh.frustumCulled = false;
     this.mesh.userData.noAO = true;
+  }
+  /** Starts it again somewhere else: blasts keep a few of these and reuse them. */
+  restart(at: THREE.Vector3, size: number, heart: THREE.Color = FLASH_HEART, rim: THREE.Color = FLASH_RIM, life = 0.55) {
+    this.size = size;
+    this.life = life;
+    this.age = 0;
+    (this.mat.uniforms.uHeart.value as THREE.Color).copy(heart);
+    (this.mat.uniforms.uRim.value as THREE.Color).copy(rim);
+    this.mat.uniforms.uT.value = 0;
+    this.mesh.position.copy(at);
+    this.mesh.scale.setScalar(size * 0.15);
+    this.mesh.visible = true;
   }
   update(dt: number) {
     this.age += dt;
@@ -445,7 +470,7 @@ export class Starburst {
           float edge = max(0.2, spike) * (0.5 + 0.5 * uT);
           float fill = smoothstep(edge + 0.012, edge - 0.012, r);
           float rim = smoothstep(edge * 0.72 - 0.01, edge * 0.72 + 0.01, r);
-          vec3 col = mix(vec3(1.3), uColor, rim);
+          vec3 col = mix(vec3(1.3, 1.2, 0.95), uColor, rim);
           // It opens from the middle as it dies: a ring of spikes, then nothing.
           float hole = smoothstep(uT * 1.1 - 0.35, uT * 1.1 - 0.3, r / max(edge, 0.01));
           gl_FragColor = vec4(col, fill * hole);
@@ -459,6 +484,19 @@ export class Starburst {
     this.mesh.onBeforeRender = (_r, _s, camera) => {
       this.mesh.quaternion.copy(camera.quaternion);
     };
+  }
+  /** Starts it again somewhere else: blasts keep a few of these and reuse them. */
+  restart(at: THREE.Vector3, size: number, color: THREE.Color, life = 0.16, points = 9) {
+    this.size = size;
+    this.life = life;
+    this.age = 0;
+    (this.mat.uniforms.uColor.value as THREE.Color).copy(color);
+    this.mat.uniforms.uPoints.value = points;
+    this.mat.uniforms.uSeed.value = Math.random() * 6.28;
+    this.mat.uniforms.uT.value = 0;
+    this.mesh.position.copy(at);
+    this.mesh.scale.setScalar(size * 0.6);
+    this.mesh.visible = true;
   }
   update(dt: number) {
     this.age += dt;

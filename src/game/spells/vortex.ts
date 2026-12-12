@@ -3,11 +3,23 @@
 // one aside, and bursts into a gale against the first wall or the ground.
 
 import * as THREE from 'three';
-import { glowTexture, Shockwave } from '../effects';
+import { glowTexture } from '../effects';
 import { spellRibbons } from './ribbons';
 import { bandGeometry } from '../runes';
 import type { Aim, Spell, SpellContext, SpellTarget } from './types';
 import type { LoopHandle } from '../audio';
+import { aftermath } from './aftermath';
+import { flashball, starburst } from './explosion';
+import { pressureWave } from '../shockpass';
+
+const WIND = new THREE.Color(0.56, 1.24, 1.05);
+const STAR_WIND = new THREE.Color(0.7, 1.7, 1.45);
+const BALL_HEART = new THREE.Color(0.8, 1.5, 1.3);
+const BALL_RIM = new THREE.Color(0.25, 1.1, 0.92);
+/** Seconds the air keeps turning where an orb burst. */
+const WHIRL = 1.7;
+const tmpA = new THREE.Vector3();
+const tmpB = new THREE.Vector3();
 
 const SPEED = 34;
 const RANGE = 95;
@@ -149,6 +161,22 @@ function windWake() {
   });
 }
 
+// What an orb leaves where it bursts: three bands of air wound into a small twister.
+// The bands stand on edge, so they read from eye height.
+function galeCoil() {
+  const coil = spellRibbons(3, 40, '#4ddfc1', (strand, u) => {
+    const angle = strand * Math.PI * 2 / 3 + u * Math.PI * 2.2;
+    const radius = 0.3 + 0.8 * u;
+    const y = 0.15 + u * 1.5;
+    const w = 0.13 * Math.sin(Math.PI * u) + 0.01;
+    return [[Math.cos(angle) * radius, y - w, Math.sin(angle) * radius], [Math.cos(angle) * radius, y + w, Math.sin(angle) * radius]];
+  });
+  coil.visible = false;
+  coil.frustumCulled = false;
+  coil.userData.fxPool = true;
+  return coil;
+}
+
 interface Flying {
   orb: OrbMesh;
   wake: ReturnType<typeof windWake>;
@@ -174,9 +202,10 @@ export class VortexOrb implements Spell {
   private handOrb: OrbMesh | null = null;
   private pool: Flying[] = [];
   private hum: LoopHandle | null = null;
-  private waves: Shockwave[] = [];
   private raycaster = new THREE.Raycaster();
   private time = 0;
+  /** Where orbs burst a moment ago: the air there still turns. Fixed slots, reused. */
+  private whirls = [0, 1, 2, 3].map(() => ({ at: new THREE.Vector3(), R: 1, t: WHIRL, coil: galeCoil() }));
 
   warmUp(ctx: SpellContext) {
     if (!this.handOrb) {
@@ -189,6 +218,7 @@ export class VortexOrb implements Spell {
         ctx.scene.add(orb.group);
         this.pool.push({ orb, wake, active: false, vel: new THREE.Vector3(), power: 1, traveled: 0, age: 0, hit: new Set(), sound: null, trail: 0 });
       }
+      for (const w of this.whirls) ctx.scene.add(w.coil);
     }
     this.handOrb.group.visible = true;
     return [];
@@ -256,17 +286,13 @@ export class VortexOrb implements Spell {
     f.orb.group.visible = true;
     f.sound = ctx.sfx.vortexThrow(aim.origin);
     ctx.stats.vortexes++;
+    // The throw shows at the palm: a small star and a puff of torn air, behind the orb.
+    starburst(ctx, tmpA.copy(from).addScaledVector(dir, 0.5), 0.3 + 0.2 * power, STAR_WIND, 0.11, 7);
+    ctx.fx.sparks.emit({ count: 10 + 8 * power, pos: from, spread: 0.05, vel: tmpB.copy(dir).multiplyScalar(4), speed: 2.5, color: '#f2fff9', color2: '#8ff0d8', intensity: 3, size: 0.02, life: 0.25, drag: 4 });
   }
 
   update(ctx: SpellContext, dt: number) {
     this.time += dt;
-    for (let i = this.waves.length - 1; i >= 0; i--) {
-      if (!this.waves[i].update(dt)) {
-        ctx.scene.remove(this.waves[i].mesh);
-        this.waves[i].dispose();
-        this.waves.splice(i, 1);
-      }
-    }
     const tmp = new THREE.Vector3();
     for (const f of this.pool) {
       if (!f.active) continue;
@@ -303,6 +329,9 @@ export class VortexOrb implements Spell {
         ctx.addShake(0.18, m.pos, 40);
         ctx.vol.emit({ count: 5, pos: m.pos, spread: m.radius, speed: 6, size: 0.6 + m.radius * 0.4, grow: 1.2, life: 0.9, heat: 0, drag: 2.5, fadeAt: 0.2, color: '#93aaa2' });
         ctx.fx.sparks.emit({ count: 22, pos: m.pos, spread: m.radius, color: '#ffffff', color2: '#8ff0d8', intensity: 3, size: 0.1, life: 0.6, speed: 9, drag: 2 });
+        // A drawn star where it drills through, and air thrown off sideways.
+        starburst(ctx, m.pos, 1.6 + m.radius * 1.2, STAR_WIND, 0.13, 7);
+        aftermath.spray(ctx, m.pos, tmpA.copy(side).multiplyScalar(1.6).setY(5), 5, 10, WIND, 0.45, 0.07, 9);
       }
       pos.add(step);
       f.traveled += len;
@@ -317,8 +346,36 @@ export class VortexOrb implements Spell {
         if (pos.y - gy < R + 2.5) ctx.vol.emit({ pos: tmp.set(pos.x, gy + 0.3, pos.z), spread: R, speed: 3, size: 0.6, grow: 1.4, life: 0.9, heat: 0, drag: 2, fadeAt: 0.2, color: '#a39a7c' });
       }
       ctx.fx.sparks.emit({ count: 2, pos, spread: R * 1.6, vel: dir.clone().multiplyScalar(-6), color: '#f2fff9', color2: '#8ff0d8', intensity: 3, size: 0.07, life: 0.35, speed: 2 });
+      // Streaks of air torn off its rim: they show where it went after it is small in the distance.
+      const sa = f.age * 31;
+      aftermath.spray(ctx, tmpA.set(-dir.z, 0, dir.x).multiplyScalar(Math.cos(sa) * R).add(pos).setY(pos.y + Math.sin(sa) * R), tmpB.copy(dir).multiplyScalar(-9), 2.5, 1.4, WIND, 0.34, 0.05 + R * 0.03, 0);
       ctx.light(pos, '#8ff0d8', 12, 20);
       if (end || f.traveled > RANGE) this.burst(ctx, f, end ?? pos.clone(), !!end);
+    }
+    // The air keeps turning where an orb burst: streaks wind in round the spot and lift.
+    for (const w of this.whirls) {
+      if (w.t >= WHIRL) continue;
+      w.t += dt;
+      const k = Math.min(1, w.t / WHIRL);
+      // The twister: it widens and climbs as it unwinds, and thins out.
+      const wide = w.R * (0.45 + 0.75 * k);
+      w.coil.visible = k < 1;
+      w.coil.position.copy(w.at);
+      w.coil.scale.set(wide, w.R * (0.7 + 1.5 * k), wide);
+      w.coil.rotation.y -= dt * 15 * (1 - 0.55 * k);
+      w.coil.material.uniforms.uFade.value = Math.min(1, k * 14) * Math.pow(1 - k, 1.3);
+      w.coil.material.uniforms.uTime.value = w.t;
+      const rr = w.R * (1 - 0.6 * k);
+      for (let i = 0; i < 2; i++) {
+        const a = w.t * 8 + i * Math.PI + Math.random() * 0.8;
+        tmpA.set(w.at.x + Math.cos(a) * rr, w.at.y + 0.3 + Math.random() * (1 + 2.5 * k), w.at.z + Math.sin(a) * rr);
+        const sp = (9 + w.R) * (1 - 0.5 * k);
+        aftermath.spray(ctx, tmpA, tmpB.set(-Math.sin(a) * sp - Math.cos(a) * 2, 1.5 + 3 * k, Math.cos(a) * sp - Math.sin(a) * 2), 0.6, 1.5, WIND, 0.45, 0.1, -1);
+      }
+      if (Math.random() < 0.5 * (1 - k)) {
+        const a = Math.random() * Math.PI * 2;
+        ctx.fx.dust.emit({ count: 1, pos: tmpA.set(w.at.x + Math.cos(a) * rr, w.at.y + 0.3, w.at.z + Math.sin(a) * rr), spread: 0.3, vel: tmpB.set(-Math.sin(a) * 5, 1.2, Math.cos(a) * 5), speed: 0.5, color: '#b9c4b4', size: 0.8, life: 0.8, drag: 1.8, grow: 1.6 });
+      }
     }
   }
 
@@ -337,10 +394,23 @@ export class VortexOrb implements Spell {
       const a = (i / n) * Math.PI * 2;
       ctx.vol.emit({ pos: at, spread: 0.6, vel: new THREE.Vector3(Math.cos(a) * R * 2.4, 1.5 + Math.random() * 3, Math.sin(a) * R * 2.4), size: R * 0.2, grow: 1.4, life: 1.3, heat: 0, drag: 2.4, fadeAt: 0.2, color: i % 2 ? '#9db3ab' : '#a8a085' });
     }
+    // The hit: a ball of pale air with a drawn star in it, and streaks thrown wide.
+    flashball(ctx, at, R * (solid ? 0.62 : 0.4), BALL_HEART, BALL_RIM, 0.3);
+    starburst(ctx, at, R * 1.25, STAR_WIND, 0.16, 11);
+    aftermath.streaks(ctx, at, R * 0.7, 20, WIND, 1.1);
+    pressureWave(ctx.post, at, R * 2.2, solid ? 0.8 : 0.45, 0.42);
     if (!solid) return;
-    const sw = new Shockwave(at, R * 1.6, new THREE.Color(0.9, 2.0, 1.7), 0.45);
-    this.waves.push(sw);
-    ctx.scene.add(sw.mesh);
+    aftermath.ring(ctx, at, R * 1.6, WIND, 0.45);
+    // What it leaves: the ground wound open in a spiral, and the air still turning over it.
+    aftermath.scorch(ctx, at, R * 0.62, 12, WIND, true);
+    // The grass over it is torn short (a half burn chars nothing and starts no fire), so the gouge shows.
+    ctx.grass.burn(at.x, at.z, R * 0.55, 0.5);
+    aftermath.dust(ctx, at, R * 0.8);
+    let w = this.whirls[0];
+    for (const x of this.whirls) if (x.t > w.t) w = x;
+    w.at.copy(at).setY(ctx.groundHeight(at.x, at.z));
+    w.R = R * 0.75;
+    w.t = 0;
     ctx.impact(at, 0.3, [0.5, 1, 0.9]);
     ctx.addShake(0.4, at, 50);
     // Walls near the burst are shoved loose; rubble and monsters are blown outward.
@@ -375,18 +445,17 @@ export class VortexOrb implements Spell {
     });
   }
 
-  reset(ctx: SpellContext) {
+  reset(_ctx: SpellContext) {
     this.chargeCancel();
+    for (const w of this.whirls) {
+      w.t = WHIRL;
+      w.coil.visible = false;
+    }
     for (const f of this.pool) {
       f.active = false;
       f.orb.group.visible = false;
       f.sound?.stop(0.1);
       f.sound = null;
     }
-    for (const w of this.waves) {
-      ctx.scene.remove(w.mesh);
-      w.dispose();
-    }
-    this.waves = [];
   }
 }
