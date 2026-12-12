@@ -635,8 +635,8 @@ export class Monster implements SpellTarget {
     this.showDamage(dt);
     this.animate(dt, time, this.thrown ? 0 : speed, dist, wrap(Math.atan2(dx, dz) - this.yaw));
 
-    // Heavy footfalls, one for every two metres it walks.
-    if (speed > 0.05 && this.thrown === 0) {
+    // Heavy footfalls, one for every two metres it walks. None while a spell holds it off the ground.
+    if (speed > 0.05 && this.thrown === 0 && this.air < 0.4) {
       const before = Math.floor(this.gait * 2);
       this.gait += (speed * dt) / (2 * STEP_LENGTH);
       const now = Math.floor(this.gait * 2);
@@ -827,7 +827,7 @@ export class Monster implements SpellTarget {
 
     // ---- legs
     this.walk += ((speed > 0.2 ? 1 : 0) - this.walk) * Math.min(1, dt * 4);
-    const walk = this.walk * up;
+    const walk = this.walk * up * (1 - lifted);
     const gp = this.gait * Math.PI * 2;
     let support = LEG * 0.985;
     const legs: [BoneName, BoneName, BoneName][] = LEGS;
