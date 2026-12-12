@@ -151,14 +151,19 @@ so and the changes last until the page is closed.
   singularity, the tornado, the beam, the orb and the lightning strike all do it, and so
   does the giant, which smashes through whatever stands between it and you. `R` puts it
   all back.
-- **The giant**: one monster at a time, a moss golem about eleven metres tall (the Moss
-  Colossus), modelled and animated in code. It rises about a hundred metres away and walks
-  straight at you at 1.5 m/s, well under a third of your walking pace, so it takes over a
-  minute to arrive: you always see it coming. Every footfall is heard and shakes the view
-  more the nearer it is. Small hits do not stop it; a heavy one (a meteor, a star, the
-  Chidori) makes it flinch and shoves it back. When it reaches you it winds up and slams
-  the ground, which takes almost half your health. When it dies it falls apart into physics
-  rubble, and after a few seconds another rises far away.
+- **The giant**: one monster at a time, a plated stone colossus about eleven metres tall (the
+  Moss Colossus), modelled and animated in code: slab shoulders and fists, a horned head, moss,
+  trees and a ruined arch on its back, runes and eyes that glow hotter as its health falls. It
+  hauls itself out of the ground about a hundred metres away and walks straight at you at
+  1.5 m/s, well under a third of your walking pace, so it takes over a minute to arrive: you
+  always see it coming. Every footfall is heard, kicks up a ring of dust and shakes the view
+  more the nearer it is. Small hits rock it; a heavy one (a meteor, a star, the Chidori) makes
+  it stagger and shoves it back, fire burns its moss off, and cracks spread and pieces drop at
+  three quarters, half and a quarter of its health. Only Almighty Push throws it: it flies,
+  lands on its back and has to push itself up. When it reaches you it raises both arms, a disc
+  on the ground fills to show where the blow will land, and it slams, which takes almost half
+  your health. When it dies it locks with its arms flung wide, light fills the cracks, and it
+  bursts into physics rubble. After a few seconds another rises far away.
 - **Spells**: Fireball leaves a corkscrew wake, bursts in a ball of light and sets the grass on
   fire. Meteor writes four rune circles in the sky, one over the other, with a thread of light down
   through them. A rock with a cracked basalt shell drops through them, trailing fire. Hot fissures
@@ -232,7 +237,7 @@ Stack: Vite, TypeScript, Three.js, Rapier (physics), MediaPipe Tasks Vision Hand
 | `src/game/handPoses.ts`, `hand3d.ts` | poses of the bare hands for mouse play (pure), the rigged hand models (one per hand) |
 | `src/dev/` | hidden developer mode: override logic (pure, tested), the IndexedDB store, the panel |
 | `src/game/staff.ts`, `runes.ts` | the staff and the procedural rune shaders |
-| `src/game/monsterAI.ts`, `monsters.ts` | the giant: its state machine (pure), body, animation, one-at-a-time spawning |
+| `src/game/monsterAI.ts`, `monsters.ts`, `giantBody.ts`, `giantMotion.ts`, `giantTell.ts` | the giant: its state machine (pure), one-at-a-time spawning and reactions; its plated body and shader; walk, stagger, throw and get-up curves (pure); the slam warning on the ground |
 | `src/game/debris.ts` | pooled physics rubble |
 | `src/game/audio.ts`, `audioMix.ts` | sample-based sound: layering, HRTF panning, reverb, limiter; the mix numbers (pure) |
 | `src/game/destructibles.ts`, `hull.ts`, `village.ts` | breakable buildings made of convex blocks (an untouched building is one merged mesh); the village, castle, windmill, bridge and fences |

@@ -446,6 +446,10 @@ export class Game implements SpellContext {
       addShake: (a) => this.addShake(a), stats: this.stats, camera: this.camera,
       trample: (at, radius, dir) => this.trample(at, radius, dir),
       onHit: (amount, lethal, at) => this.events.onHit?.(amount, lethal, at),
+      // A slam that lands on the player: the world holds its breath, as for the player's own great hits.
+      onSlam: (at, struck) => {
+        if (struck) this.impact(at, 1, [0.35, 1, 0.8]);
+      },
     };
   }
 
