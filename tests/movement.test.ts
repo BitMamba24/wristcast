@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { airVelocity, DASH, dashCurve, Dasher, gravityFor, groundVelocity, JUMP, Jumper, landImpact, MOVE, SPRINT, strideRate, TapDetector, WALK } from '../src/game/movement';
+import { MOVE_CODES, MoveKeys } from '../src/game/moveKeys';
 import { Player, type MoveInput } from '../src/game/player';
 
 const DT = 1 / 60;
@@ -347,6 +348,114 @@ describe('the tap of the sprint key', () => {
   });
 });
 
+describe('the movement keys', () => {
+  /** Keys on a clock the test moves by hand. */
+  const keys = () => {
+    const clock = { t: 10 };
+    return { k: new MoveKeys(() => clock.t), clock };
+  };
+
+  it('Shift down and up within a fifth of a second asks for a dash; held longer it only sprints', () => {
+    const { k, clock } = keys();
+    k.sprint = true;
+    expect(k.sprint).toBe(true);
+    clock.t += 0.08;
+    k.sprint = false;
+    expect(k.dash).toBe(true);
+    k.dash = false;
+    k.sprint = true;
+    clock.t += 0.6;
+    expect(k.dash).toBe(false);
+    k.sprint = false;
+    expect(k.dash).toBe(false);
+  });
+
+  it('counts a tap shorter than a frame, and the page writing the same value again is not an edge', () => {
+    const { k, clock } = keys();
+    k.sprint = true;
+    k.sprint = true;
+    clock.t += 0.004;
+    k.sprint = false;
+    k.sprint = false;
+    expect(k.dash).toBe(true);
+    // The page sets sprint on every key event: a held Shift long past the window must not
+    // turn into a tap because W went down and "sprint = true" was written again.
+    k.dash = false;
+    k.sprint = true;
+    clock.t += 0.5;
+    k.sprint = true;
+    clock.t += 0.05;
+    k.sprint = false;
+    expect(k.dash).toBe(false);
+  });
+
+  it('Shift with "?" or a digit is a chord, not a tap: no dash', () => {
+    for (const code of ['Slash', 'Digit3', 'KeyR', 'KeyM', 'Backquote', 'Escape']) {
+      const { k, clock } = keys();
+      k.sprint = true;
+      clock.t += 0.03;
+      k.keyDown(code);
+      clock.t += 0.03;
+      k.sprint = false;
+      expect(k.dash, code).toBe(false);
+      // The next clean tap dashes again.
+      clock.t += 0.5;
+      k.sprint = true;
+      clock.t += 0.05;
+      k.sprint = false;
+      expect(k.dash, `${code}, then a clean tap`).toBe(true);
+    }
+  });
+
+  it('"?" opening the help sheet lets go of every key at once: still no dash', () => {
+    // The page clears its held keys when the sheet opens, so `sprint` goes false a moment
+    // after Shift went down. The game hears the key first (capture phase) and spoils the tap.
+    const { k, clock } = keys();
+    k.sprint = true;
+    clock.t += 0.04;
+    k.keyDown('Slash');
+    k.sprint = false;
+    expect(k.dash).toBe(false);
+  });
+
+  it('a movement key pressed with Shift does not spoil the tap', () => {
+    for (const code of MOVE_CODES) {
+      const { k, clock } = keys();
+      k.sprint = true;
+      clock.t += 0.03;
+      k.keyDown(code);
+      clock.t += 0.03;
+      k.sprint = false;
+      expect(k.dash, code).toBe(true);
+    }
+  });
+
+  it('losing focus mid-tap is not a dash, and ends a held jump', () => {
+    const { k, clock } = keys();
+    k.sprint = true;
+    k.jump = true;
+    clock.t += 0.05;
+    k.blur();
+    k.sprint = false;
+    expect(k.dash).toBe(false);
+    expect(k.jumpHeld).toBe(false);
+  });
+
+  it('the jump key counts as held from the press until it comes up, however soon the game clears the press', () => {
+    const { k } = keys();
+    expect(k.jumpHeld).toBe(false);
+    k.jump = true;
+    expect(k.jump).toBe(true);
+    expect(k.jumpHeld).toBe(true);
+    k.jump = false; // the game has read the press
+    expect(k.jumpHeld).toBe(true);
+    k.keyUp('KeyW');
+    expect(k.jumpHeld).toBe(true);
+    k.keyUp('Space');
+    expect(k.jumpHeld).toBe(false);
+  });
+});
+
 describe('stride and landings', () => {
   it('a sprint takes longer strides than a walk', () => {
     expect(strideRate(0)).toBe(strideRate(WALK));
@@ -643,17 +752,30 @@ describe('the player on real ground', () => {
     expect(player.speed).toBeLessThan(0.5);
   });
 
-  it('a dash over a kerb follows the ground: it is not thrown into the air off the bevel', () => {
-    // A kerb 14 cm high across the way, its edge bevelled like the lip of the bridge: the
-    // near face climbs from the ground at z = -0.9 to the top at z = -1.04.
-    const top = 0.14;
-    const kerb = (w: RAPIER.World) => {
-      const pts: number[] = [];
-      for (const x of [-50, 50]) pts.push(x, -0.03, -0.9, x, top, -1.04, x, top, -30, x, -0.03, -30);
-      w.createCollider(RAPIER.ColliderDesc.convexHull(new Float32Array(pts))!);
-    };
+  // A kerb 14 cm high across the way, its edge bevelled like the lip of the bridge: the
+  // near face climbs from the ground at z = -0.9 to the top at z = -1.04.
+  const top = 0.14;
+  const kerb = (w: RAPIER.World) => {
+    const pts: number[] = [];
+    for (const x of [-50, 50]) pts.push(x, -0.03, -0.9, x, top, -1.04, x, top, -30, x, -0.03, -30);
+    w.createCollider(RAPIER.ColliderDesc.convexHull(new Float32Array(pts))!);
+  };
+  const kerbGround = (_x: number, z: number) => (z < -1.04 ? top : 0);
+
+  it('a walk gets up a kerb the height of the bridge lip (it used to stop there; only a sprint got over)', () => {
     for (const dt of [1 / 30, DT, 1 / 144]) {
-      const { player, run } = setup(kerb, (_x, z) => (z < -1.04 ? top : 0));
+      const { player, run } = setup(kerb, kerbGround);
+      run(1.5, walk, undefined, dt);
+      // 7.7 m with nothing in the way.
+      expect(-player.pos.z, `at ${Math.round(1 / dt)} fps`).toBeGreaterThan(7);
+      expect(player.pos.y).toBeCloseTo(top + 0.04, 1);
+      expect(player.grounded).toBe(true);
+    }
+  });
+
+  it('a dash over a kerb follows the ground: it is not thrown into the air off the bevel', () => {
+    for (const dt of [1 / 30, DT, 1 / 144]) {
+      const { player, run } = setup(kerb, kerbGround);
       let highest = 0, off = 0, frames = 0;
       run(0.4, press({ ...still, dash: true }, still), () => {
         highest = Math.max(highest, player.pos.y - (player.pos.z < -1.04 ? top : 0));

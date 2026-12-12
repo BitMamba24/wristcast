@@ -25,8 +25,9 @@ import { Hand3D } from './hand3d';
 import { Staff } from './staff';
 import { Sfx, type LoopHandle } from './audio';
 import { Player, type MoveInput } from './player';
-import { landImpact, TapDetector } from './movement';
-import { HandLag, loadReducedMotion, prefersReducedMotion, saveReducedMotion, shakeNoise, Trauma, VIEW, ViewMotion } from './viewMotion';
+import { landImpact } from './movement';
+import { MoveKeys } from './moveKeys';
+import { HandLag, loadReducedMotion, prefersReducedMotion, saveReducedMotion, shakeNoise, Trauma, VIEW, ViewMotion, type ViewFrame } from './viewMotion';
 import { Debris, DEBRIS_MAX } from './debris';
 import { Shards } from './shards';
 import { HitStop, ImpactFrame, ZoomPunch } from './juice';
@@ -49,44 +50,6 @@ import type { HandFrame } from '../tracking/tracker';
 
 const BASE_FOV = 62;
 
-/** Keys that walk the player: pressing one of these while Shift is down does not spoil a dash tap. */
-const MOVE_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight']);
-
-/**
- * The movement keys as the page sets them (main.ts writes `forward`, `sprint`, `jump`
- * and so on), plus the two things a plain flag cannot say: that the sprint key was tapped
- * (a dash), read from the moments `sprint` goes on and off so a tap shorter than a frame
- * still counts; and whether the jump key is still down (a short press is a short hop).
- */
-class Keys implements MoveInput {
-  forward = 0;
-  right = 0;
-  turn = 0;
-  dash = false;
-  jumpHeld = false;
-  private pressed = false;
-  private shift = false;
-  private tap = new TapDetector();
-  get sprint() {
-    return this.shift;
-  }
-  set sprint(on: boolean) {
-    if (on === this.shift) return;
-    this.shift = on;
-    if (this.tap.set(on, performance.now() / 1000)) this.dash = true;
-  }
-  get jump() {
-    return this.pressed;
-  }
-  set jump(on: boolean) {
-    this.pressed = on;
-    if (on) this.jumpHeld = true;
-  }
-  /** Another key went down while Shift was held (Shift with "?" or a digit), or the window lost focus: not a tap. */
-  spoilTap() {
-    this.tap.cancel();
-  }
-}
 const NO_KEYS: MoveInput = { forward: 0, right: 0, sprint: false, jump: false, turn: 0 };
 
 export interface GameEvents {
@@ -228,6 +191,7 @@ export class Game implements SpellContext {
   private shakeN = { x: 0, y: 0, r: 0 };
   /** Head bob, roll, the sprint's wider view and the landing dip: for the picture only, never the aim. */
   private view = new ViewMotion();
+  private viewFrame: ViewFrame = { speed: 0, grounded: true, strafe: 0, turn: 0, stride: 0, dashing: false, reduced: false, level: false };
   /** How the staff and the posed hands trail a fast turn, a jump and a landing. */
   private handLag = new HandLag();
   private staffRig = new THREE.Group();
@@ -242,7 +206,8 @@ export class Game implements SpellContext {
   mode: 'none' | 'camera' | 'mouse' = 'none';
   /** Mouse look is engaged (pointer locked, or free look where locking is unavailable). */
   looking = false;
-  readonly input = new Keys();
+  /** The movement keys. The page writes them; a tap of the sprint key and a held jump are read from when they change (moveKeys.ts). */
+  readonly input = new MoveKeys();
   /** Where the reticle is on screen (NDC). The crosshair with the mouse, the hand with the webcam. */
   readonly aimNdc = new THREE.Vector2();
   aim: Aim = { eye: new THREE.Vector3(), dir: new THREE.Vector3(0, 0, -1), origin: new THREE.Vector3(), point: new THREE.Vector3(), ground: new THREE.Vector3() };
@@ -452,16 +417,11 @@ export class Game implements SpellContext {
    * Shift coming up a moment after it went down, which is a tap.
    */
   private listenForTaps() {
-    window.addEventListener('keyup', (e) => {
-      if (e.code === 'Space') this.input.jumpHeld = false;
-    });
+    window.addEventListener('keyup', (e) => this.input.keyUp(e.code));
     window.addEventListener('keydown', (e) => {
-      if (!e.repeat && !MOVE_CODES.has(e.code)) this.input.spoilTap();
+      if (!e.repeat) this.input.keyDown(e.code);
     }, true);
-    window.addEventListener('blur', () => {
-      this.input.jumpHeld = false;
-      this.input.spoilTap();
-    }, true);
+    window.addEventListener('blur', () => this.input.blur(), true);
     // Until the player chooses for themselves, follow the system setting as it changes.
     try {
       matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', (e) => {
@@ -695,17 +655,18 @@ export class Game implements SpellContext {
     // On foot: the head bobs with the stride, leans into a sidestep or a turn, and dips on a landing.
     const yaw = pl.view.yaw, cy = Math.cos(yaw), sy = Math.sin(yaw);
     const carried = pl.dead || pl.hovering;
-    const m = this.view.step(dt, {
-      speed: carried ? 0 : pl.speed,
-      grounded: pl.grounded && !carried,
-      strafe: carried ? 0 : pl.vel.x * cy - pl.vel.z * sy,
-      // The keys' turn in full, the mouse's at half: a flick of the wrist should not swim.
-      turn: pl.dead ? 0 : pl.turning + 0.5 * THREE.MathUtils.clamp(this.turnRate - pl.turning, -4, 4),
-      stride: pl.stride,
-      dashing: pl.dashing,
-      reduced: this.reducedMotion,
-      level: this.handAiming,
-    });
+    const vf = this.viewFrame;
+    vf.speed = carried ? 0 : pl.speed;
+    vf.grounded = pl.grounded && !carried;
+    vf.strafe = carried ? 0 : pl.vel.x * cy - pl.vel.z * sy;
+    // The keys' turn in full, the mouse's at half: a flick of the wrist should not swim.
+    vf.turn = pl.dead ? 0 : pl.turning + 0.5 * THREE.MathUtils.clamp(this.turnRate - pl.turning, -4, 4);
+    vf.stride = pl.stride;
+    vf.dashing = pl.dashing;
+    vf.reduced = this.reducedMotion;
+    // Level while a webcam hand aims: its reticle is off-centre, and a rolled view would slide out from under it.
+    vf.level = this.handAiming;
+    const m = this.view.step(dt, vf);
     this.camera.position.x += cy * m.x;
     this.camera.position.z -= sy * m.x;
     this.camera.position.y += m.y;
