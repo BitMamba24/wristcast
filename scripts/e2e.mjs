@@ -272,6 +272,26 @@ await page.keyboard.press('KeyG');
   s = await state();
   check(s.pushes === 0 && s.cooldowns.push === 0 && s.world.baked === s.world.buildings && s.errors.length === 0 && errors.length === 0,
     'R puts the village back after the push and nothing is left resting');
+  // A giant inside the ring goes with the wave: off its feet, through the air, down, and up again.
+  const pg = await w('spawn', 'golem', 30, 0, true);
+  await page.keyboard.press('KeyG');
+  await page.mouse.down();
+  await sleep(3500);
+  const g0 = await w('monster', pg);
+  await page.mouse.up();
+  let gFar = 0, gHigh = -1e9, gSound = true;
+  for (let i = 0; i < 32 && gSound; i++) {
+    await sleep(250);
+    const m = await w('monster', pg);
+    gSound = !!m && [m.x, m.y, m.z, m.hp].every(Number.isFinite);
+    if (gSound) { gFar = Math.max(gFar, m.dist); gHigh = Math.max(gHigh, m.y); }
+  }
+  const g1 = await w('monster', pg);
+  check(gSound && g1.alive && g1.hp < g0.hp && gFar > g0.dist + 10 && gHigh > g0.y + 3 && Math.abs(g1.y - g0.y) < 6 && g1.state === 'chase' && (await state()).errors.length === 0,
+    `Almighty Push throws a giant in its ring and the giant gets up again (thrown ${(gFar - g0.dist).toFixed(1)} m back and ${(gHigh - g0.y).toFixed(1)} m up, ${g0.hp} to ${g1.hp} hp, then '${g1.state}')`);
+  await w('clearMonsters');
+  await page.keyboard.press('KeyR');
+  await page.keyboard.press('Digit1');
 }
 
 // A hand stroke ends over grass, but crosses the cottage. Its cap must come from the

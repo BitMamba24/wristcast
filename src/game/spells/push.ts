@@ -565,7 +565,7 @@ export class AlmightyPush implements Spell {
       m.damage((DAMAGE[0] + (DAMAGE[1] - DAMAGE[0]) * this.share) * fall, 'arcane', c, 60);
       const l = dist || 1;
       // Off its feet and back the way the wave is going (its own weight divides this).
-      m.push(_imp.set((dx / l) * 520 * fall, 150 * fall, (dz / l) * 520 * fall));
+      m.push(_imp.set((dx / l) * 1000 * fall, 220 * fall, (dz / l) * 1000 * fall));
     }
     // The grass: scoured ring by ring behind the front.
     while (this.stampedTo + STAMP_STEP * 0.5 <= r) {
