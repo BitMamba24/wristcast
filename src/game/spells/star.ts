@@ -6,12 +6,15 @@
 
 import * as THREE from 'three';
 import { spellRibbons } from './ribbons';
-import { Shockwave } from '../effects';
 import { Levitation } from '../levitate';
 import { runeCircleMaterial } from '../runes';
 import { PALETTE } from '../volume';
 import { blast, fireburst } from './explosion';
 import type { Aim, Spell, SpellContext } from './types';
+import { aftermath } from './aftermath';
+
+const RING_ROSE = new THREE.Color(1.49, 0.62, 1.12);
+const RING_GOLD = new THREE.Color(1.61, 1.36, 0.87);
 
 export const STAR_COOLDOWN = 14;
 /** It leaves slowly: seconds from the hands to the ground. */
@@ -112,13 +115,14 @@ const STAR_FRAG = /* glsl */ `
     float a = atan(vP.z, vP.x);
     vec2 q = vec2(cos(a), sin(a)) * 2.2 + vec2(vP.y * 3.0, uTime * 0.6);
     float cell = n(q + n(q * 2.0 - uTime * 0.9) * 1.4);
-    // Drawn in flat bands like a cel: a small white heart, pale gold, rose, a deep rim.
+    // Drawn in flat bands like a cel: a small cream heart, pale gold, rose, a deep rim.
     // Nothing here is brighter than paper, so the sphere keeps its shape however big it is.
-    vec3 heart = vec3(1.0, 0.99, 0.93), gold = vec3(1.0, 0.86, 0.62), rose = vec3(1.0, 0.52, 0.78), deep = vec3(0.62, 0.2, 0.62);
+    vec3 heart = vec3(1.0, 0.96, 0.8), gold = vec3(1.0, 0.86, 0.62), rose = vec3(1.0, 0.52, 0.78), deep = vec3(0.62, 0.2, 0.62);
     float f = facing + (cell - 0.5) * 0.16;
     vec3 col = mix(deep, rose, smoothstep(0.2, 0.23, f));
     col = mix(col, gold, smoothstep(0.46, 0.49, f));
-    col = mix(col, heart, smoothstep(0.76, 0.79, f));
+    // The heart is small and cream: a wide white one made the whole star read as a white disc.
+    col = mix(col, heart, smoothstep(0.9, 0.93, f));
     float limb = 1.0 - facing;
     // A crackling edge: a thin bright rim that flickers along its length.
     float crack = n(vec2(a * 9.0 + uTime * 6.0, vP.y * 14.0 - uTime * 3.0));
@@ -188,7 +192,6 @@ export class GatheringStar implements Spell {
   private flight: Flight | null = null;
   private cool = 0;
   private time = 0;
-  private waves: Shockwave[] = [];
   private afterglow = 0;
   private afterAt = new THREE.Vector3();
   /** The caster's rise and descent. */
@@ -289,7 +292,6 @@ export class GatheringStar implements Spell {
     this.scorch = new THREE.Mesh(sg, this.scorchMat);
     this.scorch.renderOrder = 3;
     this.scorch.frustumCulled = false;
-    this.scorch.visible = false;
     ctx.scene.add(this.scorch);
     // The dome of the blast: a thin shell, brightest at its edge and near the ground.
     this.domeMat = new THREE.ShaderMaterial({
@@ -314,13 +316,19 @@ export class GatheringStar implements Spell {
     });
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 14, 0, Math.PI * 2, 0, Math.PI / 2), this.domeMat);
     this.dome.renderOrder = 8;
-    for (const o of [this.circle, this.dome]) {
-      o.frustumCulled = false;
-      o.visible = false;
-    }
+    // The circle, the dome and the scorch stay on show (their fade is 0) until the reset that
+    // follows the warm-up: the renderer only compiles what is visible, and hidden here they
+    // were compiled in the middle of the first blast.
+    for (const o of [this.circle, this.dome]) o.frustumCulled = false;
     ctx.scene.add(this.sphere, this.halo, this.circle, this.dome);
     this.sphere.scale.setScalar(0.01);
     return [];
+  }
+
+  /** Built outside the game's warm-up (no reset follows): hide what that reset would hide. */
+  private build(ctx: SpellContext) {
+    this.warmUp(ctx);
+    this.circle.visible = this.dome.visible = this.scorch.visible = false;
   }
 
   private place(r: number) {
@@ -370,7 +378,7 @@ export class GatheringStar implements Spell {
 
   /** The sphere growing above and ahead of the caster, and the valley's light streaming in. */
   charging(ctx: SpellContext, aim: Aim, level: number, dt: number) {
-    if (!this.sphere) this.warmUp(ctx);
+    if (!this.sphere) this.build(ctx);
     if (this.flight || this.cool > 0) return;
     if (!this.gathering) {
       this.gathering = true;
@@ -424,7 +432,7 @@ export class GatheringStar implements Spell {
   }
 
   cast(ctx: SpellContext, aim: Aim, power: number) {
-    if (!this.sphere) this.warmUp(ctx);
+    if (!this.sphere) this.build(ctx);
     if (this.flight || this.cool > 0) return;
     this.gathering = false;
     this.stopGather = null; // the gather sound runs out by itself under the throw
@@ -447,13 +455,6 @@ export class GatheringStar implements Spell {
   update(ctx: SpellContext, dt: number) {
     this.time += dt;
     this.cool = Math.max(0, this.cool - dt);
-    for (let i = this.waves.length - 1; i >= 0; i--) {
-      if (!this.waves[i].update(dt)) {
-        ctx.scene.remove(this.waves[i].mesh);
-        this.waves[i].dispose();
-        this.waves.splice(i, 1);
-      }
-    }
     if (this.afterglow > 0) {
       this.afterglow -= dt;
       ctx.mood('star', Math.min(1, this.afterglow / 1.2), this.afterAt);
@@ -550,11 +551,8 @@ export class GatheringStar implements Spell {
     this.watch = WATCH;
     // On top of the fire: a rose-white heart, a second wave, and a sky full of falling light.
     fireburst(ctx, new THREE.Vector3(at.x, at.y + visual * 0.25, at.z), visual * 0.5, { palette: PALETTE.star, smoke: '#7a6470' });
-    for (const [r, c, life] of [[visual * 3.4, new THREE.Color(2.4, 1.0, 1.8), 0.9], [visual * 2.2, new THREE.Color(2.6, 2.2, 1.4), 0.55]] as const) {
-      const sw = new Shockwave(at, r, c, life);
-      this.waves.push(sw);
-      ctx.scene.add(sw.mesh);
-    }
+    aftermath.ring(ctx, at, visual * 3.4, RING_ROSE, 0.9);
+    aftermath.ring(ctx, at, visual * 2.2, RING_GOLD, 0.55);
     ctx.fx.sparks.emit({ count: 320, pos: at, spread: 3, color: '#fff4c8', color2: '#ffb0e0', intensity: 3.8, size: 0.22, life: 3.6, speed: 38, gravity: 6, drag: 0.7 });
     ctx.post.flashColor(0.26, 0.2, 0.17);
     ctx.post.kick(0.8);
@@ -582,10 +580,5 @@ export class GatheringStar implements Spell {
     this.circleFade = 0;
     this.scorchT = -1;
     if (this.sphere) this.circle.visible = this.dome.visible = this.scorch.visible = false;
-    for (const w of this.waves) {
-      ctx.scene.remove(w.mesh);
-      w.dispose();
-    }
-    this.waves = [];
   }
 }

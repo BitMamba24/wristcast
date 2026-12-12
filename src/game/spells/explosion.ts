@@ -3,7 +3,9 @@
 
 import * as THREE from 'three';
 import { Flashball, Shockwave, Starburst } from '../effects';
+import { pressureWave } from '../shockpass';
 import { PALETTE } from '../volume';
+import { aftermath, ARCANE, FIRE } from './aftermath';
 import type { SpellContext } from './types';
 
 export interface BlastOptions {
@@ -29,6 +31,8 @@ export interface BlastOptions {
   star?: boolean;
   /** Radius (m) of a smooth white-hot ball at the first instant, before the fire shows (0 = none). */
   ball?: number;
+  /** False leaves the ground unmarked (the caller lays its own scorch). */
+  scorch?: boolean;
 }
 
 /**
@@ -42,10 +46,53 @@ export function blastFalloff(dist: number, radius: number) {
 
 const shockwaves: (Shockwave | Starburst | Flashball)[] = [];
 
-/** Adds a drawn effect that updates and removes itself (a ring, a ball of light). */
+/** Adds a one-off drawn effect that updates and removes itself. Blasts use the pooled ones below. */
 export function addDrawn(ctx: SpellContext, fx: Shockwave | Starburst | Flashball) {
   shockwaves.push(fx);
   ctx.scene.add(fx.mesh);
+}
+
+// The drawn star and the ball of light of a hit: a few of each, made once and reused.
+const stars: Starburst[] = [];
+const balls: Flashball[] = [];
+const ORIGIN = new THREE.Vector3();
+const STAR_FIRE = new THREE.Color(1.7, 0.85, 0.25);
+const STAR_ARCANE = new THREE.Color(1.1, 0.6, 1.9);
+const BALL_ARCANE_HEART = new THREE.Color(1.3, 1.15, 1.6);
+const BALL_ARCANE_RIM = new THREE.Color(0.75, 0.4, 1.5);
+
+/** Builds the pools and leaves them in the scene, shown, for the warm-up to compile. */
+function ensure(ctx: SpellContext) {
+  aftermath.init(ctx);
+  if (stars.length) return;
+  for (let i = 0; i < 6; i++) stars.push(new Starburst(ORIGIN, 1, new THREE.Color()));
+  for (let i = 0; i < 3; i++) balls.push(new Flashball(ORIGIN, 1));
+  for (const f of [...stars, ...balls]) {
+    f.mesh.userData.fxPool = true;
+    ctx.scene.add(f.mesh);
+  }
+}
+
+/** A free one, else the one furthest through its life. */
+function pooled<T extends { mesh: THREE.Mesh; age: number }>(list: T[]) {
+  let best = list[0];
+  for (const f of list) {
+    if (!f.mesh.visible) return f;
+    if (f.age > best.age) best = f;
+  }
+  return best;
+}
+
+/** The drawn flash of a hit: a many-pointed star facing the camera, gone in a few frames. */
+export function starburst(ctx: SpellContext, at: THREE.Vector3, size: number, color: THREE.Color = STAR_FIRE, life = 0.16, points = 9) {
+  ensure(ctx);
+  pooled(stars).restart(at, size, color, life, points);
+}
+
+/** A smooth ball of light at the first instant of a great blast. */
+export function flashball(ctx: SpellContext, at: THREE.Vector3, size: number, heart?: THREE.Color, rim?: THREE.Color, life?: number) {
+  ensure(ctx);
+  pooled(balls).restart(at, size, heart, rim, life);
 }
 
 /** What a blast leaves behind: light on the ground, a warm sky, a column of smoke. */
@@ -107,8 +154,14 @@ export function fireburst(ctx: SpellContext, at: THREE.Vector3, size: number, o:
   afterglows.push({ at: at.clone(), size, t: 0, linger: o.linger ?? 0, arcane, carry: 0 });
 }
 
-export function warmBlast(): THREE.Object3D[] {
-  return [new Shockwave(new THREE.Vector3(0, 1, 0)).mesh, new Flashball(new THREE.Vector3(0, 1, 0), 1).mesh];
+/**
+ * Shaders of everything a blast draws. With `ctx` the pools are built and left in the scene
+ * for the warm-up to compile (`clearBlasts` hides them again); the ring returned is the one
+ * the giant's footfall uses.
+ */
+export function warmBlast(ctx?: SpellContext): THREE.Object3D[] {
+  if (ctx) ensure(ctx);
+  return [new Shockwave(new THREE.Vector3(0, 1, 0)).mesh];
 }
 
 export function blast(ctx: SpellContext, at: THREE.Vector3, o: BlastOptions = {}) {
@@ -134,12 +187,22 @@ export function blast(ctx: SpellContext, at: THREE.Vector3, o: BlastOptions = {}
   }
   fireburst(ctx, at, visual, { arcane, linger: o.linger ?? (arcane ? 0 : 1.5 + visual * 0.5) });
   const gy = ctx.groundHeight(at.x, at.z);
-  const sw = new Shockwave(new THREE.Vector3(at.x, Math.max(at.y - 0.5, gy), at.z), Math.max(radius * 1.5, visual * 2.4), arcane ? new THREE.Color(1.4, 0.8, 2.6) : undefined);
-  shockwaves.push(sw);
-  ctx.scene.add(sw.mesh);
+  // The shock along the ground, and what it throws: streaks out, dust along the ground, embers up.
+  const tint = arcane ? ARCANE : FIRE;
+  const reach = Math.max(radius * 1.5, visual * 2.4);
+  aftermath.ring(ctx, at, reach, tint, 0.5 + reach * 0.012);
+  // The air itself: the picture bends where the front passes. A small blast only shivers.
+  pressureWave(ctx.post, at, reach * 1.25, Math.min(1.6, 0.35 + visual * 0.085), 0.42 + reach * 0.011);
+  aftermath.streaks(ctx, at, visual, 10 + visual * 2.2, tint);
+  aftermath.embers(ctx, at, visual * 0.9, 14 + visual * 5, 1.2 + visual * 0.25, tint);
+  aftermath.dust(ctx, at, visual);
+  if (o.scorch !== false) aftermath.scorch(ctx, at, arcane ? visual * 0.8 : (o.burn ?? radius * 0.8) * 0.95, arcane ? 9 : 14 + visual * 1.2, tint);
   // The drawn flash of the hit, and a scatter of star-shaped sparks.
-  if (o.star !== false) addDrawn(ctx, new Starburst(new THREE.Vector3(at.x, at.y + visual * 0.25, at.z), visual * 1.5, arcane ? new THREE.Color(1.1, 0.6, 1.9) : new THREE.Color(1.7, 0.85, 0.25), 0.13 + visual * 0.006));
-  if (o.ball) addDrawn(ctx, arcane ? new Flashball(new THREE.Vector3(at.x, at.y, at.z), o.ball, new THREE.Color(1.45, 1.35, 1.6), new THREE.Color(0.75, 0.4, 1.5), 0.4) : new Flashball(new THREE.Vector3(at.x, at.y + o.ball * 0.3, at.z), o.ball));
+  if (o.star !== false) starburst(ctx, tmpV.set(at.x, at.y + visual * 0.25, at.z), visual * 1.5, arcane ? STAR_ARCANE : STAR_FIRE, 0.13 + visual * 0.006);
+  if (o.ball) {
+    if (arcane) flashball(ctx, at, o.ball, BALL_ARCANE_HEART, BALL_ARCANE_RIM, 0.4);
+    else flashball(ctx, tmpV.set(at.x, at.y + o.ball * 0.3, at.z), o.ball);
+  }
   ctx.fx.ice.emit({ count: 10 * n, pos: at, spread: visual * 0.2, color: '#ffffff', color2: arcane ? '#c9a8ff' : '#ffd27a', intensity: 2.2, size: 0.35 + visual * 0.05, life: 0.45, speed: 9 + visual * 2.2, drag: 3.2 });
 
   // Buildings: fracture what is close, throw everything in range.
@@ -241,6 +304,9 @@ export function updateBlasts(ctx: SpellContext, dt: number) {
       shockwaves.splice(i, 1);
     }
   }
+  for (const f of stars) if (f.mesh.visible && !f.update(dt)) f.mesh.visible = false;
+  for (const f of balls) if (f.mesh.visible && !f.update(dt)) f.mesh.visible = false;
+  aftermath.update(ctx, dt);
 }
 
 export function clearBlasts(ctx: SpellContext) {
@@ -250,4 +316,7 @@ export function clearBlasts(ctx: SpellContext) {
   }
   shockwaves.length = 0;
   afterglows.length = 0;
+  for (const f of stars) f.mesh.visible = false;
+  for (const f of balls) f.mesh.visible = false;
+  aftermath.clear();
 }

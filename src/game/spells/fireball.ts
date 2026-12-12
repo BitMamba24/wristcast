@@ -4,7 +4,8 @@
 import * as THREE from 'three';
 import { makeFireballMesh } from '../effects';
 import { spellRibbons } from './ribbons';
-import { blast, warmBlast } from './explosion';
+import { blast, clearBlasts, warmBlast } from './explosion';
+import { aftermath, FIRE } from './aftermath';
 import type { Aim, Spell, SpellContext } from './types';
 import type { LoopHandle } from '../audio';
 
@@ -21,6 +22,10 @@ const SPEED = 42;
 const POOL = 6;
 
 const FORWARD = new THREE.Vector3(0, 0, 1);
+const side = new THREE.Vector3();
+const up = new THREE.Vector3();
+const puff = new THREE.Vector3();
+const streak = new THREE.Vector3();
 
 function makeComet() {
   const mesh = makeFireballMesh();
@@ -51,9 +56,9 @@ export class Fireball implements Spell {
   private pool: ReturnType<typeof makeComet>[] = [];
   private raycaster = new THREE.Raycaster();
 
-  warmUp() {
+  warmUp(ctx: SpellContext) {
     while (this.pool.length < POOL) this.pool.push(makeComet());
-    return [this.pool[0].mesh, ...warmBlast()];
+    return [this.pool[0].mesh, ...warmBlast(ctx)];
   }
 
   cast(ctx: SpellContext, aim: Aim) {
@@ -115,12 +120,25 @@ export class Fireball implements Spell {
       const gp = f.body.mesh.position;
       if (!at && gp.y < ctx.groundHeight(gp.x, gp.z) + 0.2) at = gp.clone();
       const back = f.vel.clone().multiplyScalar(-0.05);
-      // A solid tail: one puff of fire per metre flown, cooling to a line of smoke.
+      // A solid tail, one puff of fire per metre flown, cooling to a line of smoke. The puffs
+      // wind round the line of flight instead of sitting on it: the caster looks straight up
+      // the tail, and a tail on the line hides the white-hot core behind a blob of orange.
       f.trail += len;
       while (f.trail >= 1) {
         f.trail -= 1;
-        ctx.vol.emit({ pos: gp.clone().addScaledVector(dir, -f.trail), spread: 0.25, vel: back, speed: 0.5, size: 0.55, grow: 0.9, life: 1.1, heat: 1.45, cool: 2.4, drag: 1.2, buoyancy: 1.2, fadeAt: 0.35, color: '#665e58' });
+        const flown = f.traveled - f.trail;
+        // Not in the caster's face: the first metres of flight leave streaks only. After
+        // that the puffs are small and stay fire for most of their short life, so the tail
+        // reads as flame and not as a row of smoke balls.
+        if (flown < 4) continue;
+        const turn = flown * 1.7;
+        side.set(-dir.z, 0, dir.x).normalize();
+        up.crossVectors(side, dir);
+        puff.copy(gp).addScaledVector(dir, -f.trail - 0.5).addScaledVector(side, Math.cos(turn) * 0.42).addScaledVector(up, Math.sin(turn) * 0.42);
+        ctx.vol.emit({ pos: puff, spread: 0.06, vel: back, speed: 0.3, size: 0.3, grow: 0.45, life: 0.7, heat: 1.05, cool: 1.3, drag: 1.2, buoyancy: 1.0, fadeAt: 0.3, color: '#7a6a5c' });
       }
+      // Hot streaks torn off the ball and left behind it: the drawn part of the tail.
+      aftermath.spray(ctx, gp, streak.copy(dir).multiplyScalar(-7), 1.6, 3, FIRE, 0.32, 0.075, 1.5);
       sparks.emit({ count: 2, pos: gp, spread: 0.3, color: '#ffcf6b', color2: '#ff6a1a', intensity: 3.5, size: 0.08, life: 0.7, speed: 1.2, gravity: 2, vel: back });
       ctx.light(gp, '#ff9a45', 14, 22);
       if (at || f.traveled > 220 || f.age > 7) {
@@ -143,5 +161,7 @@ export class Fireball implements Spell {
       this.pool.push(f.body);
     }
     this.balls = [];
+    // The blast pools were left on show for the warm-up to compile: put them away.
+    clearBlasts(ctx);
   }
 }

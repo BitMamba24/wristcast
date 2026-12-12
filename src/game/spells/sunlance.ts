@@ -5,6 +5,9 @@
 
 import * as THREE from 'three';
 import { spellRibbons } from './ribbons';
+import { aftermath, FIRE } from './aftermath';
+import { starburst } from './explosion';
+import { pressureWave } from '../shockpass';
 import { glowTexture } from '../effects';
 import type { Aim, Spell, SpellContext } from './types';
 import type { LoopHandle } from '../audio';
@@ -17,6 +20,11 @@ export function beamSeconds(power: number) {
 }
 
 /** Half-width of the beam's glow (m). */
+/** The beam's gold, brighter than white: the drawn star where it lands and the streaks it throws. */
+const SUN = new THREE.Color(1.75, 1.18, 0.36);
+const tmpA = new THREE.Vector3();
+const tmpB = new THREE.Vector3();
+
 export function beamRadius(power: number) {
   return 0.9 + 0.6 * Math.min(1, Math.max(0, power));
 }
@@ -47,7 +55,7 @@ const BEAM_FRAG = /* glsl */ `
     float a = vUv.x * 6.2831853;
     float s = n(vec2(cos(a), sin(a)) * 2.0 + vec2(0.0, along * 0.35 - uTime * 22.0)) * 0.6 + n(vec2(cos(a * 2.0), sin(a * 2.0)) * 3.0 + vec2(5.0, along * 0.9 - uTime * 38.0)) * 0.4;
     float ends = smoothstep(0.0, 1.2, along) * smoothstep(uLen, uLen - 2.0, along);
-    vec3 hot = vec3(2.4, 2.2, 1.7), gold = vec3(1.3, 0.72, 0.16);
+    vec3 hot = vec3(2.3, 1.78, 0.9), gold = vec3(1.3, 0.72, 0.16);
     vec3 col = mix(gold, hot, uCore);
     float body = mix(pow(face, 1.6) * (0.14 + s * 0.42), 0.7 + 0.3 * s, uCore);
     float alpha = body * ends * uFade;
@@ -80,6 +88,15 @@ export class Sunlance implements Spell {
   private tick = 0;
   private carry = 0;
   private chargeGlow = 0;
+  // The drawn hit and what the beam leaves on the ground.
+  private starTick = 0;
+  private ringTick = 0;
+  private rings = 0;
+  private popped = false;
+  private wasOn = false;
+  private marked = false;
+  private mark = new THREE.Vector3();
+  private last = new THREE.Vector3();
 
   cooldownLeft() {
     return this.left;
@@ -133,6 +150,12 @@ export class Sunlance implements Spell {
     ctx.light(aim.origin, '#ffdf8a', 3 + 16 * level * level, 14 + 20 * level);
     ctx.mood('sun', 0.15 + 0.5 * level * level, aim.origin);
     ctx.addShake(dt * 0.5 * level * level);
+    // Full: one clear pop at the palms.
+    if (level >= 0.995 && !this.popped) {
+      this.popped = true;
+      starburst(ctx, tmpA.copy(aim.origin).addScaledVector(aim.dir, 0.35), 0.36, SUN, 0.1, 8);
+      ctx.fx.sparks.emit({ count: 16, pos: aim.origin, spread: 0.03, color: '#fff3c0', color2: '#ffd36a', intensity: 3.4, size: 0.016, life: 0.3, speed: 1.8, drag: 3 });
+    } else if (level < 0.6) this.popped = false;
     // Motes of light fall into it.
     const n = 1 + Math.round(level * 3);
     for (let i = 0; i < n; i++) {
@@ -157,6 +180,9 @@ export class Sunlance implements Spell {
     this.total = this.left = beamSeconds(power);
     this.fade = 0;
     this.tick = 0;
+    this.starTick = this.ringTick = this.rings = 0;
+    this.marked = false;
+    this.popped = false;
     this.roar = ctx.sfx.sunlanceBeam(aim.origin, this.total);
     ctx.post.flashColor(0.14, 0.12, 0.07);
     ctx.post.kick(0.6);
@@ -177,6 +203,14 @@ export class Sunlance implements Spell {
       this.roar.stop(0.35);
       this.roar = null;
     }
+    // The beam has just ended: where it last touched the ground stays burnt, and smoulders.
+    if (!on && this.wasOn && this.marked) {
+      aftermath.furrow(ctx, this.mark, this.last, beamRadius(this.power) * 1.5, 20, FIRE);
+      aftermath.scorch(ctx, this.last, beamRadius(this.power) * 2.1, 20);
+      aftermath.embers(ctx, this.last, beamRadius(this.power) * 2, 18, 3);
+      this.marked = false;
+    }
+    this.wasOn = on;
     if (this.fade <= 0) {
       if (this.chargeGlow <= 0) this.orb.visible = false;
       return;
@@ -210,14 +244,15 @@ export class Sunlance implements Spell {
       const distance = (travel % 18) + 1;
       const birth = THREE.MathUtils.smoothstep(travel, 0, 0.7);
       const envelope = Math.sin(Math.PI * (distance - 1) / 18);
-      const radius = R * this.fade * birth * envelope * 1.85;
+      const radius = R * this.fade * birth * envelope * 1.3;
       wave.visible = birth > 0 && distance < len - 0.3;
       wave.position.z = distance;
       wave.scale.setScalar(radius);
       wave.rotation.z = i * 1.9 + elapsed * 1.4;
     }
     this.fronts[0].material.uniforms.uTime.value = elapsed;
-    this.fronts[0].material.uniforms.uFade.value = this.fade * 0.9;
+    // Thin enough to see the beam through: they are its bow waves, not a wall in front of it.
+    this.fronts[0].material.uniforms.uFade.value = this.fade * 0.5;
     this.orb.visible = true;
     this.orb.position.copy(from);
     this.orb.scale.setScalar(0.3 * this.fade * pulse);
@@ -242,6 +277,37 @@ export class Sunlance implements Spell {
     }
     ctx.fx.sparks.emit({ count: 6, pos: to, spread: R, vel: dir.clone().multiplyScalar(-8).add(new THREE.Vector3(0, 6, 0)), color: '#ffffff', color2: '#ffb347', intensity: 4, size: 0.12, life: 0.9, speed: 9, gravity: 9 });
     if (onGround) ctx.grass.burn(to.x, to.z, 2.2 + R * 0.6);
+
+    // The hit, drawn: a star that flickers where the beam lands, streaks thrown back off it,
+    // and light racing down the shaft from the palms.
+    this.starTick -= dt;
+    if (this.starTick <= 0) {
+      this.starTick = 0.11;
+      // Wider than the fire it lights, so its points stand out round the flames.
+      starburst(ctx, tmpA.copy(to).addScaledVector(dir, -0.6), (4 + R * 3.4) * this.fade, SUN, 0.14, 11);
+    }
+    aftermath.spray(ctx, to, tmpA.copy(dir).multiplyScalar(-9).setY(8), 7, 2, SUN, 0.5, 0.08, 9);
+    tmpA.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(R * 1.3).add(from).addScaledVector(dir, 2.5 + Math.random() * 3);
+    aftermath.spray(ctx, tmpA, tmpB.copy(dir).multiplyScalar(70), 1, 2, SUN, 0.34, 0.05, 0);
+    // On the ground it throws rings as long as it burns, the first with the air behind it;
+    // and it leaves its path burnt in: a furrow laid down every few metres of sweep.
+    if (onGround) {
+      this.ringTick -= dt;
+      if (this.ringTick <= 0) {
+        this.ringTick = 0.45;
+        aftermath.ring(ctx, to, R * 4.5, SUN, 0.4, 0.7);
+        pressureWave(ctx.post, to, R * 6, this.rings++ ? 0.4 : 0.9, 0.4);
+      }
+      this.last.set(to.x, gy, to.z);
+      if (!this.marked) {
+        this.mark.copy(this.last);
+        this.marked = true;
+      } else if (Math.hypot(to.x - this.mark.x, to.z - this.mark.z) > 5) {
+        aftermath.furrow(ctx, this.mark, this.last, R * 1.5, 20, FIRE);
+        aftermath.embers(ctx, this.last, R * 1.5, 8, 2.5);
+        this.mark.copy(this.last);
+      }
+    }
 
     // Monsters in the beam burn and are driven back along it.
     const dmg = (70 + 50 * this.power) * dt;
@@ -285,6 +351,7 @@ export class Sunlance implements Spell {
     this.left = 0;
     this.fade = 0;
     this.chargeGlow = 0;
+    this.marked = this.wasOn = this.popped = false;
     this.stopCharge?.(0.1);
     this.stopCharge = null;
     this.roar?.stop(0.1);
