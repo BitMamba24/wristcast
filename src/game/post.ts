@@ -305,7 +305,7 @@ export class PostFX {
     const lit = 1 - 0.94 * this.dark;
     // In the dark what is left is violet, not grey.
     u.uTint.value.set(g.tint[0] * g.exposure * lit, g.tint[1] * g.exposure * lit * (1 - 0.25 * this.dark), g.tint[2] * g.exposure * (lit + 0.05 * this.dark));
-    u.uSat.value = g.saturation;
+    this.sat = g.saturation;
     u.uHaze.value = this.fancy ? g.haze : 0;
     const k = focus ? focus.strength : 0;
     u.uLens.value.set(focus?.u ?? 0.5, focus?.v ?? 0.5, g.lens * k, this.camera.aspect);
@@ -322,6 +322,9 @@ export class PostFX {
 
   private impactAmount = 0;
   private impactInverted = false;
+  private sat = 1;
+  /** 0..1 after an impact frame: the picture is washed pale, then stays a little drained for two seconds. */
+  private hush = 0;
   private speed = 0;
   private sunU = 0.5;
   private sunV = 0.5;
@@ -336,6 +339,11 @@ export class PostFX {
 
   /** The impact frame for this render: `amount` 0..1, black on white or white on black. */
   setImpact(amount: number, inverted: boolean) {
+    // The ink frame has just ended: a short pale wash, then the colour comes back slowly.
+    if (this.impactAmount > 0 && amount <= 0) {
+      this.hush = 1;
+      this.flash.addScalar(0.24);
+    }
     this.impactAmount = amount;
     this.impactInverted = inverted;
   }
@@ -368,6 +376,8 @@ export class PostFX {
     this.punchAmount = 0;
     this.flash.set(0, 0, 0);
     this.dark = 0;
+    this.hush = 0;
+    this.impactAmount = 0;
   }
 
   render(dt: number, time: number) {
@@ -375,7 +385,9 @@ export class PostFX {
     this.dark = Math.max(0, this.dark - dt * 4.5);
     this.flash.multiplyScalar(Math.max(0, 1 - dt * 7));
     this.punchAmount = Math.max(0, this.punchAmount - dt * 2.2);
+    this.hush = Math.max(0, this.hush - dt * 0.5);
     const u = this.grade.uniforms;
+    u.uSat.value = this.sat * (1 - 0.3 * this.hush * this.hush * (3 - 2 * this.hush));
     // Low skips the extra taps; the flash and the shake carry the impact there.
     const punch = this.fancy ? this.punchAmount * this.punchAmount : 0;
     const mood = this.fancy ? this.moodBlur : 0;
