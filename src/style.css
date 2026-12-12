@@ -1,17 +1,36 @@
+/* Two materials. What you operate while you play is an instrument: brass rims and dark
+   enamel, small, quiet until something happens. What you read before you play is a page:
+   vellum, brown ink, red rubrics, one illuminated letter. */
 :root {
-  --ink: #f7f1ff;
-  --muted: #cfc4e6;
-  --panel: linear-gradient(180deg, rgba(34, 24, 58, 0.72), rgba(18, 12, 34, 0.78));
-  --panel-flat: rgba(22, 15, 40, 0.7);
-  --panel-solid: #1d1533;
-  --line: rgba(242, 207, 122, 0.22);
-  --line-soft: rgba(255, 255, 255, 0.1);
-  --shadow: 0 10px 30px rgba(12, 6, 28, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  /* the instrument */
+  --brass: #c9a24a;
+  --brass-hi: #f6e2a4;
+  --brass-lo: #6b4e1e;
+  --enamel: #15101f;
+  --enamel-hi: #2b2141;
+  --hud-ink: #fbf2da;
+  --blood: #d6402c;
+  --blood-lo: #8d1d14;
+  --soot: rgba(16, 9, 5, 0.85);
+  --rim: conic-gradient(from 140deg, #7a5a22, #f6e2a4 14%, #b08a3c 30%, #5d4418 46%, #e2c476 62%, #8d6c2c 78%, #f6e2a4 90%, #7a5a22);
+  /* Text set straight on the world: a tight dark edge and a soft dark cloud behind it, so
+     it reads over bright grass and under a dark sky alike. */
+  --halo: 0 1px 2px rgba(16, 9, 5, 0.95), 0 0 7px rgba(16, 9, 5, 0.6);
+  --tube: 0 0 0 1px var(--soot), 0 0 0 2px rgba(201, 162, 74, 0.8), 0 2px 5px rgba(8, 4, 2, 0.45);
+  /* the page */
+  --vellum: #f3e8c9;
+  --vellum-lo: #e3d2a7;
+  --ink: #2a1c13;
+  --ink-soft: #5c4838;
+  --rubric: #a32d1a;
+  --lapis: #253d85;
+  --lapis-hi: #3352aa;
+  --rule: rgba(110, 78, 40, 0.34);
+  /* type: one inscriptional face for names and numbers, a book serif for sentences */
+  --display: Cinzel, 'Trajan Pro 3', 'Trajan Pro', 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', 'URW Palladio L', P052, Georgia, serif;
+  --text: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', 'URW Palladio L', P052, Georgia, 'Times New Roman', serif;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --accent: #c9a8ff;
-  --fire: #ff9a4a;
-  --frost: #8fdcff;
-  --gold: #f2cf7a;
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   color-scheme: dark;
 }
 
@@ -21,108 +40,236 @@ html, body {
   height: 100%;
   overflow: hidden;
   background: #f3dcc0;
-  color: var(--ink);
-  font-family: Inter, system-ui, -apple-system, sans-serif;
+  color: var(--hud-ink);
+  font-family: var(--text);
 }
 #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: pointer; }
 #scene.looking { cursor: none; }
 
 #hud[hidden] { display: none; }
-#hud { position: fixed; inset: 0; pointer-events: none; }
+#hud { position: fixed; inset: 0; pointer-events: none; animation: fadein 0.6s var(--ease) both; }
 #hud button { pointer-events: auto; }
+#hud button:focus-visible { outline: 2px solid var(--brass-hi); outline-offset: 3px; }
+@keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
 
-/* Top left: small round spell icons, the spell's name, a slim health bar */
-#topleft { position: absolute; top: 12px; left: 12px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+/* ------------------------------------------------------------------ the spell bar
+   Top left: one medallion per spell. A brass rim round a disc of dark enamel, the key on
+   a small brass plate below. At rest the row is dimmed; the picked spell is larger, lit in
+   its own colour, with the graduations of a dial round it. */
+#topleft { position: absolute; top: 12px; left: 12px; display: flex; flex-direction: column; gap: 7px; align-items: flex-start; }
 #spellbar { display: flex; gap: 5px; pointer-events: auto; }
 .spell {
-  position: relative; width: 34px; height: 34px; border-radius: 50%; padding: 0; cursor: pointer;
-  border: 1.5px solid rgba(255, 255, 255, 0.28); background: rgba(16, 12, 30, 0.62); color: #e9e2f7;
-  display: grid; place-items: center;
-  transition: transform 0.2s var(--ease), border-color 0.2s, box-shadow 0.3s var(--ease), color 0.2s;
+  position: relative; flex: none; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
+  background: var(--rim); color: #e8dfc8;
+  box-shadow: 0 0 0 1px var(--soot), 0 2px 5px rgba(8, 4, 2, 0.5);
+  filter: saturate(0.8) brightness(0.9);
+  transition: transform 0.22s var(--spring), margin 0.22s var(--ease), filter 0.2s, box-shadow 0.25s;
 }
-.spell svg { width: 19px; height: 19px; }
-.spell .key { position: absolute; left: 50%; bottom: -5px; transform: translateX(-50%); min-width: 13px; height: 13px; padding: 0 2px; border-radius: 7px; background: rgba(12, 8, 24, 0.9); border: 1px solid rgba(255, 255, 255, 0.25); font-size: 9px; line-height: 11px; font-weight: 600; color: #fff; }
+.spell .face {
+  position: absolute; inset: 3px; border-radius: 50%; overflow: hidden; display: grid; place-items: center;
+  background: radial-gradient(circle at 50% 28%, var(--enamel-hi), var(--enamel) 74%);
+  box-shadow: 0 0 0 1px rgba(40, 26, 8, 0.9), inset 0 0 0 1px rgba(246, 226, 164, 0.16), inset 0 2px 5px rgba(0, 0, 0, 0.6);
+  transition: background 0.25s;
+}
+.spell svg { position: relative; width: 18px; height: 18px; transition: opacity 0.2s; }
+/* A painted icon fills the disc; the line icon under it is the fallback. */
+.spell img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: opacity 0.2s; }
+.spell.painted svg { display: none; }
+.spell .key {
+  position: absolute; left: 50%; bottom: -6px; transform: translateX(-50%); min-width: 14px; height: 12px; padding: 0 3px; border-radius: 2px;
+  background: linear-gradient(#f6e2a4, #b9944a); color: #24170c; font: 700 9px/12.5px var(--display); text-align: center;
+  box-shadow: 0 0 0 1px var(--soot), 0 1px 2px rgba(0, 0, 0, 0.5);
+}
 .spell .name { display: none; }
-.spell:hover { border-color: rgba(255, 255, 255, 0.6); }
-.spell.active { color: var(--c); border-color: var(--c); transform: scale(1.16); box-shadow: 0 0 12px -2px var(--c), inset 0 0 8px -3px var(--c); background: rgba(16, 12, 30, 0.8); }
-.spell.active svg { filter: drop-shadow(0 0 4px var(--c)); }
-/* Dwell ring (a gesture being held) and cooldown ring (the spell resting): both sweep round the icon. */
-.spell .ring, .spell .cdring { position: absolute; inset: -3px; border-radius: 50%; pointer-events: none; -webkit-mask: radial-gradient(circle, transparent 60%, #000 62%); mask: radial-gradient(circle, transparent 60%, #000 62%); }
-.spell .ring { background: conic-gradient(var(--c) calc(var(--p, 0) * 360deg), transparent 0); }
-.spell .cdring { background: conic-gradient(rgba(255, 255, 255, 0.9) calc(var(--cd, 0) * 360deg), transparent 0); }
-.spell .cd { position: absolute; inset: 0; border-radius: 50%; display: none; place-items: center; background: rgba(10, 6, 20, 0.74); color: #fff; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.spell:hover, .spell.dwelling { filter: none; }
+.spell.active {
+  transform: scale(1.2); margin: 0 4px; z-index: 1; filter: none; color: color-mix(in srgb, var(--c) 70%, #fff);
+  box-shadow: 0 0 0 1px var(--soot), 0 0 14px 1px color-mix(in srgb, var(--c) 70%, transparent), 0 3px 8px rgba(8, 4, 2, 0.55);
+}
+.spell.active .face { background: radial-gradient(circle at 50% 36%, color-mix(in srgb, var(--c) 44%, var(--enamel)), var(--enamel) 80%); }
+.spell.active svg { filter: drop-shadow(0 0 3px var(--c)); }
+/* The dial's graduations: twelve marks that turn into place when the spell is picked. */
+.spell::before {
+  content: ''; position: absolute; inset: -4px; border-radius: 50%; pointer-events: none; opacity: 0; transform: rotate(-45deg) scale(0.86);
+  background: repeating-conic-gradient(from -2deg, color-mix(in srgb, var(--c) 62%, #fff) 0 4deg, transparent 4deg 30deg);
+  -webkit-mask: radial-gradient(closest-side, transparent 87%, #000 89%, #000 98%, transparent 100%); mask: radial-gradient(closest-side, transparent 87%, #000 89%, #000 98%, transparent 100%);
+  transition: opacity 0.25s, transform 0.5s var(--ease);
+}
+.spell.active::before { opacity: 0.95; transform: none; }
+/* Picked, or rested and ready again: one ring leaves the rim. */
+.spell::after { content: ''; position: absolute; inset: -1px; border-radius: 50%; pointer-events: none; opacity: 0; box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 75%, #fff), 0 0 12px 2px var(--c); }
+.spell.picked::after { animation: burst 0.5s var(--ease); }
+.spell.ready::after { animation: burst 0.65s var(--ease); }
+.spell.picked svg, .spell.picked img { animation: icon-pop 0.34s var(--spring); }
+@keyframes burst { from { opacity: 0.95; transform: scale(0.92); } to { opacity: 0; transform: scale(1.5); } }
+@keyframes icon-pop { from { transform: scale(0.6); } to { transform: none; } }
+/* A gesture being held: a ring fills round the medallion it will pick. */
+.spell .ring {
+  position: absolute; inset: -4px; border-radius: 50%; pointer-events: none;
+  background: conic-gradient(color-mix(in srgb, var(--c) 78%, #fff) calc(var(--p, 0) * 360deg), transparent 0);
+  -webkit-mask: radial-gradient(closest-side, transparent 80%, #000 82%); mask: radial-gradient(closest-side, transparent 80%, #000 82%);
+}
+/* A spell at rest: the face is wiped dark and clears clockwise, with the seconds on it. */
+.spell .rest { position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(transparent calc((1 - var(--cd, 0)) * 360deg), rgba(9, 6, 14, 0.86) 0); }
+.spell .cd { position: absolute; inset: 0; display: none; place-items: center; color: #fff; font: 700 13px/1 var(--display); font-variant-numeric: lining-nums; text-shadow: 0 1px 2px #000, 0 0 5px #000; }
 .spell.cooling .cd { display: grid; }
-#spell-name { font-family: Cinzel, serif; font-size: 11px; font-weight: 600; letter-spacing: 0.2em; text-transform: uppercase; color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.75); margin: 4px 0 0 2px; min-height: 13px; }
-#sun-hint { max-width: min(250px, 62vw); font: 600 12px/1.35 Inter, sans-serif; color: #ffe2a7; text-shadow: 0 1px 3px #241621; }
-#vitals { display: flex; align-items: center; gap: 7px; margin-left: 2px; font-size: 11px; font-weight: 600; color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8); font-variant-numeric: tabular-nums; }
-#vitals .hp { width: 150px; height: 7px; border-radius: 4px; background: rgba(10, 6, 20, 0.6); border: 1px solid rgba(255, 255, 255, 0.3); overflow: hidden; }
-#vitals .hp .fill { height: 100%; width: 100%; background: linear-gradient(90deg, #e8503e, #f2a13d 45%, #72dd5c); background-size: 150px 100%; transition: width 0.25s var(--ease); }
-#vitals .slain { display: inline-flex; align-items: center; gap: 3px; color: var(--gold); margin-left: 4px; }
-#vitals .slain svg { width: 11px; height: 11px; }
+.spell.cooling svg, .spell.cooling img { opacity: 0.4; }
 
-/* The giant's health: one slim line at the top, only while a giant is alive */
-#boss { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); width: min(380px, calc(100vw - 910px)); min-width: 180px; opacity: 0; transition: opacity 0.6s var(--ease); pointer-events: none; }
+#spell-name { display: flex; align-items: center; gap: 7px; min-height: 13px; margin: 5px 0 0 3px; font: 600 13px/1 var(--display); letter-spacing: 0.09em; color: var(--hud-ink); text-shadow: var(--halo); }
+#spell-name::before { content: ''; flex: none; width: 6px; height: 6px; transform: rotate(45deg); background: var(--c, var(--brass)); box-shadow: 0 0 0 1px var(--soot), 0 0 6px var(--c, transparent); }
+#spell-name.changed { animation: name-in 0.36s var(--ease); }
+@keyframes name-in { from { opacity: 0; transform: translateX(-7px); } }
+#sun-hint { max-width: min(260px, 62vw); margin-left: 3px; font: italic 500 13px/1.35 var(--text); color: #ffe7b0; text-shadow: var(--halo); }
+
+/* ------------------------------------------------------------------ health
+   A slim tube with brass ends. The pale part behind the red is what the last hit took. */
+#vitals { display: flex; align-items: center; gap: 10px; margin: 2px 0 0 9px; font: 600 12px/1 var(--display); font-variant-numeric: lining-nums tabular-nums; color: var(--hud-ink); text-shadow: var(--halo); }
+#hp, #boss .bar, #charge .tube { position: relative; height: 8px; border-radius: 4px; background: rgba(14, 9, 18, 0.8); box-shadow: var(--tube); }
+#hp { width: 150px; }
+#hp .fill, #hp .trail, #boss .fill, #boss .trail { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; }
+#hp .trail, #boss .trail { width: 100%; background: var(--brass-hi); opacity: 0.9; }
+#hp .fill, #boss .fill { width: 100%; background: linear-gradient(#f27a63, var(--blood) 46%, var(--blood-lo)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32); }
+#hp::before, #hp::after, #boss .bar::before, #boss .bar::after, #charge .tube::before, #charge .tube::after {
+  content: ''; position: absolute; z-index: 1; top: 50%; width: 8px; height: 8px; margin-top: -4px; transform: rotate(45deg);
+  background: linear-gradient(135deg, var(--brass-hi), var(--brass) 52%, var(--brass-lo)); box-shadow: 0 0 0 1px var(--soot);
+}
+#hp::before, #boss .bar::before, #charge .tube::before { left: -6px; }
+#hp::after, #boss .bar::after, #charge .tube::after { right: -6px; }
+#hp-text { min-width: 24px; }
+#vitals.hit #hp { animation: hp-hit 0.42s var(--ease); }
+@keyframes hp-hit { 0% { filter: brightness(2.6); transform: translateX(-3px); } 30% { transform: translateX(3px); } 55% { filter: brightness(1.3); transform: translateX(-1px); } 100% { filter: none; transform: none; } }
+/* Low: the tube's rim goes red and the number with it (also with motion turned off), and it pulses. */
+#vitals.low #hp { box-shadow: 0 0 0 1px var(--soot), 0 0 0 2px #ee5a43, 0 0 10px 1px rgba(238, 90, 67, 0.75); }
+#vitals.low #hp-text { color: #ff9c88; }
+#vitals.low #hp .fill { animation: low 0.85s ease-in-out infinite alternate; }
+@keyframes low { from { filter: brightness(0.8); } to { filter: brightness(1.7); } }
+#vitals .slain { display: inline-flex; align-items: center; gap: 4px; color: var(--brass-hi); }
+#vitals .slain svg { width: 12px; height: 12px; filter: drop-shadow(0 1px 1px rgba(16, 9, 5, 0.9)); }
+#vitals .slain.bump { animation: bump 0.6s var(--spring); }
+@keyframes bump { from { transform: scale(1.9); filter: brightness(1.8); } to { transform: none; filter: none; } }
+
+/* The giant's health, top centre, only while a giant is alive. The row of medallions takes
+   the corner, so the bar is as wide as what is left between it and its mirror image. */
+#boss { position: absolute; top: 13px; left: 50%; transform: translateX(-50%); width: min(420px, calc(100vw - 1010px)); opacity: 0; transition: opacity 0.5s var(--ease); pointer-events: none; }
 #boss.on { opacity: 1; }
-#boss .name { font-family: Cinzel, serif; font-weight: 600; font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; text-align: center; color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8); margin-bottom: 3px; }
-#boss .name span { font-family: Inter, system-ui, sans-serif; font-weight: 500; letter-spacing: 0; text-transform: none; opacity: 0.85; margin-left: 5px; }
-#boss .bar { height: 5px; border-radius: 3px; background: rgba(10, 6, 20, 0.6); border: 1px solid rgba(255, 255, 255, 0.3); overflow: hidden; }
-#boss .fill { height: 100%; width: 100%; background: linear-gradient(90deg, #e8503e, #f2a13d 45%, #72dd5c); background-size: 380px 100%; transition: width 0.3s var(--ease); }
-@media (max-width: 1070px) { #boss { top: auto; bottom: 14px; width: min(380px, calc(100vw - 32px)); } }
+#boss .name { margin-bottom: 8px; font: 600 13px/1 var(--display); letter-spacing: 0.12em; text-align: center; white-space: nowrap; color: var(--hud-ink); text-shadow: var(--halo); }
+#boss .name span { margin-left: 6px; font: italic 500 12.5px/1 var(--text); letter-spacing: 0; opacity: 0.92; }
+#boss .bar::before, #boss .bar::after { width: 10px; height: 10px; margin-top: -5px; }
+#boss .bar::before { left: -7px; }
+#boss .bar::after { right: -7px; }
+/* quarter marks, cut into the tube */
+#boss .notches { position: absolute; inset: 0; border-radius: 4px; background: repeating-linear-gradient(90deg, transparent 0 calc(25% - 1px), rgba(16, 9, 5, 0.6) calc(25% - 1px) 25%); }
+#boss .bar.flinch { animation: flinch 0.42s var(--ease); }
+#boss .bar.struck .fill { animation: struck 0.2s linear; }
+@keyframes flinch { 0% { transform: translateX(-7px); filter: brightness(2.4); } 22% { transform: translateX(6px); } 44% { transform: translateX(-4px); filter: brightness(1.4); } 66% { transform: translateX(2px); } 100% { transform: none; filter: none; } }
+@keyframes struck { from { filter: brightness(2.2); } to { filter: none; } }
+@media (max-width: 1249px) {
+  #boss { top: auto; bottom: 16px; width: min(420px, calc(100vw - 48px)); }
+  #charge { bottom: 66px; }
+}
 
-/* Top right: help and settings, two small round buttons */
-#corner { position: absolute; top: 12px; right: 12px; display: flex; gap: 6px; align-items: flex-start; pointer-events: auto; }
-#help-btn, #settings-btn { width: 28px; height: 28px; border-radius: 50%; padding: 0; display: grid; place-items: center; cursor: pointer; font: 600 14px Inter, system-ui, sans-serif; color: #fff; background: rgba(16, 12, 30, 0.5); border: 1px solid rgba(255, 255, 255, 0.3); transition: background 0.2s, border-color 0.2s; }
-#help-btn:hover, #settings-btn:hover, #settings-btn[aria-expanded='true'] { background: rgba(16, 12, 30, 0.85); border-color: var(--gold); }
-#settings-btn svg { width: 16px; height: 16px; }
-#settings { position: absolute; top: 36px; right: 0; width: 190px; padding: 10px; border-radius: 12px; display: flex; flex-direction: column; gap: 8px; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(12px); box-shadow: var(--shadow); }
+/* "Giant felled": two rules draw out from the words, hold, and go. */
+#felled { position: absolute; left: 50%; top: 19%; transform: translateX(-50%); display: flex; align-items: center; gap: 16px; white-space: nowrap; opacity: 0; }
+#felled .text { font: 700 clamp(22px, 3.1vw, 34px)/1 var(--display); letter-spacing: 0.14em; color: var(--brass-hi); text-shadow: 0 2px 0 rgba(60, 36, 8, 0.9), var(--halo), 0 0 24px rgba(246, 226, 164, 0.35); }
+#felled .rule { position: relative; width: clamp(36px, 9vw, 130px); height: 2px; background: linear-gradient(90deg, transparent, var(--brass-hi)); box-shadow: 0 1px 2px rgba(16, 9, 5, 0.8); transform-origin: 100% 50%; }
+#felled .rule::after { content: ''; position: absolute; right: -3px; top: -3px; width: 8px; height: 8px; transform: rotate(45deg); background: var(--brass-hi); box-shadow: 0 0 0 1px var(--soot); }
+#felled .rule:last-child { background: linear-gradient(270deg, transparent, var(--brass-hi)); transform-origin: 0 50%; }
+#felled .rule:last-child::after { right: auto; left: -3px; }
+#felled.on { opacity: 1; animation: felled 2.6s var(--ease) both; }
+#felled.on .rule { animation: rule 2.6s var(--ease) both; }
+#felled.on .text { animation: felled-text 2.6s var(--ease) both; }
+@keyframes felled { 0% { opacity: 0; } 10% { opacity: 1; } 78% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes felled-text { 0% { letter-spacing: 0.4em; } 26%, 100% { letter-spacing: 0.14em; } }
+@keyframes rule { 0%, 6% { transform: scaleX(0); } 30%, 100% { transform: none; } }
+
+/* ------------------------------------------------------------------ top right: help and settings */
+#corner { position: absolute; top: 12px; right: 12px; display: flex; gap: 7px; align-items: flex-start; pointer-events: auto; }
+#help-btn, #settings-btn {
+  position: relative; isolation: isolate; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; cursor: pointer;
+  background: var(--rim); color: var(--hud-ink); font: 700 14px/1 var(--display);
+  box-shadow: 0 0 0 1px var(--soot), 0 2px 5px rgba(8, 4, 2, 0.5); filter: saturate(0.8) brightness(0.9); transition: filter 0.2s;
+}
+#help-btn::before, #settings-btn::before { content: ''; position: absolute; z-index: -1; inset: 3px; border-radius: 50%; background: radial-gradient(circle at 50% 28%, var(--enamel-hi), var(--enamel) 74%); box-shadow: inset 0 0 0 1px rgba(8, 5, 12, 0.85); }
+#help-btn:hover, #settings-btn:hover, #settings-btn[aria-expanded='true'] { filter: none; }
+#settings-btn svg { width: 15px; height: 15px; }
+#settings {
+  position: absolute; top: 40px; right: 0; width: 216px; padding: 12px; border-radius: 9px; display: flex; flex-direction: column; gap: 9px;
+  background: linear-gradient(180deg, rgba(40, 30, 58, 0.97), rgba(21, 16, 31, 0.98)); font: 13.5px/1.3 var(--text); color: var(--hud-ink);
+  box-shadow: 0 0 0 1px var(--soot), 0 0 0 2px rgba(201, 162, 74, 0.75), 0 16px 36px rgba(8, 4, 2, 0.55);
+  animation: fadein 0.14s linear;
+}
 #settings[hidden] { display: none; }
-#settings button { font: inherit; font-size: 12px; color: var(--ink); background: rgba(255, 255, 255, 0.07); border: 1px solid var(--line-soft); border-radius: 8px; padding: 6px 9px; cursor: pointer; text-align: left; }
-#settings button:hover { border-color: var(--gold); }
-#audio { display: flex; align-items: center; gap: 8px; }
+#settings button { font: inherit; color: var(--hud-ink); text-align: left; background: rgba(246, 226, 164, 0.07); border: 1px solid rgba(246, 226, 164, 0.2); border-radius: 5px; padding: 7px 10px; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+#settings button:hover { border-color: var(--brass-hi); background: rgba(246, 226, 164, 0.13); }
+#audio { display: flex; align-items: center; gap: 9px; }
 #audio #sound { flex: none; }
-#volume { flex: 1; min-width: 0; accent-color: var(--gold); cursor: pointer; }
-#fps { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+#volume { flex: 1; min-width: 0; accent-color: var(--brass); cursor: pointer; }
+#fps { font: 12px/1 var(--text); color: rgba(251, 242, 218, 0.62); font-variant-numeric: tabular-nums; }
 .mouse-play #preview-btn { display: none; }
 
-/* The help sheet ("?") */
-#help { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; background: rgba(12, 8, 26, 0.55); backdrop-filter: blur(3px); pointer-events: auto; overflow-y: auto; }
-#help[hidden] { display: none; }
-#help .sheet { position: relative; width: min(600px, 100%); padding: 22px 24px; border-radius: 18px; background: linear-gradient(180deg, rgba(34, 24, 60, 0.94), rgba(18, 12, 34, 0.95)); border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45); }
-#help h2 { font-family: Cinzel, serif; font-size: 22px; margin: 0 0 12px; color: var(--gold); }
-#help-close { position: absolute; top: 16px; right: 16px; font: inherit; font-size: 12px; color: var(--ink); background: rgba(255, 255, 255, 0.07); border: 1px solid var(--line-soft); border-radius: 8px; padding: 5px 10px; cursor: pointer; }
-.controls { font-size: 13px; line-height: 1.45; color: var(--muted); }
-.controls dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 0 0 12px; }
-.controls dt { color: var(--accent); font-weight: 600; white-space: nowrap; }
-.controls dd { margin: 0; }
-.controls table { width: 100%; border-collapse: collapse; }
-.controls th { text-align: left; font-weight: 600; color: var(--ink); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; padding: 0 8px 4px 0; }
-.controls td { padding: 3px 8px 3px 0; border-top: 1px solid var(--line-soft); vertical-align: top; }
-.controls td:first-child { color: var(--gold); font-weight: 600; width: 18px; }
-.controls td:nth-child(2) { color: var(--ink); white-space: nowrap; }
-.controls .cam-only { display: none; }
-.controls.cam .cam-only { display: table-cell; }
-
-/* Aim reticle: follows the crosshair or the tracked hand */
+/* ------------------------------------------------------------------ the reticle
+   A ring in the spell's colour where the cast will go. An arc fills round it while a
+   charge builds; it kicks on a cast; a cross of four strokes flashes when the giant is hit. */
 #swipe-guide {
   position: absolute; top: 0; left: 0; height: 2px; pointer-events: none; transform-origin: 0 50%;
   border-radius: 2px; background: linear-gradient(90deg, #ffc66a80, #ffdb91 70%, #edffff);
   box-shadow: 0 0 5px #584318;
 }
-#reticle {
-  position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%;
-  border: 1.5px solid color-mix(in srgb, var(--c, #fff) 80%, #fff); opacity: 0.85;
-  box-shadow: 0 0 10px -2px var(--c, #fff), inset 0 0 8px -4px var(--c, #fff);
-  transition: width 0.15s var(--ease), height 0.15s var(--ease), margin 0.15s var(--ease), border-color 0.15s;
-  will-change: transform;
-}
-#reticle i { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: #fff; box-shadow: 0 0 6px #fff; }
-#reticle::after {
-  content: ''; position: absolute; inset: -7px; border-radius: 50%;
-  background: conic-gradient(var(--c, #fff) calc(var(--p, 0) * 360deg), transparent 0);
-  -webkit-mask: radial-gradient(circle, transparent 61%, #000 63%); mask: radial-gradient(circle, transparent 61%, #000 63%);
-}
-#reticle.target { width: 26px; height: 26px; margin: -13px 0 0 -13px; border-color: #ff6a5a; box-shadow: 0 0 12px #ff6a5a; }
+#reticle { position: absolute; left: 50%; top: 50%; width: 0; height: 0; opacity: 0.92; transition: opacity 0.2s; will-change: transform; }
 #reticle.off { opacity: 0; }
+#reticle i, #reticle svg { position: absolute; display: block; }
+#reticle .ring {
+  left: -15px; top: -15px; width: 30px; height: 30px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--c, #fff) 72%, #fff);
+  box-shadow: 0 0 0 1px rgba(16, 9, 5, 0.42), inset 0 0 0 1px rgba(16, 9, 5, 0.3), 0 0 10px -1px var(--c, #fff);
+  transition: transform 0.16s var(--ease), border-color 0.15s, box-shadow 0.15s;
+}
+#reticle .dot { left: -2px; top: -2px; width: 4px; height: 4px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(16, 9, 5, 0.5), 0 0 6px #fff; }
+#reticle .arc {
+  left: -22px; top: -22px; width: 44px; height: 44px; border-radius: 50%;
+  background: conic-gradient(color-mix(in srgb, var(--c, #fff) 76%, #fff) calc(var(--p, 0) * 360deg), transparent 0);
+  -webkit-mask: radial-gradient(closest-side, transparent 85%, #000 87%); mask: radial-gradient(closest-side, transparent 85%, #000 87%);
+}
+#reticle.target .ring { transform: scale(0.78); border-color: #ff6a5a; box-shadow: 0 0 0 1px rgba(16, 9, 5, 0.42), 0 0 12px #ff6a5a; }
+/* Fully charged: the arc closes into a bright ring that breathes. */
+#reticle.full .arc { filter: drop-shadow(0 0 4px var(--c, #fff)); animation: full 0.5s ease-in-out infinite alternate; }
+@keyframes full { from { transform: scale(1); } to { transform: scale(1.1); } }
+#reticle.cast .ring { animation: kick 0.3s var(--ease); }
+@keyframes kick { from { transform: scale(1.7); opacity: 0.35; } to { transform: none; opacity: 1; } }
+#reticle .mark { left: -13px; top: -13px; width: 26px; height: 26px; opacity: 0; color: #fff; filter: drop-shadow(0 0 2px rgba(16, 9, 5, 0.9)); }
+#reticle.hit .mark { opacity: 1; animation: mark 0.3s var(--ease) both; }
+#reticle.hit.heavy .mark { color: var(--brass-hi); animation-name: mark-heavy; }
+#reticle.hit.lethal .mark { color: #ff6a52; animation-name: mark-heavy; }
+@keyframes mark { 0% { transform: scale(0.6); opacity: 1; } 35% { transform: scale(1.1); opacity: 1; } 100% { transform: scale(1.25); opacity: 0; } }
+@keyframes mark-heavy { 0% { transform: scale(0.7); opacity: 1; } 35% { transform: scale(1.5); opacity: 1; } 100% { transform: scale(1.75); opacity: 0; } }
+/* The dash pip under the ring: empty after a dash, full when the next is ready, then gone. */
+#reticle .dash {
+  left: -4px; top: 27px; width: 8px; height: 8px; transform: rotate(45deg); opacity: 0; transition: opacity 0.25s;
+  background: linear-gradient(to top left, var(--hud-ink) calc(var(--d, 1) * 100%), rgba(16, 9, 5, 0.6) 0);
+  box-shadow: 0 0 0 1px var(--soot), 0 0 0 2px rgba(246, 226, 164, 0.75);
+}
+#reticle .dash.on { opacity: 1; }
+#reticle .dash.full { animation: glint 0.45s var(--ease); }
+@keyframes glint { from { filter: brightness(2.2) drop-shadow(0 0 6px #fff); transform: rotate(45deg) scale(1.6); } to { filter: none; transform: rotate(45deg); } }
+
+/* Numbers that float off the giant when a spell hurts it. A fixed handful, reused. */
+#dmg { position: absolute; inset: 0; overflow: hidden; }
+.num { position: absolute; left: 0; top: 0; opacity: 0; will-change: transform; }
+.num b {
+  display: block; transform: translate(-50%, -50%); font: 800 calc(16px + 16px * var(--w, 0)) / 1 var(--display); font-variant-numeric: lining-nums; color: var(--hud-ink);
+  /* A dark edge drawn under the fill, so a number reads on a white blast as well as on grass. */
+  -webkit-text-stroke: 4px rgba(22, 12, 6, 0.92); paint-order: stroke fill; text-shadow: 0 2px 6px rgba(16, 9, 5, 0.7);
+}
+.num.heavy b { color: var(--brass-hi); }
+.num.lethal b { color: #ff8068; }
+.num.on { opacity: 1; }
+.num.on b { animation: num 0.95s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+@keyframes num {
+  0% { opacity: 0; transform: translate(-50%, -20%) scale(0.5); }
+  12% { opacity: 1; transform: translate(-50%, -60%) scale(1.2); }
+  26% { transform: translate(-50%, -70%) scale(1); }
+  72% { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -210%) scale(0.94); }
+}
 
 /* Webcam play: a hand held near an edge of the picture turns the view; that edge lights up.
    Two faint chevrons mark the left and right zones so they can be found. */
@@ -131,106 +278,175 @@ html, body {
 #edges > div { position: absolute; opacity: 0; }
 #edge-l, #edge-r { top: 0; bottom: 0; width: 20%; }
 #edge-t, #edge-b { left: 0; right: 0; height: 18%; }
-#edge-l { left: 0; background: linear-gradient(90deg, rgba(255, 255, 255, 0.5), transparent); }
-#edge-r { right: 0; background: linear-gradient(270deg, rgba(255, 255, 255, 0.5), transparent); }
-#edge-t { top: 0; background: linear-gradient(180deg, rgba(255, 255, 255, 0.4), transparent); }
-#edge-b { bottom: 0; background: linear-gradient(0deg, rgba(255, 255, 255, 0.4), transparent); }
-#edges .mark { position: absolute; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-top: 3px solid rgba(255, 255, 255, 0.55); border-right: 3px solid rgba(255, 255, 255, 0.55); filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6)); }
+#edge-l { left: 0; background: linear-gradient(90deg, rgba(251, 242, 218, 0.5), transparent); }
+#edge-r { right: 0; background: linear-gradient(270deg, rgba(251, 242, 218, 0.5), transparent); }
+#edge-t { top: 0; background: linear-gradient(180deg, rgba(251, 242, 218, 0.4), transparent); }
+#edge-b { bottom: 0; background: linear-gradient(0deg, rgba(251, 242, 218, 0.4), transparent); }
+#edges .mark { position: absolute; top: 50%; width: 13px; height: 13px; margin-top: -7px; border-top: 2px solid rgba(251, 242, 218, 0.6); border-right: 2px solid rgba(251, 242, 218, 0.6); filter: drop-shadow(0 1px 2px rgba(16, 9, 5, 0.7)); }
 #edges .mark.l { left: 12px; transform: rotate(-135deg); }
 #edges .mark.r { right: 12px; transform: rotate(45deg); }
-.turn-hint { font-size: 13px; font-weight: 600; color: var(--accent); margin: 12px 0 0; }
 
-/* Damage: red edges that flash on a hit and pulse when health is low */
-#hurt { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at 50% 50%, transparent 45%, rgba(190, 20, 10, 0.75) 100%); }
+/* Damage: the edges of the screen go red on a hit and pulse when health is low */
+#hurt { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at 50% 50%, transparent 40%, rgba(160, 22, 10, 0.42) 74%, rgba(120, 10, 4, 0.9) 100%); }
 #hurt.dead { background: radial-gradient(ellipse at 50% 50%, rgba(40, 0, 0, 0.5) 0%, rgba(20, 0, 0, 0.92) 100%); }
 
+/* ------------------------------------------------------------------ charge, hints, messages */
+#charge { position: absolute; left: 50%; bottom: 48px; width: min(240px, 58vw); transform: translate(-50%, 8px); opacity: 0; transition: opacity 0.2s, transform 0.32s var(--ease); }
+#charge.on { opacity: 1; transform: translate(-50%, 0); }
+#charge-label { display: block; margin-bottom: 9px; text-align: center; font: 600 12px/1 var(--display); letter-spacing: 0.1em; color: var(--hud-ink); text-shadow: var(--halo); transition: color 0.2s; }
+#charge .tube { height: 7px; }
+#charge .fill { height: 100%; width: 0; border-radius: 4px; background: linear-gradient(90deg, color-mix(in srgb, var(--c, #8fdcff) 80%, #000), var(--c, #8fdcff) 62%, #fff); box-shadow: 0 0 10px var(--c, #8fdcff); }
+/* Fully charged: the tube glows in the spell's colour and a light runs along it. */
+#charge.full .tube { box-shadow: var(--tube), 0 0 16px 2px var(--c, #8fdcff); }
+#charge.full #charge-label { color: color-mix(in srgb, var(--c, #8fdcff) 45%, #fff); }
+#charge.full .fill { background: linear-gradient(90deg, var(--c, #8fdcff), #fff 45%, var(--c, #8fdcff) 55%, #fff) 0 0 / 200% 100%; animation: run 0.9s linear infinite; }
+@keyframes run { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
+#center-hint {
+  position: absolute; left: 50%; top: 30%; max-width: min(82vw, 760px); transform: translate(-50%, -38%); opacity: 0;
+  font: 600 clamp(17px, 2.1vw, 22px)/1.3 var(--display); letter-spacing: 0.04em; text-align: center; color: var(--hud-ink);
+  text-shadow: 0 2px 0 rgba(16, 9, 5, 0.6), var(--halo), 0 0 22px rgba(16, 9, 5, 0.55);
+  transition: opacity 0.3s, transform 0.45s var(--ease);
+}
+#center-hint.on { opacity: 1; transform: translate(-50%, -50%); }
 #look-hint {
-  position: absolute; left: 50%; top: 58%; transform: translateX(-50%); padding: 9px 16px; border-radius: 12px; font-size: 14px; font-weight: 500;
-  background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); backdrop-filter: blur(10px); opacity: 0; transition: opacity 0.3s;
+  position: absolute; left: 50%; top: 58%; transform: translateX(-50%); padding: 9px 16px; border-radius: 5px; white-space: nowrap;
+  font: 500 14.5px/1.2 var(--text); color: var(--hud-ink); background: rgba(21, 16, 31, 0.88);
+  box-shadow: 0 0 0 1px var(--soot), 0 0 0 2px rgba(201, 162, 74, 0.7), 0 8px 22px rgba(8, 4, 2, 0.4); opacity: 0; transition: opacity 0.3s;
 }
 #look-hint.on { opacity: 1; }
 
-/* Charge meter */
-#charge {
-  position: absolute; left: 50%; bottom: 44px; transform: translateX(-50%);
-  width: 200px; height: 6px; border-radius: 6px; background: rgba(14, 24, 44, 0.6);
-  border: 1px solid color-mix(in srgb, var(--c, #8fdcff) 60%, transparent); opacity: 0; transition: opacity 0.25s, transform 0.35s var(--ease);
-  transform: translateX(-50%) translateY(6px); box-shadow: 0 0 20px -6px var(--c, #8fdcff);
-}
-#charge.on { opacity: 1; transform: translateX(-50%) translateY(0); }
-#charge .fill { height: 100%; width: 0; border-radius: 6px; background: linear-gradient(90deg, var(--c, #6fc6ff), #fff); box-shadow: 0 0 12px var(--c, #8fdcff); }
-#charge span { position: absolute; top: -18px; left: 0; right: 0; text-align: center; font-size: 12px; color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
-
-#center-hint {
-  position: absolute; left: 50%; top: 30%; transform: translate(-50%, -50%);
-  font-family: Cinzel, serif; font-size: 22px; font-weight: 600; text-align: center;
-  text-shadow: 0 2px 18px rgba(30, 10, 60, 0.75), 0 0 2px rgba(30, 10, 60, 0.6); opacity: 0; max-width: 80vw;
-  transition: opacity 0.35s, transform 0.5s var(--ease); transform: translate(-50%, -40%); letter-spacing: 0.02em;
-}
-#center-hint.on { opacity: 1; transform: translate(-50%, -50%); }
-
 /* Webcam preview: small, bottom right, webcam play only; H or the settings hide it */
-#pip { position: absolute; right: 12px; bottom: 12px; width: 150px; }
-#pip .frame { position: relative; width: 150px; height: 112px; border-radius: 10px; overflow: hidden; background: var(--panel-solid); border: 1px solid rgba(255, 255, 255, 0.3); }
+#pip { position: absolute; right: 14px; bottom: 14px; width: 150px; }
+#pip .frame { position: relative; width: 150px; height: 112px; border-radius: 6px; overflow: hidden; background: var(--enamel); box-shadow: 0 0 0 1px var(--soot), 0 0 0 2px rgba(201, 162, 74, 0.8), 0 6px 16px rgba(8, 4, 2, 0.45); }
 #pip video, #pip canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 #pip video { transform: scaleX(-1); opacity: 0.85; }
 #pip.hidden-preview .frame { display: none; }
 #pip.mouse-mode { display: none; }
-#pip-hint { margin-bottom: 5px; font-size: 12px; line-height: 1.3; font-weight: 500; color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85); text-align: right; }
+#pip-hint { margin-bottom: 7px; font: italic 500 13px/1.3 var(--text); color: var(--hud-ink); text-shadow: var(--halo); text-align: right; }
 #pip-hint:empty { display: none; }
-#pip-gesture { margin-top: 4px; display: flex; align-items: center; justify-content: flex-end; gap: 6px; font-size: 11px; font-weight: 600; color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85); }
-#pip-gesture .dot { width: 7px; height: 7px; border-radius: 50%; background: #776d8f; transition: background 0.2s, box-shadow 0.2s; }
-#pip-gesture.live .dot { background: #6fe39a; box-shadow: 0 0 8px #6fe39a; }
+#pip-gesture { margin-top: 7px; display: flex; align-items: center; justify-content: flex-end; gap: 6px; font: 600 11px/1 var(--display); letter-spacing: 0.06em; color: var(--hud-ink); text-shadow: var(--halo); }
+#pip-gesture .dot { width: 7px; height: 7px; border-radius: 50%; background: #7d7466; box-shadow: 0 0 0 1px var(--soot); transition: background 0.2s, box-shadow 0.2s; }
+#pip-gesture.live .dot { background: #7fe0a0; box-shadow: 0 0 0 1px var(--soot), 0 0 8px #7fe0a0; }
 #pip-gesture.lost .dot { background: #ffc35a; }
 
-/* Start screen */
-#hud { animation: fadein 0.6s var(--ease) both; }
-@keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+/* ------------------------------------------------------------------ the page
+   The start card and the controls sheet are one leaf of vellum: brown ink, a ruled frame
+   with a gilt stud at each corner, headings and instructions in red. */
+.page {
+  position: relative; border-radius: 3px; color: var(--ink); font: 16px/1.55 var(--text);
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .36 0 0 0 0 .25 0 0 0 0 .1 0 0 0 .1 0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E"),
+    radial-gradient(130% 80% at 50% 0%, #fbf3dc, transparent 62%),
+    linear-gradient(180deg, var(--vellum), var(--vellum-lo));
+  box-shadow: inset 0 0 0 1px rgba(255, 250, 232, 0.7), inset 0 0 60px rgba(150, 110, 50, 0.22), 0 0 0 1px #7d6534, 0 6px 16px rgba(8, 4, 2, 0.4), 0 34px 90px rgba(8, 4, 2, 0.6);
+}
+.page::before { content: ''; position: absolute; inset: 11px; pointer-events: none; border: 1px solid rgba(110, 78, 40, 0.5); }
+.page::after {
+  --stud: radial-gradient(circle closest-side, var(--brass-hi) 0 22%, var(--brass) 26% 62%, #5a4016 66% 88%, transparent 94%);
+  content: ''; position: absolute; inset: 6px; pointer-events: none;
+  background: var(--stud) top left / 11px 11px no-repeat, var(--stud) top right / 11px 11px no-repeat, var(--stud) bottom left / 11px 11px no-repeat, var(--stud) bottom right / 11px 11px no-repeat;
+}
+.page ::selection { background: rgba(37, 61, 133, 0.25); }
+
 #start {
-  position: fixed; inset: 0; display: grid; place-items: center; padding: 16px;
-  background: radial-gradient(ellipse at 50% 30%, rgba(40, 24, 80, 0.55), rgba(16, 10, 30, 0.85));
-  backdrop-filter: blur(3px); overflow-y: auto;
+  position: fixed; inset: 0; display: flex; padding: 16px; overflow-y: auto;
+  background: radial-gradient(ellipse at 50% 34%, rgba(34, 22, 14, 0.3), rgba(10, 6, 4, 0.82));
+  backdrop-filter: blur(3px);
 }
 #start[hidden] { display: none; }
-#start .card {
-  width: min(560px, 100%); padding: 32px; border-radius: 24px;
-  background: linear-gradient(180deg, rgba(34, 24, 60, 0.9), rgba(18, 12, 34, 0.92));
-  border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.07);
-  animation: rise 0.7s var(--ease) both;
-}
-@keyframes rise { from { opacity: 0; transform: translateY(14px) scale(0.98); } to { opacity: 1; transform: none; } }
-#start h1 { font-family: Cinzel, serif; font-weight: 800; font-size: 46px; margin: 0 0 8px; letter-spacing: 0.04em; color: var(--gold); text-shadow: 0 0 24px rgba(242, 207, 122, 0.3); }
-#start .lede { font-size: 16px; line-height: 1.5; color: var(--ink); margin: 0 0 18px; }
-.privacy { font-size: 12px; color: var(--muted); line-height: 1.5; margin: 0; }
-.actions { display: flex; gap: 10px; flex-wrap: wrap; }
-.actions button {
-  font: inherit; font-weight: 600; font-size: 15px; padding: 12px 18px; border-radius: 12px; cursor: pointer;
-  border: 1px solid var(--line); background: rgba(255, 255, 255, 0.07); color: var(--ink);
-}
-.actions button { transition: transform 0.2s var(--ease), box-shadow 0.25s, border-color 0.2s; }
-.actions button:hover:not(:disabled) { transform: translateY(-1px); border-color: rgba(255, 255, 255, 0.3); }
-.actions button.primary { background: linear-gradient(180deg, #e2ccff, #a77ef5); color: #1a0f33; border-color: transparent; box-shadow: 0 8px 24px -8px rgba(167, 126, 245, 0.8); }
-.actions button.primary:hover:not(:disabled) { box-shadow: 0 10px 30px -8px rgba(167, 126, 245, 1); }
-.actions button:disabled { opacity: 0.5; cursor: wait; }
-#start-status { min-height: 18px; font-size: 13px; color: #ffd2a6; margin: 10px 0 6px; }
+#start .card { margin: auto; width: min(600px, 100%); padding: 40px 44px 30px; animation: rise 0.7s var(--ease) both; }
+@keyframes rise { from { opacity: 0; transform: translateY(14px) scale(0.985); } to { opacity: 1; transform: none; } }
 
-#first-run { margin: 4px 0 14px; }
-#first-run summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--accent); margin-bottom: 8px; }
+/* The title: an illuminated letter, gold on blue, and the rest of the word in ink. */
+#start h1 { display: flex; align-items: flex-end; gap: 9px; margin: 0 0 20px; font: 700 54px/1 var(--display); letter-spacing: 0.035em; color: var(--ink); }
+#start h1 .initial {
+  flex: none; display: grid; place-items: center; width: 78px; height: 78px; padding-bottom: 2px; font-size: 52px; font-weight: 800; letter-spacing: 0;
+  color: var(--brass-hi); text-shadow: 0 1px 0 #5a4016, 0 2px 3px rgba(8, 12, 40, 0.6);
+  background:
+    radial-gradient(circle, rgba(246, 226, 164, 0.55) 0 0.9px, transparent 1.3px) 4px 4px / 9px 9px,
+    linear-gradient(160deg, #2f4a9b, var(--lapis) 55%, #1b2d68);
+  box-shadow: inset 0 0 0 2px var(--brass), inset 0 0 0 3px #14224f, inset 0 0 0 4px rgba(246, 226, 164, 0.6), 0 0 0 1px #5a4016, 0 2px 4px rgba(42, 28, 19, 0.35);
+}
+#start h1 .word { padding-bottom: 5px; }
+#start .lede { max-width: 30em; margin: 0; font-size: 17.5px; line-height: 1.5; }
+.page p, .page dd, .page td { text-wrap: pretty; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 24px 0 0; }
+.actions button {
+  flex: 0 1 auto; padding: 14px 20px 13px; border-radius: 3px; cursor: pointer; font: 600 14.5px/1.1 var(--display); letter-spacing: 0.06em;
+  color: var(--ink); background: rgba(255, 250, 232, 0.35); border: 1px solid var(--ink);
+  transition: background 0.15s, box-shadow 0.15s, transform 0.08s;
+}
+.actions button:hover:not(:disabled) { background: rgba(42, 28, 19, 0.09); }
+.actions button:active:not(:disabled) { transform: translateY(1px); }
+.actions button.primary { color: #fbf2da; background: var(--lapis); border-color: #14224f; box-shadow: inset 0 0 0 1px rgba(246, 226, 164, 0.6), 0 2px 0 #14224f; }
+.actions button.primary:hover:not(:disabled) { background: var(--lapis-hi); }
+.actions button.primary:active:not(:disabled) { box-shadow: inset 0 0 0 1px rgba(246, 226, 164, 0.6); }
+.actions button:focus-visible, #help-close:focus-visible, #first-run summary:focus-visible { outline: 2px solid var(--rubric); outline-offset: 3px; }
+.actions button:disabled { opacity: 0.55; cursor: wait; }
+.turn-hint { margin: 16px 0 0; font: italic 15.5px/1.3 var(--text); color: var(--rubric); }
+#start-status { min-height: 20px; margin: 8px 0 4px; font-size: 14.5px; font-weight: 600; color: var(--rubric); }
+#first-run { margin: 6px 0 18px; padding-top: 14px; border-top: 1px solid var(--rule); }
+#first-run summary { display: inline-block; list-style: none; cursor: pointer; padding-bottom: 3px; font: 600 13px/1 var(--display); letter-spacing: 0.08em; color: var(--lapis); border-bottom: 1px solid currentColor; }
+#first-run summary::-webkit-details-marker { display: none; }
+#first-run .when-open, #first-run[open] .when-closed { display: none; }
+#first-run[open] .when-open { display: inline; }
+.privacy { margin: 0; font-size: 14px; line-height: 1.5; color: var(--ink-soft); }
+.credits { margin: 10px 0 0; font-size: 12px; line-height: 1.45; color: var(--ink-soft); opacity: 0.82; }
+
+/* The controls sheet ("?") */
+#help { position: absolute; inset: 0; display: flex; padding: 16px; background: rgba(10, 6, 4, 0.62); pointer-events: auto; overflow-y: auto; }
+#help[hidden] { display: none; }
+#help .sheet { margin: auto; width: min(700px, 100%); padding: 34px 40px 30px; animation: rise 0.24s var(--ease) both; }
+#help h2 { margin: 0 0 18px; font: 700 27px/1 var(--display); letter-spacing: 0.04em; color: var(--rubric); }
+#help-close { position: absolute; z-index: 1; top: 26px; right: 28px; padding: 7px 11px 6px; border-radius: 3px; cursor: pointer; font: 600 12px/1 var(--display); letter-spacing: 0.08em; color: var(--ink); background: rgba(255, 250, 232, 0.35); border: 1px solid rgba(42, 28, 19, 0.7); }
+#help-close:hover { background: rgba(42, 28, 19, 0.09); }
+
+/* The controls: what the keys do, then one line per spell. */
+.controls { margin-top: 14px; font-size: 14.5px; line-height: 1.5; color: var(--ink); }
+.controls dl { display: grid; grid-template-columns: max-content 1fr; gap: 7px 16px; margin: 0 0 18px; }
+.controls dt { font: 600 12.5px/1.75 var(--display); letter-spacing: 0.07em; white-space: nowrap; color: var(--rubric); }
+.controls dd { margin: 0; }
+.controls table { width: 100%; border-collapse: collapse; }
+.controls th { padding: 0 12px 6px 0; text-align: left; font: 600 11.5px/1 var(--display); letter-spacing: 0.08em; color: var(--ink-soft); border-bottom: 1.5px solid rgba(42, 28, 19, 0.6); }
+.controls td { padding: 6px 12px 6px 0; vertical-align: top; border-bottom: 1px solid var(--rule); }
+.controls td:last-child, .controls th:last-child { padding-right: 0; }
+.controls td:first-child { width: 26px; font: 700 13.5px/1.6 var(--display); color: var(--rubric); }
+.controls td:nth-child(2) { font: 600 13.5px/1.6 var(--display); letter-spacing: 0.04em; white-space: nowrap; }
+.controls .cam-only { display: none; }
+.controls.cam .cam-only { display: table-cell; }
+
 @media (max-width: 640px) {
-  #start .card { padding: 20px; }
-  #start h1 { font-size: 34px; }
-  .spell { width: 30px; height: 30px; }
-  .spell svg { width: 16px; height: 16px; }
-  #spellbar { gap: 4px; }
-  #vitals .hp { width: 110px; }
+  #start .card { padding: 30px 26px 24px; }
+  #start h1 { font-size: 38px; gap: 7px; margin-bottom: 16px; }
+  #start h1 .initial { width: 58px; height: 58px; font-size: 38px; }
+  #start h1 .word { padding-bottom: 3px; }
+  #start .lede { font-size: 16.5px; }
+  .actions button { flex: 1 1 100%; }
+  #help .sheet { padding: 28px 24px 22px; }
+  #help-close { top: 20px; right: 20px; }
+  /* Twelve medallions in two rows of six, a little larger for a thumb. */
+  #spellbar { display: grid; grid-template-columns: repeat(6, 36px); gap: 13px 7px; }
+  .spell { width: 36px; height: 36px; }
+  .spell.active { transform: scale(1.12); margin: 0; }
+  #hp { width: 120px; }
   #pip, #pip .frame { width: 110px; }
   #pip .frame { height: 82px; }
-  #pip { bottom: 34px; }
-  .controls td:nth-child(3), .controls th:nth-child(3) { display: none; }
-  #help .sheet { padding: 16px; }
+  #pip { bottom: 58px; }
+  .cam-play #charge { left: 18px; width: calc(100vw - 160px); transform: translateY(8px); }
+  .cam-play #charge.on { transform: none; }
+  #look-hint { white-space: normal; text-align: center; width: max-content; max-width: 86vw; }
+  /* The controls: each spell is a small block, its key in the margin, instead of a wide table. */
+  .controls dl { grid-template-columns: 1fr; gap: 0; }
+  .controls dt { margin-top: 9px; }
+  .controls dt:first-child { margin-top: 0; }
+  .controls thead { display: none; }
+  .controls table, .controls tbody { display: block; }
+  .controls tr { display: grid; grid-template-columns: 24px 1fr; column-gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--rule); }
+  .controls td { padding: 0; border: 0; }
+  .controls td:first-child { grid-row: 1 / span 3; width: auto; }
+  .controls td:nth-child(n + 3) { grid-column: 2; color: var(--ink-soft); }
+  .controls.cam .cam-only { display: block; }
 }
-@media (max-width: 470px) {
-  #spellbar { display: grid; grid-template-columns: repeat(6, 30px); row-gap: 8px; }
-}
-.credits { font-size: 11px; color: var(--muted); opacity: 0.75; margin: 10px 0 0; line-height: 1.45; }
+
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
