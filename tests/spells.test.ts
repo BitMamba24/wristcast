@@ -24,9 +24,11 @@ describe('gesture -> spell selection', () => {
     expect(spellForGesture('point')).toBe('skyrend');
     expect(spellForGesture('three')).toBe('eclipse');
     for (const g of ['open', 'fist', 'pinch', 'none', 'unknown'] as GestureLabel[]) expect(spellForGesture(g)).toBeNull();
-    expect(SPELL_ORDER).toEqual(['fireball', 'meteor', 'singularity', 'tornado', 'vortex', 'storm', 'sunlance', 'star', 'skyrend', 'eclipse', 'sunfall']);
+    expect(SPELL_ORDER).toEqual(['fireball', 'meteor', 'singularity', 'tornado', 'vortex', 'storm', 'sunlance', 'star', 'skyrend', 'eclipse', 'sunfall', 'push']);
     SPELL_ORDER.slice(0, 10).forEach((id, i) => expect(spellForKey(`Digit${SPELL_KEYS[i]}`)).toBe(id));
     expect(spellForKey('KeyF')).toBe('sunfall');
+    expect(spellForKey('KeyG')).toBe('push');
+    expect(spellForGesture('twoDown')).toBe('push');
     expect(spellForGesture('down')).toBe('sunfall');
     expect(spellForKey('Digit10')).toBeNull();
     expect(spellForKey('Numpad1')).toBe('fireball');

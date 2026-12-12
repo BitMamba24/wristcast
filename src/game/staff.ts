@@ -136,6 +136,7 @@ const STYLES: Record<SpellId, OrbStyle> = {
     },
   },
   sunfall: { emit() {} }, // Cast with an empty hand.
+  push: { emit() {} }, // Cast with empty hands.
   skyrend: {
     emit(fx, pos, k, time) {
       const t = Math.sin(time * 16);

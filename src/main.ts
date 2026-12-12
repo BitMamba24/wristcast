@@ -66,6 +66,7 @@ const ICONS: Record<SpellId, string> = {
   sunfall: '<circle cx="24" cy="24" r="10" fill="currentColor"/><path d="M24 2v7m0 30v7M2 24h7m30 0h7M8 8l5 5m22 22 5 5M8 40l5-5m22-22 5-5" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"/>',
   skyrend: '<path d="M3 36 22 17l-2 8L45 8 26 31l2-10Z" fill="currentColor"/><path d="m8 39 12-9m12-16 8-7" fill="none" stroke="currentColor" stroke-width="1.7"/>',
   eclipse: '<circle cx="24" cy="24" r="13" fill="none" stroke="currentColor" stroke-width="2"/><path d="M31 11a13 13 0 0 1-3 25c7-8 9-16 3-25Z" fill="currentColor"/><path d="M24 3v5m0 32v5M3 24h5m32 0h5M9 9l4 4m22 22 4 4M9 39l4-4m22-22 4-4" stroke="currentColor" stroke-width="2"/>',
+  push: '<circle cx="24" cy="24" r="5" fill="currentColor"/><circle cx="24" cy="24" r="11" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="24" cy="24" r="18" fill="none" stroke="currentColor" stroke-width="1.6" opacity="0.55" stroke-dasharray="7 5"/><path d="M24 1v6M24 41v6M1 24h6M41 24h6M7.5 7.5l4.3 4.3M36.2 36.2l4.3 4.3M7.5 40.5l4.3-4.3M36.2 11.8l4.3-4.3" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>',
   star: '<path d="M24 5 L28 20 L43 24 L28 28 L24 43 L20 28 L5 24 L20 20 Z" fill="currentColor"/><g fill="currentColor" opacity="0.65"><circle cx="9" cy="9" r="2"/><circle cx="40" cy="10" r="1.6"/><circle cx="39" cy="39" r="2"/><circle cx="8" cy="38" r="1.6"/></g>',
 };
 

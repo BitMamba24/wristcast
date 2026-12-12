@@ -8,12 +8,15 @@ const state = (o: Partial<{ charge: number; cast: number; appear: number; time: 
 
 describe('bare hands', () => {
   it('the hand spells are cast with bare hands, the rest with the staff', () => {
-    expect(SPELL_ORDER.filter((id) => bareHands(id) > 0)).toEqual(['vortex', 'storm', 'sunlance', 'star', 'sunfall']);
+    expect(SPELL_ORDER.filter((id) => bareHands(id) > 0)).toEqual(['vortex', 'storm', 'sunlance', 'star', 'sunfall', 'push']);
     expect(bareHands('vortex')).toBe(1);
     expect(bareHands('storm')).toBe(1);
     expect(bareHands('sunlance')).toBe(2);
     expect(bareHands('star')).toBe(2);
     expect(bareHands('sunfall')).toBe(1);
+    // Almighty Push draws both arms with the mouse and needs one tracked hand with the webcam.
+    expect(bareHands('push')).toBe(1);
+    expect(spellHandPoses('push', state()).length).toBe(2);
     expect(spellHandPoses('fireball', state())).toEqual([]);
   });
 
@@ -21,7 +24,7 @@ describe('bare hands', () => {
     for (const id of Object.keys(HAND_SCRIPTS) as (keyof typeof HAND_SCRIPTS)[]) {
       for (const s of [state(), state({ charge: 1 }), state({ charge: 0.4, cast: 1 }), state({ appear: 0 })]) {
         const poses = spellHandPoses(id, s);
-        expect(poses.length).toBe(bareHands(id));
+        expect(poses.length).toBe(HAND_SCRIPTS[id]!.hands);
         for (const p of poses) {
           expect(p.world.length).toBe(21);
           for (const q of p.world) expect(Number.isFinite(q.x + q.y + q.z)).toBe(true);

@@ -77,6 +77,7 @@ export const SLOT_METHODS: Record<string, string> = {
   'sunfall.grab': 'sunfallGrab', 'sunfall.hold': 'sunfallHold',
   'sunfall.cast': 'sunfallThrow', 'sunfall.impact': 'sunfallImpact',
   'eclipse.charge': 'eclipseCharge', 'eclipse.cast': 'eclipseOpen', 'eclipse.impact': 'eclipseFall',
+  'push.charge': 'pushGather', 'push.cast': 'pushRelease', 'push.impact': 'pushWave',
 };
 
 /** Slots whose sound goes on for as long as the spell does: a custom file there is looped. */
@@ -1380,6 +1381,20 @@ export class Sfx {
   eclipseFall(pos: THREE.Vector3) {
     this.spellTails.get('eclipse_open')?.(0.045);
     this.score('eclipse_fall', { pos, gain: 1.18, refDistance: 54, reverb: 0.32 });
+  }
+
+  // Almighty Push. Placeholder sounds until its own are made: the gather while the caster
+  // rises (returns a stop function), the release at the caster, the wave where it lands.
+  pushGather() {
+    return this.score('eclipse_charge', { gain: 0.5, reverb: 0.2 });
+  }
+
+  pushRelease(pos: THREE.Vector3) {
+    this.score('eclipse_open', { pos, gain: 0.9, refDistance: 80, reverb: 0.4 });
+  }
+
+  pushWave(pos: THREE.Vector3) {
+    this.score('eclipse_fall', { pos, gain: 1.2, refDistance: 90, reverb: 0.34 });
   }
 
   private sunHum: LoopHandle = DEAD_LOOP;

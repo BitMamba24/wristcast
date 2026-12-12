@@ -14,7 +14,7 @@ export interface Vec3 {
   z: number;
 }
 
-export type GestureLabel = 'none' | 'open' | 'fist' | 'point' | 'pinch' | 'two' | 'three' | 'rock' | 'pinky' | 'side' | 'down' | 'twoSide' | 'threeSide' | 'rockSide' | 'pinkySide' | 'unknown';
+export type GestureLabel = 'none' | 'open' | 'fist' | 'point' | 'pinch' | 'two' | 'three' | 'rock' | 'pinky' | 'side' | 'down' | 'twoSide' | 'threeSide' | 'rockSide' | 'pinkySide' | 'twoDown' | 'unknown';
 
 export const GESTURE_NAMES: Record<GestureLabel, string> = {
   none: 'No hand',
@@ -32,6 +32,7 @@ export const GESTURE_NAMES: Record<GestureLabel, string> = {
   threeSide: 'Three fingers turned sideways',
   rockSide: 'Horns turned sideways',
   pinkySide: 'Pinky turned sideways',
+  twoDown: 'Two fingers pointing down',
   unknown: '...',
 };
 
@@ -133,7 +134,8 @@ export function labelFromMetrics(m: HandMetrics, pinchThreshold = PINCH_ENTER): 
   // The same finger shapes turned on their side pick the second row of spells.
   const side = m.tilt > TILT_SIDE;
   if (p && count === 1) return side ? 'pinkySide' : 'pinky';
-  if (i && mi && count === 2) return side ? 'twoSide' : 'two';
+  // Two fingers pointed at the ground pick the Almighty Push.
+  if (i && mi && count === 2) return m.tilt > TILT_DOWN ? 'twoDown' : side ? 'twoSide' : 'two';
   if (i && p && count === 2) return side ? 'rockSide' : 'rock';
   if (i && mi && r && !p) return side ? 'threeSide' : 'three';
   return 'unknown';

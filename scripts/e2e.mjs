@@ -89,7 +89,7 @@ await page.evaluate(() => window.__wristcast.ready());
 await sleep(1200);
 await shot('01-start.jpg');
 // First visit: the start card spells the controls out; nothing else stands between it and play.
-check(await page.evaluate(() => document.querySelector('#first-run').open && document.querySelectorAll('#first-run .controls tbody tr').length === 11), 'first run: the start card shows the controls, one row per spell');
+check(await page.evaluate(() => document.querySelector('#first-run').open && document.querySelectorAll('#first-run .controls tbody tr').length === 12), 'first run: the start card shows the controls, one row per spell');
 check(!(await page.evaluate(() => window.__wristcast.state().hud.helpSeen)), 'first run: nothing is stored about the controls yet');
 await page.click('#btn-mouse');
 await sleep(1500);
@@ -111,7 +111,7 @@ check(hudBoxes.hpW <= 170 && hudBoxes.hpH <= 10, `the health bar is small (${Mat
 await page.keyboard.press('?');
 await sleep(250);
 s = await state();
-check(s.hud.help && (await page.locator('#help:not([hidden]) .controls tbody tr').count()) === 11, 'the ? key opens the controls sheet');
+check(s.hud.help && (await page.locator('#help:not([hidden]) .controls tbody tr').count()) === 12, 'the ? key opens the controls sheet');
 await page.keyboard.press('Digit3');
 await sleep(150);
 check((await state()).spell === 'fireball', 'keys do not reach the game while the sheet is up');
@@ -135,8 +135,8 @@ if (expectBuild) check(s.build === expectBuild, `the page is build ${expectBuild
 // ------------------------------------------------------------------ the world
 check(initialPieces > 1000, `village, castle, windmill, bridge, fences, camps and ruins are built (${initialPieces} pieces in ${s.world.buildings} buildings)`);
 check(worldAtStart.baked === worldAtStart.buildings, `every untouched building is drawn as one mesh (${worldAtStart.baked} of ${worldAtStart.buildings})`);
-check(s.spells.join(',') === 'fireball,meteor,singularity,tornado,vortex,storm,sunlance,star,skyrend,eclipse,sunfall', `eleven spells in the book, in order (${s.spells.join(', ')})`);
-check((await page.locator('#spellbar .spell').count()) === 11 && (await page.locator('#spellbar .spell .key').allTextContents()).join('') === '1234567890F', 'the spell row shows eleven shortcuts');
+check(s.spells.join(',') === 'fireball,meteor,singularity,tornado,vortex,storm,sunlance,star,skyrend,eclipse,sunfall,push', `twelve spells in the book, in order (${s.spells.join(', ')})`);
+check((await page.locator('#spellbar .spell').count()) === 12 && (await page.locator('#spellbar .spell .key').allTextContents()).join('') === '1234567890FG', 'the spell row shows twelve shortcuts');
 check(await page.evaluate(() => { const b = document.querySelector('#spellbar').getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth; }), 'the spell bar fits the window');
 const finalSpellNames = (await page.locator('#spellbar .spell .name').allTextContents()).slice(4, 8);
 check(finalSpellNames.join(',') === 'Rasengan,Chidori,Kamehameha,Spirit Bomb', `keys 5 to 8 show the renamed spells (${finalSpellNames.join(', ')})`);
@@ -841,7 +841,7 @@ s = await state();
 check(s.player.yaw < SPOT[2] - 0.15, `a hand at the screen edge turns the view that way (yaw ${SPOT[2]} -> ${s.player.yaw})`);
 await hold('open', 300);
 // Every spell has a select gesture.
-for (const [pose, id] of [['rock', 'meteor'], ['pinky', 'singularity'], ['side', 'tornado'], ['twoSide', 'vortex'], ['threeSide', 'storm'], ['rockSide', 'sunlance'], ['pinkySide', 'star'], ['point', 'skyrend'], ['three', 'eclipse'], ['down', 'sunfall'], ['two', 'fireball']]) {
+for (const [pose, id] of [['rock', 'meteor'], ['pinky', 'singularity'], ['side', 'tornado'], ['twoSide', 'vortex'], ['threeSide', 'storm'], ['rockSide', 'sunlance'], ['pinkySide', 'star'], ['point', 'skyrend'], ['three', 'eclipse'], ['down', 'sunfall'], ['twoDown', 'push'], ['two', 'fireball']]) {
   await hold(pose, 1100);
   s = await state();
   check(s.spell === id, `holding the "${pose}" gesture selects ${id} (${s.spell})`);
@@ -1222,7 +1222,7 @@ await page.keyboard.press('Backquote');
 await page.waitForSelector('#dev.open', { timeout: 5000 });
 s = await state();
 check(s.dev.open && (await page.evaluate(() => document.pointerLockElement === null)), 'backquote opens developer mode and frees the mouse');
-check((await page.locator('#dev .slot').count()) >= 15 && (await page.locator('#dev input[data-name]').count()) === 11, 'it lists every spell with a name field and its sound slots');
+check((await page.locator('#dev .slot').count()) >= 15 && (await page.locator('#dev input[data-name]').count()) === 12, 'it lists every spell with a name field and its sound slots');
 /** A 0.4 s 880 Hz tone as a 16-bit mono WAV. */
 const testWav = (() => {
   const rate = 22050, n = Math.floor(rate * 0.4);

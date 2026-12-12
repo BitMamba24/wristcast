@@ -39,6 +39,8 @@ interface Key {
 
 interface Script {
   hands: 1 | 2;
+  /** Hands the webcam has to see, when fewer than are drawn with the mouse. */
+  track?: 1;
   rest: Key;
   charged: Key;
   cast: Key;
@@ -96,6 +98,15 @@ export const HAND_SCRIPTS: Partial<Record<SpellId, Script>> = {
       cast: { ndc: [0.02, -0.5], size: 0.125, rot: [-142, 0, 180], curl: 0.36 },
     },
   },
+  // Both arms held out wide with the palms turned down, then thrown apart and forward. One
+  // tracked hand is enough with the webcam: a fist gathers, an open hand lets go.
+  push: {
+    hands: 2,
+    track: 1,
+    rest: { ndc: [0.5, -0.66], size: 0.16, rot: [-70, 10, 150], curl: 0.3 },
+    charged: { ndc: [0.62, -0.18], size: 0.16, rot: [-84, 24, 178], curl: 0.08 },
+    cast: { ndc: [0.7, -0.05], size: 0.13, rot: [-30, 30, 0], curl: 0 },
+  },
   // Both hands raised, open, under the sphere; thrown down and forward.
   star: {
     hands: 2,
@@ -149,7 +160,8 @@ export interface HandState {
 
 /** True for the spells cast with bare hands. */
 export function bareHands(id: SpellId): 0 | 1 | 2 {
-  return HAND_SCRIPTS[id]?.hands ?? 0;
+  const s = HAND_SCRIPTS[id];
+  return s ? s.track ?? s.hands : 0;
 }
 
 /** The hand poses for a bare-hand spell right now (one or two), or none for a staff spell. */
