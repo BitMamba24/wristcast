@@ -1,7 +1,7 @@
-// The spell bar: one round medallion per spell, top left. The picked one is larger and lit
-// in its spell's colour; a ring fills while a gesture is held; a resting spell is wiped dark
-// like a clock face and shows its seconds. Built from the spell list, so a new spell module
-// shows up by itself.
+// The spell bar: one round medallion per spell, top left, each a painted icon in a brass
+// rim. The picked one is larger and lit in its spell's colour; a ring fills while a gesture
+// is held; a resting spell is wiped dark like a clock face and shows its seconds. Built from
+// the spell list, so a new spell module shows up by itself.
 
 import type { Spell, SpellId } from '../game/spells';
 import { CooldownRings, cooldownText } from '../hudState';
@@ -57,7 +57,10 @@ export class SpellBar {
     });
   }
 
-  /** A painted icon, when this build has one, goes over the line icon once it has loaded. */
+  /**
+   * The painted icon lies over the line icon and shows once it has loaded. If it cannot be
+   * loaded it is taken out again, and the line icon under it is the icon.
+   */
   private paint(id: SpellId, b: HTMLButtonElement) {
     const url = paintedIcon(id);
     if (!url) return;
@@ -65,12 +68,10 @@ export class SpellBar {
     img.alt = '';
     img.decoding = 'async';
     img.draggable = false;
-    // On an error the line icon simply stays.
-    img.onload = () => {
-      b.querySelector('.face')?.prepend(img);
-      b.classList.add('painted');
-    };
+    img.onload = () => b.classList.add('painted');
+    img.onerror = () => img.remove();
     img.src = url;
+    b.querySelector('.face')?.insertBefore(img, b.querySelector('.rest'));
   }
 
   /** Marks the picked spell, with a short flourish when it changes. */
@@ -115,6 +116,8 @@ export class SpellBar {
       }
       const rest = Math.round(this.rings.update(m.spell.id, left) * 500) / 500;
       if (rest !== m.restShown) {
+        // The wipe is only in the page while there is something to wipe.
+        if (rest > 0 !== m.restShown > 0) m.el.classList.toggle('resting', rest > 0);
         m.restShown = rest;
         m.el.style.setProperty('--cd', String(rest));
       }

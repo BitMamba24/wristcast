@@ -1,9 +1,9 @@
-// Spell icons. Every spell has a line icon drawn for this game (below). A painted icon
-// replaces it when the build holds one: `public/assets/icons/<spell id>.webp`.
+// Spell icons. Every spell has a line icon drawn for this game (below); a painted icon
+// lies over it once it has loaded. If the painting cannot be loaded, the line icon stays.
 
 import type { SpellId } from '../game/spells';
 
-/** Line icons, 48 x 48, drawn in currentColor. Always there, so the bar is whole without art. */
+/** Line icons, 48 x 48, drawn in currentColor. Always in the page, under the painted ones. */
 export const ICONS: Record<SpellId, string> = {
   fireball: '<circle cx="28" cy="20" r="9" fill="currentColor"/><path d="M21 26 Q12 32 6 42 Q16 38 24 30" fill="currentColor" opacity="0.65"/><path d="M24 16 Q14 18 10 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.5"/>',
   meteor: '<ellipse cx="24" cy="10" rx="17" ry="5" fill="none" stroke="currentColor" stroke-width="2" opacity="0.7"/><ellipse cx="24" cy="10" rx="9" ry="2.6" fill="none" stroke="currentColor" stroke-width="1.4" opacity="0.5"/><path d="M27 14 L22 30" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" opacity="0.6"/><path d="M32 16 L26 31" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" opacity="0.4"/><circle cx="21" cy="36" r="7" fill="currentColor"/>',
@@ -19,24 +19,15 @@ export const ICONS: Record<SpellId, string> = {
   star: '<path d="M24 5 L28 20 L43 24 L28 28 L24 43 L20 28 L5 24 L20 20 Z" fill="currentColor"/><g fill="currentColor" opacity="0.65"><circle cx="9" cy="9" r="2"/><circle cx="40" cy="10" r="1.6"/><circle cx="39" cy="39" r="2"/><circle cx="8" cy="38" r="1.6"/></g>',
 };
 
-// The painted icons are found when the game is built, not asked for at run time: a file that
-// is not there is never requested, so a build without art makes no failed request at all.
-// To add art, put `<spell id>.webp` in `public/assets/icons/` and build again.
-const PAINTED = import.meta.glob('/public/assets/icons/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+/**
+ * The spells that have a painted icon in `public/assets/icons/<spell id>.webp` (256 x 256, a
+ * dark square that the medallion clips to a circle). A spell that is not listed here keeps
+ * its line icon and no file is asked for, so a new spell without art makes no failed
+ * request. To give it art: add the file, then its id here.
+ */
+const PAINTED: ReadonlySet<SpellId> = new Set<SpellId>(['fireball', 'meteor', 'singularity', 'tornado', 'vortex', 'storm', 'sunlance', 'star', 'skyrend', 'eclipse', 'sunfall', 'push']);
 
-/** `{ fireball: '/assets/...' }` from the paths the build found. Pure, so it can be tested. */
-export function paintedIndex(found: Record<string, string>): Partial<Record<string, string>> {
-  const out: Partial<Record<string, string>> = {};
-  for (const [path, url] of Object.entries(found)) {
-    const id = /([^/]+)\.webp$/.exec(path)?.[1];
-    if (id && url) out[id] = url;
-  }
-  return out;
-}
-
-const painted = paintedIndex(PAINTED);
-
-/** The address of a spell's painted icon, or null when this build has none. */
+/** The address of a spell's painted icon, or null when it has none. */
 export function paintedIcon(id: SpellId): string | null {
-  return painted[id] ?? null;
+  return PAINTED.has(id) ? `${import.meta.env.BASE_URL}assets/icons/${id}.webp` : null;
 }
