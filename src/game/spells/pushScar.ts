@@ -33,16 +33,16 @@ export class Scar {
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, uniforms);
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vPushW;')
+        .replace('#include <common>', '#include <common>\nattribute float aGround;\nvarying vec3 vPushW;\nvarying float vPushG;')
         // A hair nearer the eye, by a share of the distance: the same place on screen, but in
         // front of the terrain, whose far chunks are drawn with a coarser mesh than this sheet.
         .replace('#include <project_vertex>', '#include <project_vertex>\nmvPosition.xyz *= 0.996;\ngl_Position = projectionMatrix * mvPosition;')
-        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvPushW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvPushW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvPushG = aGround;');
       sh.fragmentShader = sh.fragmentShader
         .replace(
           '#include <common>',
           /* glsl */ `#include <common>
-          varying vec3 vPushW; uniform vec3 uPushAt; uniform float uPushFront, uPushFade;
+          varying vec3 vPushW; varying float vPushG; uniform vec3 uPushAt; uniform float uPushFront, uPushFade;
           float ph(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
           float pn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
             return mix(mix(ph(i), ph(i + vec2(1, 0)), f.x), mix(ph(i + vec2(0, 1)), ph(i + vec2(1, 1)), f.x), f.y); }`,
@@ -55,6 +55,8 @@ export class Scar {
           // A ragged edge: lobes round the rim, and a finer tear on top of them.
           float pr = length(pq) / uPushAt.z + (pn(vec2(pa * 5.0, 2.0)) - 0.5) * 0.05 + (pn(vPushW.xz * 0.17) - 0.5) * 0.035;
           if (pr > min(uPushFront, 1.0)) discard;
+          // The river and the lake keep their water: the sheet ends at the waterline.
+          if (vPushG < ${(WATER_LEVEL + 0.03).toFixed(3)}) discard;
           // Going: it breaks up into grains as the ground takes it back.
           if (uPushFade < 1.0 && pn(vPushW.xz * 0.9) * 0.7 + ph(floor(vPushW.xz * 3.0)) * 0.3 > uPushFade) discard;
           // Raw soil: two browns in clods, paler scrapes pointing outward, a darker heaped rim.
@@ -70,6 +72,8 @@ export class Scar {
     mat.customProgramCacheKey = () => 'push-scar';
     const geo = new THREE.PlaneGeometry(1, 1, SIDE - 1, SIDE - 1);
     geo.rotateX(-Math.PI / 2);
+    // The true height of the ground under each point (the shader cuts the sheet where that is under water).
+    geo.setAttribute('aGround', new THREE.BufferAttribute(this.heights, 1).setUsage(THREE.DynamicDrawUsage));
     this.mesh = new THREE.Mesh(geo, mat);
     this.mesh.receiveShadow = true;
     this.mesh.frustumCulled = false;
@@ -96,13 +100,14 @@ export class Scar {
         else if (oi) far = (h[j * SIDE + i - 1] + h[j * SIDE + i + 1]) / 2;
         else if (oj) far = (h[(j - 1) * SIDE + i] + h[(j + 1) * SIDE + i]) / 2;
         const d = Math.hypot(x - cx, z - cz) / radius;
-        // Heaped a little at the rim, down to nothing past it. Under water it goes below
-        // the bed, so the river keeps its banks.
-        const up = g < WATER_LEVEL + 0.15 ? -3 : (LIFT + 0.45 * smooth((d - 0.8) / 0.12)) * (1 - smooth((d - 0.98) / 0.07));
+        // Heaped a little at the rim, down to nothing past it, and down to the ground itself
+        // at the waterline, so no lip of it hangs over the bank.
+        const up = (LIFT + 0.45 * smooth((d - 0.8) / 0.12)) * (1 - smooth((d - 0.98) / 0.07)) * smooth((g - WATER_LEVEL) / 0.2);
         pos.setXYZ(j * SIDE + i, x, Math.max(g, far) + up, z);
       }
     }
     pos.needsUpdate = true;
+    this.mesh.geometry.getAttribute('aGround').needsUpdate = true;
     this.mesh.geometry.computeVertexNormals();
     this.uniforms.uPushAt.value.set(cx, cz, radius);
     this.uniforms.uPushFront.value = 0;

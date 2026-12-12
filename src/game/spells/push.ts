@@ -726,7 +726,7 @@ export class AlmightyPush implements Spell {
     const c = this.center;
     ctx.camera.getWorldDirection(_dir);
     const yaw = Math.atan2(_dir.z, _dir.x);
-    const count = Math.max(2, Math.round(((2.6 * r) / 8) * ctx.fx.dust.budget));
+    const count = Math.max(2, Math.round(((2.6 * r) / 11) * ctx.fx.dust.budget));
     for (let i = 0; i < count; i++) {
       const a = yaw - 1.3 + ((i + Math.random()) / count) * 2.6;
       const rr = from + Math.random() * (r - from);
