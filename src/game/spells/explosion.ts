@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { Flashball, Shockwave, Starburst } from '../effects';
+import { pressureWave } from '../shockpass';
 import { PALETTE } from '../volume';
 import { aftermath, ARCANE, FIRE } from './aftermath';
 import type { SpellContext } from './types';
@@ -190,6 +191,8 @@ export function blast(ctx: SpellContext, at: THREE.Vector3, o: BlastOptions = {}
   const tint = arcane ? ARCANE : FIRE;
   const reach = Math.max(radius * 1.5, visual * 2.4);
   aftermath.ring(ctx, at, reach, tint, 0.5 + reach * 0.012);
+  // The air itself: the picture bends where the front passes. A small blast only shivers.
+  pressureWave(ctx.post, at, reach * 1.25, Math.min(1.6, 0.35 + visual * 0.085), 0.42 + reach * 0.011);
   aftermath.streaks(ctx, at, visual, 10 + visual * 2.2, tint);
   aftermath.embers(ctx, at, visual * 0.9, 14 + visual * 5, 1.2 + visual * 0.25, tint);
   aftermath.dust(ctx, at, visual);

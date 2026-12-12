@@ -12,6 +12,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import type { Pass } from 'three/addons/postprocessing/Pass.js';
 import type { QualitySettings } from './quality';
 import type { Grade } from './reaction';
+import { ShockPass } from './shockpass';
 
 const GradeShader = {
   name: 'WristcastFinal',
@@ -182,6 +183,7 @@ export class PostFX {
   private bloom: UnrealBloomPass;
   private grade: ShaderPass;
   private bokeh: Pass | null = null;
+  private shock = new ShockPass();
   private aberration = 0;
   private flash = new THREE.Vector3();
   private punchAmount = 0;
@@ -241,6 +243,7 @@ export class PostFX {
     this.composer.addPass(this.renderPass);
     this.composer.addPass(this.gtao);
     this.composer.addPass(this.bloom);
+    this.composer.addPass(this.shock);
     this.composer.addPass(this.grade);
     this.apply(settings);
   }
@@ -251,6 +254,7 @@ export class PostFX {
     this.bloom.enabled = s.bloom;
     this.grade.uniforms.uGrain.value = s.fancyGrade ? 0.016 : 0;
     this.fancy = s.fancyGrade;
+    this.shock.allowed = s.fancyGrade;
     this.rays = s.rays;
     const rt = this.composer.renderTarget1;
     if (rt.samples !== s.msaa) {
@@ -350,8 +354,14 @@ export class PostFX {
     this.sunK = strength;
   }
 
+  /** A pressure wave that bends the picture, out from a place in the world (off on Low). */
+  shockwave(at: THREE.Vector3, radius: number, power = 1, life = 0.5) {
+    this.shock.pulse(at, radius, power, life);
+  }
+
   /** Clears every transient (R key, respawn). */
   calm() {
+    this.shock.calm();
     this.aberration = 0;
     this.punchAmount = 0;
     this.flash.set(0, 0, 0);
@@ -375,6 +385,7 @@ export class PostFX {
     u.uImpact.value.set(this.impactAmount, this.impactInverted ? 1 : 0);
     u.uSpeed.value = this.fancy ? this.speed : this.speed * 0.6;
     u.uSun.value.set(this.sunU, this.sunV, this.rays ? this.sunK : 0);
+    this.shock.tick(dt, this.camera);
     this.composer.render(dt);
   }
 
