@@ -11,6 +11,26 @@
 
 import * as THREE from 'three';
 
+/** The two light steps: the cosine range each rises over, and the level of the first (half light). */
+const BAND = { low: [0, 0.07], high: [0.4, 0.48], half: 0.58 };
+const step = (a: number, b: number, x: number) => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+/** Light on a surface from the cosine of its angle to the sun: shade, half light, full light. */
+export function toonBand(cos: number) {
+  return step(BAND.low[0], BAND.low[1], cos) * BAND.half + step(BAND.high[0], BAND.high[1], cos) * (1 - BAND.half);
+}
+/**
+ * The ground takes the second step slowly (material define TOON_GROUND). With the sun low,
+ * flat land sits close to that step: a hard edge there would drop every gentle slope that
+ * leans away from the sun into half light. Rolling land shades off smoothly instead.
+ */
+const GROUND_HIGH = [0.18, 0.5];
+export function groundBand(cos: number) {
+  return step(BAND.low[0], BAND.low[1], cos) * BAND.half + step(GROUND_HIGH[0], GROUND_HIGH[1], cos) * (1 - BAND.half);
+}
+
 let patched = false;
 export function patchToon() {
   if (patched) return;
@@ -24,12 +44,17 @@ export function patchToon() {
   C.lights_physical_pars_fragment = C.lights_physical_pars_fragment.replace(
     from,
     `#ifndef NO_TOON
-      // Shade, half light, full light: two soft-edged steps.
-      dotNL = smoothstep( 0.0, 0.07, dotNL ) * 0.58 + smoothstep( 0.4, 0.48, dotNL ) * 0.42;
+      // Shade, half light, full light: two soft-edged steps (the second one wide on the ground).
+      #ifdef TOON_GROUND
+        dotNL = smoothstep( ${BAND.low[0].toFixed(3)}, ${BAND.low[1].toFixed(3)}, dotNL ) * ${BAND.half.toFixed(3)} + smoothstep( ${GROUND_HIGH[0].toFixed(3)}, ${GROUND_HIGH[1].toFixed(3)}, dotNL ) * ${(1 - BAND.half).toFixed(3)};
+      #else
+        dotNL = smoothstep( ${BAND.low[0].toFixed(3)}, ${BAND.low[1].toFixed(3)}, dotNL ) * ${BAND.half.toFixed(3)} + smoothstep( ${BAND.high[0].toFixed(3)}, ${BAND.high[1].toFixed(3)}, dotNL ) * ${(1 - BAND.half).toFixed(3)};
+      #endif
     #endif
     ${from}`,
   );
 }
+
 
 export const INK = new THREE.Color('#1c1626');
 
