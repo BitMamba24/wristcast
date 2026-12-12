@@ -121,8 +121,11 @@ function giantMaterial(u: GiantUniforms) {
         float mossN = mNoise(vObj * 3.1) * 0.65 + fine * 0.35;
         float moss = smoothstep(0.3, 0.38, vWN.y + (mossN - 0.5) * 1.1) * vLook.x * isStone;
         // Fire eats the moss and the growth from a ragged front, and leaves it charred.
-        float front = uBurn * 1.25 - (mNoise(vObj * 1.9 + 11.0) * 0.7 + mossN * 0.3);
-        float burnt = smoothstep(-0.03, 0.03, front);
+        float front = -1.0, burnt = 0.0;
+        if (uBurn > 0.001) {
+          front = uBurn * 1.25 - (mNoise(vObj * 1.9 + 11.0) * 0.7 + mossN * 0.3);
+          burnt = smoothstep(-0.03, 0.03, front);
+        }
         vec3 mossCol = mix(vec3(0.12, 0.4, 0.11), vec3(0.4, 0.7, 0.17), blot);
         vec3 charCol = vec3(0.075, 0.06, 0.055);
         diffuseColor.rgb = mix(diffuseColor.rgb, mix(mossCol, charCol, burnt), moss);
