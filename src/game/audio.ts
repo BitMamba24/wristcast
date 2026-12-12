@@ -79,7 +79,7 @@ const MAX_VOICES = 64;
  * holds still this long after it calls `pushRelease` (its PUSH_STILL) and then lets the
  * wave leave with a flash: the two must stay equal, so the blow lands on the flash.
  */
-export const PUSH_BEAT = 0.4;
+export const PUSH_BEAT = 0.3;
 const DEAD_LOOP: LoopHandle = { setGain() {}, setRate() {}, setPos() {}, stop() {}, alive: false };
 
 /**
@@ -701,6 +701,7 @@ export class Sfx {
     for (const stop of this.spellTails.values()) stop(0.06);
     this.spellTails.clear();
     this.thinOff = null;
+    this.gathering = false;
     this.gapEnds = 0;
     this.pushLands = 0;
     this.fear = 0;
@@ -1164,6 +1165,8 @@ export class Sfx {
 
   /** Puts out the plain charge hum that is playing, if any (see chargeLoop). */
   private chargeHush: (() => void) | null = null;
+  /** True while Almighty Push gathers: a plain charge hum started in that time is put out as well. */
+  private gathering = false;
 
   /** The charge is full: a small bell, once. */
   chargeFull() {
@@ -1191,6 +1194,8 @@ export class Sfx {
       hum.setGain(0, 0.05);
       shimmer.setGain(0, 0.05);
     };
+    // The game may start this hum before or after the spell starts its gather.
+    if (this.gathering) this.chargeHush();
     return {
       get alive() {
         return hum.alive;
@@ -1760,6 +1765,7 @@ export class Sfx {
    */
   pushGather(): (fade?: number) => void {
     const seconds = 3.2;
+    this.gathering = true;
     this.chargeHush?.();
     this.darken(seconds + 1.5);
     const own = this.score('push_gather', { gain: 0.7, reverb: 0.12, rateVar: 0 });
@@ -1769,6 +1775,7 @@ export class Sfx {
     const wind = this.playStop(this.has('sn_wind') ? 'sn_wind' : 'wind_howl_loop', { gain: 0.6, rate: 1.3, highpass: 380, reverb: 0.3, rateVar: 0.03, offset: Math.random() * 5, shape: [[0, 0.02], [seconds * 0.8, 1], [seconds, 0.5], [seconds + 0.25, 0.001]] });
     const back = this.thin(seconds);
     return (fade = 0.12) => {
+      this.gathering = false;
       own(fade);
       riser(fade);
       swell(fade);
@@ -1785,6 +1792,7 @@ export class Sfx {
     const ctx = this.ctx;
     const custom = !!(this.slot && this.custom.has(this.slot));
     // The gather may not have been let go: the world comes back here in any case.
+    this.gathering = false;
     this.thinOff?.(0.02);
     this.spellTails.get('push_gather')?.(0.03);
     const at = custom ? 0 : PUSH_BEAT;

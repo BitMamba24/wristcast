@@ -50,14 +50,36 @@ const SPELLS = [
   ['sunfall', 0, 9, 34, 'sunfall_grab', 'sunfall_hold', 'sunfall_throw', 'sunfall_impact'],
 ].filter(wanted);
 
+/**
+ * The calls of one Almighty Push whose gather is held for `ms`, as the game and the spell
+ * make them: the game's plain charge hum, the gather, the release with the game's cast
+ * sound, and the wave 0.3 s later (the spell's stillness) from the ground 38 m under the
+ * risen caster. The caster is up there from 2.4 s into the gather until 4.5 s after the
+ * release and then floats down in 3.2 s, and the game feeds that height to the wind.
+ */
+const pushCalls = (ms) => `
+  const amb = sfx.setAmbience.bind(sfx), t0 = performance.now();
+  const ease = (k) => { k = Math.min(1, Math.max(0, k)); return k * k * (3 - 2 * k); };
+  let letGo = Infinity;
+  sfx.setAmbience = (w, s, h, b) => {
+    const now = (performance.now() - t0) / 1000, down = now - letGo - 4.5;
+    amb(w, s, h + 38 * Math.min(ease(now / 2.4), 1 - ease(down / 3.2)), b);
+    if (down > 3.2) delete sfx.setAmbience;
+  };
+  const hum = sfx.chargeLoop(), stop = sfx.pushGather();
+  for (let t = 0; t < ${ms}; t += 50) { hum.setRate(0.75 + 0.9 * Math.min(1, t / 3200), 0.05); await wait(50); }
+  hum.stop(); stop(0.12); mark('release'); letGo = (performance.now() - t0) / 1000;
+  sfx.pushRelease(at); sfx.cast(at);
+  await wait(300); sfx.pushWave({ x: at.x, y: at.y - 38, z: at.z });`;
+
 // Sounds the game does not reach by one cast (or not yet): the engine is driven directly.
 // Name, recording (seconds), the calls (run in the page with `sfx`, `at` = where the player
 // stands, `wait(ms)` and `mark(name)` = a time stamp in the take), expected accents.
 const DIRECT = [
-  // Almighty Push as the spell calls it: gather for the whole rise, let go, release and wave together.
-  ['push', 14, `const stop = sfx.pushGather(); await wait(3200); stop(); mark('release'); sfx.pushRelease(at); sfx.pushWave(at);`, 'push_gather', 'push_release', 'push_wave', 'push_tail'],
+  // Almighty Push at full charge (see pushCalls).
+  ['push', 14, `${pushCalls(3200)}`, 'push_gather', 'push_release', 'push_wave', 'push_tail'],
   // The same, cut short: let go after one second.
-  ['push-early', 12, `const stop = sfx.pushGather(); await wait(1000); stop(); mark('release'); sfx.pushRelease(at); sfx.pushWave(at);`, 'push_release', 'push_wave'],
+  ['push-early', 12, `${pushCalls(1000)}`, 'push_release', 'push_wave'],
   ['dash', 2, `sfx.dash(); await wait(900); sfx.dash();`, 'move_dash'],
   ['airjump', 2, `sfx.jump(); await wait(350); sfx.airJump(); await wait(700); sfx.airJump();`, 'move_hop'],
   ['steps', 9, `for (const s of ['grass', 'path', 'wood', 'stone', 'water']) for (let i = 0; i < 4; i++) { sfx.step(s === 'water', s); await wait(400); }`],

@@ -495,7 +495,7 @@ describe('the sound engine', () => {
       expect(typeof sfx[method], method).toBe('function');
     }
     // The spell's stillness before its flash (PUSH_STILL in spells/pushWave.ts).
-    expect(PUSH_BEAT).toBeCloseTo(0.4);
+    expect(PUSH_BEAT).toBeCloseTo(0.3);
   });
 
   it('is silent and throws nothing where there is no Web Audio', () => {
@@ -674,6 +674,13 @@ describe('the sound engine', () => {
     expect(bells()).toBe(none);
     stop();
     charge.stop(0.1);
+    // The other order (gather first, hum after) is hushed the same way.
+    const stopAgain = sfx.pushGather();
+    const late = sfx.chargeLoop();
+    late.setRate(0.75 + 0.9, 0.05);
+    expect(bells()).toBe(none);
+    stopAgain();
+    late.stop(0.1);
     // The next spell's charge is whole again.
     const next = sfx.chargeLoop();
     next.setRate(0.75 + 0.9, 0.05);
