@@ -53,58 +53,8 @@ export function patchToon() {
     #endif
     ${from}`,
   );
-  softShadows(C);
 }
 
-/**
- * A wide, soft shadow edge that does not shade the surface it lies on. three compares every
- * tap of the soft edge against one depth, so a wall the low sun only grazes ends up in its
- * own shadow (and with banded light such a wall is meant to be clearly lit). Here each tap
- * follows the slope of the surface instead, worked out from how the shadow coordinate
- * changes from pixel to pixel.
- */
-function softShadows(C: Record<string, string>) {
-  const src = C.shadowmap_pars_fragment;
-  const start = src.indexOf('float getShadow( sampler2DShadow shadowMap');
-  const tail = 'return mix( 1.0, shadow, shadowIntensity );';
-  const end = start < 0 ? -1 : src.indexOf(tail, start);
-  if (end < 0 || !src.includes('vogelDiskSample')) {
-    console.warn('toon: the shadow chunk changed; soft shadows use the stock filter');
-    return;
-  }
-  const taps = [0, 1, 2, 3, 4].map((i) => `tapShadow( shadowMap, shadowCoord.xyz, vogelDiskSample( ${i}, 5, phi ) * radius, slope )`).join(' + ');
-  C.shadowmap_pars_fragment =
-    src.slice(0, start) +
-    /* glsl */ `float tapShadow( sampler2DShadow shadowMap, vec3 at, vec2 off, vec2 slope ) {
-			return texture( shadowMap, vec3( at.xy + off, at.z + clamp( dot( off, slope ), -0.004, 0.004 ) ) );
-		}
-
-		float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
-
-			float shadow = 1.0;
-
-			shadowCoord.xyz /= shadowCoord.w;
-			shadowCoord.z += shadowBias;
-
-			// Depth of the surface per step across the shadow map.
-			vec3 sdx = dFdx( shadowCoord.xyz ), sdy = dFdy( shadowCoord.xyz );
-			float det = sdx.x * sdy.y - sdx.y * sdy.x;
-			vec2 slope = abs( det ) > 1e-14 ? vec2( sdy.y * sdx.z - sdx.y * sdy.z, sdx.x * sdy.z - sdy.x * sdx.z ) / det : vec2( 0.0 );
-
-			bool inFrustum = shadowCoord.x >= 0.0 && shadowCoord.x <= 1.0 && shadowCoord.y >= 0.0 && shadowCoord.y <= 1.0;
-			bool frustumTest = inFrustum && shadowCoord.z <= 1.0;
-
-			if ( frustumTest ) {
-
-				float radius = shadowRadius / shadowMapSize.x;
-				float phi = interleavedGradientNoise( gl_FragCoord.xy ) * PI2;
-				shadow = ( ${taps} ) * 0.2;
-
-			}
-
-			` +
-    src.slice(end);
-}
 
 export const INK = new THREE.Color('#1c1626');
 

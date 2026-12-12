@@ -29,6 +29,8 @@ interface Baked extends ShadeCaster {
   /** Half the shadow's length along the sun's bearing. */
   a: number;
   seed: number;
+  /** The world-space box this caster can darken: x0, z0, x1, z1. */
+  box: [number, number, number, number];
 }
 
 export interface Ground {
@@ -55,8 +57,11 @@ export class ShadeMap {
   private az: number;
   /** Metres of shadow per metre of height. */
   private stretch: number;
-  // World-space box waiting to be drawn again (a felled or restored tree).
-  private pend: [number, number, number, number] | null = null;
+  // World-space box waiting to be drawn again (a felled or restored tree); empty while x0 > x1.
+  private px0 = Infinity;
+  private pz0 = Infinity;
+  private px1 = -Infinity;
+  private pz1 = -Infinity;
   private wait = 0;
 
   /** `sun` is the unit vector toward the sun. `band` turns the cosine to the sun into light (the toon steps). */
@@ -109,7 +114,10 @@ export class ShadeMap {
     this.casters = list.map((c, i) => {
       const [cx, cz] = c.h > 0 ? this.landing(c.x, c.z, c.h) : [c.x, c.z];
       // A crown r wide and 2 * tall high throws an ellipse this long.
-      return { ...c, cx, cz, a: Math.hypot(c.r, (c.tall ?? c.r) * this.stretch), seed: hash(c.x, c.z) * 97 + i * 0.37 };
+      const a = Math.hypot(c.r, (c.tall ?? c.r) * this.stretch);
+      const pad = Math.max(a, c.r, c.foot) + 1.5;
+      const box: [number, number, number, number] = [Math.min(c.x, cx) - pad, Math.min(c.z, cz) - pad, Math.max(c.x, cx) + pad, Math.max(c.z, cz) + pad];
+      return { ...c, cx, cz, a, seed: hash(c.x, c.z) * 97 + i * 0.37, box };
     });
     this.redraw(-Infinity, -Infinity, Infinity, Infinity);
   }
@@ -119,24 +127,21 @@ export class ShadeMap {
     const c = this.casters[i];
     if (!c || c.standing === standing) return;
     c.standing = standing;
-    const [x0, z0, x1, z1] = this.reach(c);
-    const p = this.pend;
-    this.pend = p ? [Math.min(p[0], x0), Math.min(p[1], z0), Math.max(p[2], x1), Math.max(p[3], z1)] : [x0, z0, x1, z1];
+    const b = c.box;
+    this.px0 = Math.min(this.px0, b[0]);
+    this.pz0 = Math.min(this.pz0, b[1]);
+    this.px1 = Math.max(this.px1, b[2]);
+    this.pz1 = Math.max(this.pz1, b[3]);
   }
 
   /** Draws pending changes, a few times a second at most (a blast fells many trees at once). */
   update(dt: number) {
     this.wait -= dt;
-    if (!this.pend || this.wait > 0) return;
-    this.redraw(...this.pend);
-    this.pend = null;
+    if (this.px0 > this.px1 || this.wait > 0) return;
+    this.redraw(this.px0, this.pz0, this.px1, this.pz1);
+    this.px0 = this.pz0 = Infinity;
+    this.px1 = this.pz1 = -Infinity;
     this.wait = 0.35;
-  }
-
-  /** The world-space box a caster can darken. */
-  private reach(c: Baked): [number, number, number, number] {
-    const pad = Math.max(c.a, c.r, c.foot) + 1.5;
-    return [Math.min(c.x, c.cx) - pad, Math.min(c.z, c.cz) - pad, Math.max(c.x, c.cx) + pad, Math.max(c.z, c.cz) + pad];
   }
 
   private redraw(x0: number, z0: number, x1: number, z1: number) {
@@ -154,7 +159,7 @@ export class ShadeMap {
     }
     for (const c of this.casters) {
       if (!c.standing) continue;
-      const r = this.reach(c);
+      const r = c.box;
       if (r[2] < x0 || r[0] > x1 || r[3] < z0 || r[1] > z1) continue;
       this.stamp(c, tx0, tz0, tx1, tz1);
     }
@@ -163,17 +168,19 @@ export class ShadeMap {
 
   private stamp(c: Baked, cx0: number, cz0: number, cx1: number, cz1: number) {
     const s = SHADE_SIZE / this.worldSize, half = this.worldSize / 2;
-    const [x0, z0, x1, z1] = this.reach(c);
-    const tx0 = Math.max(cx0, Math.floor((x0 + half) * s)), tx1 = Math.min(cx1, Math.ceil((x1 + half) * s));
-    const tz0 = Math.max(cz0, Math.floor((z0 + half) * s)), tz1 = Math.min(cz1, Math.ceil((z1 + half) * s));
+    const box = c.box;
+    const tx0 = Math.max(cx0, Math.floor((box[0] + half) * s)), tx1 = Math.min(cx1, Math.ceil((box[2] + half) * s));
+    const tz0 = Math.max(cz0, Math.floor((box[1] + half) * s)), tz1 = Math.min(cz1, Math.ceil((box[3] + half) * s));
     const d = this.data;
     const { ax, az } = this;
     // The trunk's shadow: a thin line from the foot to the crown's shadow.
     const tl = Math.hypot(c.cx - c.x, c.cz - c.z);
     const ux = tl > 1e-3 ? (c.cx - c.x) / tl : ax, uz = tl > 1e-3 ? (c.cz - c.z) / tl : az;
+    const texel = 1 / s;
     for (let tz = tz0; tz <= tz1; tz++) {
+      const z = (tz + 0.5) * texel - half;
       for (let tx = tx0; tx <= tx1; tx++) {
-        const [x, z] = this.world(tx, tz);
+        const x = (tx + 0.5) * texel - half;
         const i = (tz * SHADE_SIZE + tx) * 4;
         // A soft, slightly ragged edge: a cheap hash moves the border in and out.
         const rag = (hash(tx + c.seed, tz) - 0.5) * 0.14;

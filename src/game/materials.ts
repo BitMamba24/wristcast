@@ -209,12 +209,13 @@ export function makeSurfaceMaterial(): THREE.MeshStandardMaterial {
           diffuseColor.rgb *= clamp(mix(vec3(1.0), detail, 0.34), 0.0, 1.6);
         }
         if (li != ${LAYER.glass}) {
-          // Weather on the walls: soft lighter and darker blotches, streaks that run down, and
-          // a drift between warm and cool, so no two houses are quite the same colour.
+          // Weather on the walls: soft lighter and darker blotches, small stains, and a drift
+          // between warm and cool from house to house, so no two are quite the same colour.
+          // The blotches ride on the surface (its own uv), so they stay put on a piece that flies off.
+          float blot = surfNoise(vAUv * 1.3 + vLayer * 7.0);
+          float streak = surfNoise(vAUv * 4.7 + 13.0);
+          diffuseColor.rgb *= (0.9 + 0.16 * blot) * (1.0 - 0.12 * smoothstep(0.55, 0.9, streak));
           vec3 gw = ${FRAG_WORLD_GLSL};
-          float blot = surfNoise(vec2(gw.x + gw.z, gw.y) * 0.45);
-          float streak = surfNoise(vec2((gw.x - gw.z) * 2.6, gw.y * 0.35));
-          diffuseColor.rgb *= (0.9 + 0.16 * blot) * (1.0 - 0.13 * smoothstep(0.55, 0.9, streak));
           diffuseColor.rgb *= mix(vec3(1.04, 1.0, 0.94), vec3(0.95, 0.99, 1.05), surfNoise(gw.xz * 0.11 + 5.0));
         }`,
       )
@@ -306,7 +307,10 @@ export function patchHeightFog() {
     fogSun *= fogSun * fogSun;
     fogSun *= fogSun;
     // Golden toward the sun: as bright as the fog, but its own colour (blue haze plus warm light would only make grey).
-    vec3 fogGold = dot(fogColor, vec3(0.2126, 0.7152, 0.0722)) * vec3(1.42, 1.16, 0.8);
+    float fogLum = dot(fogColor, vec3(0.2126, 0.7152, 0.0722));
+    vec3 fogGold = fogLum * vec3(1.42, 1.16, 0.8);
+    // No gold once the fog has gone dark: the sun is taken, or spell weather hides it.
+    fogSun *= smoothstep(0.2, 0.55, fogLum);
     vec3 fogAirColor = mix(fogColor * vec3(0.6, 0.8, 1.08), fogGold, fogSun * 0.4);
     gl_FragColor.rgb = mix( gl_FragColor.rgb, fogAirColor, fogAir * mix(0.16, 0.34, fogLow) );
     gl_FragColor.rgb = mix( gl_FragColor.rgb, mix(fogColor, fogGold, fogSun * 0.3), fogFactor );

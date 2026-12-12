@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { makeHills, makeRocks, makeTrees, type Obstacle, type TreeSpot } from './scenery';
+import { makeHills, makeRocks, makeTrees, TREE_KINDS, type Obstacle, type TreeSpot } from './scenery';
 import { sharedUniforms } from './materials';
 import { glowTexture } from './effects';
 import type { QualitySettings } from './quality';
@@ -323,11 +323,12 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
   for (const st of rocks.stones) casters.push({ x: st.x, z: st.z, r: st.r * 0.9, h: st.r > 1.2 ? st.r * 0.45 : 0, tall: st.r * 0.5, foot: st.r * 1.7, standing: true });
   shade.setCasters(casters);
   const shadeTex = new THREE.DataTexture(shade.data, SHADE_SIZE, SHADE_SIZE, THREE.RGBAFormat);
-  shadeTex.magFilter = THREE.LinearFilter;
-  shadeTex.minFilter = THREE.LinearMipmapLinearFilter;
-  shadeTex.generateMipmaps = true;
+  // No mipmaps: the shade is soft already, and the map is uploaded again when trees fall.
+  shadeTex.magFilter = shadeTex.minFilter = THREE.LinearFilter;
   shadeTex.needsUpdate = true;
   shade.dirty = false;
+  const BUSH = TREE_KINDS.indexOf('bush');
+  let bushes = true;
   shadeUniforms.uShadeTex.value = shadeTex;
   shadeUniforms.uShade.value.x = 1 / WORLD_SIZE;
   const hills = makeHills(SUN_DIR);
@@ -397,7 +398,7 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
     },
     restoreTrees: () => {
       trees.restore();
-      for (let i = 0; i < trees.spots.length; i++) shade.setStanding(i, true);
+      for (let i = 0; i < trees.spots.length; i++) shade.setStanding(i, bushes || trees.spots[i].kind !== BUSH);
     },
     update(t: number, dt: number, camera: THREE.Camera, focus: THREE.Vector3) {
       wind.uTime.value = t;
@@ -462,11 +463,16 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
       sun.shadow.normalBias = (4 * shadowHalf) / s.shadowMap;
       placeBox = true;
       pollen.points.visible = s.particles >= 0.8;
+      // Left visible at any count, so its shader is compiled at warm-up on every tier.
       butterflies.mesh.count = Math.round(butterflies.max * THREE.MathUtils.clamp((s.particles - 0.5) * 2, 0, 1));
-      butterflies.mesh.visible = butterflies.mesh.count > 0;
       terrain.lodBias = s.grass >= 1 ? 1 : s.grass > 0.4 ? 0.85 : 0.65;
       trees.lodBias = terrain.lodBias * (0.6 + 0.4 * s.scenery);
       trees.bushes = s.scenery > 0.6;
+      // Bushes that are not drawn throw no shade either.
+      if (bushes !== trees.bushes) {
+        bushes = trees.bushes;
+        for (let i = 0; i < trees.spots.length; i++) if (trees.spots[i].kind === BUSH && trees.spots[i].alive) shade.setStanding(i, bushes);
+      }
     },
     grassCount: () => Math.floor(near.max * grassShare) + Math.floor(far.max * grassShare),
     lodCounts: () => terrain.lodCounts(),
