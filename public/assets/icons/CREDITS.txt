@@ -6,3 +6,6 @@ Generated for this game on 2026-12-12 with Google's Nano Banana 3 image model
 Two generated sheets were cut into single icons and their edges repainted by script, so each
 icon is a full dark square that the HUD clips to a round medallion. No third-party art, logos
 or characters were used as input.
+
+public/og.jpg (the 1200 x 630 link preview picture) was made the same way on the same day:
+one Nano Banana 3 painting from our own description, cropped and saved as JPEG.
