@@ -336,6 +336,8 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
   // ---------------------------------------------------------------- pollen in the light
   const pollen = makePollen();
   scene.add(pollen.points);
+  const butterflies = makeButterflies();
+  scene.add(butterflies.mesh);
 
   // The day starts with the village in the sun: slide the clouds along until the start is clear.
   let cloudStart = 0;
@@ -460,6 +462,8 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
       sun.shadow.normalBias = (4 * shadowHalf) / s.shadowMap;
       placeBox = true;
       pollen.points.visible = s.particles >= 0.8;
+      butterflies.mesh.count = Math.round(butterflies.max * THREE.MathUtils.clamp((s.particles - 0.5) * 2, 0, 1));
+      butterflies.mesh.visible = butterflies.mesh.count > 0;
       terrain.lodBias = s.grass >= 1 ? 1 : s.grass > 0.4 ? 0.85 : 0.65;
       trees.lodBias = terrain.lodBias * (0.6 + 0.4 * s.scenery);
       trees.bushes = s.scenery > 0.6;
@@ -1085,4 +1089,74 @@ function makePollen() {
       (geo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
     },
   };
+}
+
+// ------------------------------------------------------------------ butterflies
+
+/**
+ * A few butterflies over the meadow near the player. One instanced mesh; each one's looping
+ * path, its height over the ground and its wing beat are worked out in the vertex shader from
+ * a seed, so nothing is updated per frame but the shared time and camera uniforms.
+ */
+function makeButterflies() {
+  const MAX = 26;
+  const BOX = 56;
+  // Two wings hinged on the body line: x is the distance from the body, z runs along it.
+  const pos: number[] = [];
+  for (const side of [-1, 1]) {
+    const a = [0, 0, -0.03], b = [0, 0, 0.035], c = [side * 0.12, 0, 0.1], d = [side * 0.12, 0, -0.08];
+    pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  const seeds = new Float32Array(MAX * 4);
+  let seed = 77;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < MAX; i++) seeds.set([rnd() * BOX, rnd() * BOX, rnd() * 6.283, Math.floor(rnd() * 4)], i * 4);
+  geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 4));
+  const material = new THREE.ShaderMaterial({
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uTime: wind.uTime, uCamPos: wind.uCamPos, uHeightTex: wind.uHeightTex, uGridUv: wind.uGridUv, uDaylight: wind.uDaylight, uBox: { value: BOX } },
+    fog: true,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      attribute vec4 aSeed;
+      uniform float uTime, uBox; uniform vec3 uCamPos; uniform sampler2D uHeightTex; uniform vec2 uGridUv;
+      varying vec3 vTone;
+      #include <fog_pars_vertex>
+      void main() {
+        float ph = aSeed.z, t = uTime;
+        // A lazy looping path, and the way it is heading.
+        vec2 path = vec2(sin(t * 0.31 + ph) * 3.2 + sin(t * 0.83 + ph * 2.3) * 1.1, cos(t * 0.27 + ph * 1.7) * 3.2 + cos(t * 0.71 + ph * 3.1) * 1.1);
+        vec2 vel = vec2(cos(t * 0.31 + ph) * 0.99 + cos(t * 0.83 + ph * 2.3) * 0.91, -sin(t * 0.27 + ph * 1.7) * 0.86 - sin(t * 0.71 + ph * 3.1) * 0.78);
+        vec2 home = aSeed.xy + path;
+        // The flock lives in a box that wraps round the camera, like the pollen.
+        vec2 wxz = uCamPos.xz + mod(home - uCamPos.xz + uBox * 0.5, uBox) - uBox * 0.5;
+        float gh = texture2D(uHeightTex, wxz * uGridUv.x + uGridUv.y).r;
+        vec3 at = vec3(wxz.x, gh + 0.75 + 0.45 * sin(t * 1.1 + ph * 5.0) + 0.2 * sin(t * 2.7 + ph), wxz.y);
+        vec2 f = normalize(vel + 1e-4);
+        float flap = sin(t * (15.0 + 5.0 * fract(ph * 7.3)) + ph * 40.0) * 1.0 + 0.3;
+        vec3 wing = vec3(position.x * cos(flap), abs(position.x) * sin(flap), position.z);
+        // None over water, and none popping at the edge of the box.
+        float keep = step(${(WATER_LEVEL + 0.35).toFixed(2)}, gh) * smoothstep(uBox * 0.5, uBox * 0.4, distance(wxz, uCamPos.xz));
+        vec3 world = at + (vec3(-f.y, 0.0, f.x) * wing.x + vec3(0.0, wing.y, 0.0) + vec3(f.x, 0.0, f.y) * wing.z) * keep;
+        vec3 tone = aSeed.w < 0.5 ? vec3(0.95, 0.93, 0.84) : aSeed.w < 1.5 ? vec3(0.96, 0.78, 0.2) : aSeed.w < 2.5 ? vec3(0.36, 0.5, 0.92) : vec3(0.93, 0.46, 0.16);
+        // Dark wing tips.
+        vTone = tone * mix(1.0, 0.25, smoothstep(0.075, 0.12, abs(position.x)));
+        vec4 mvPosition = viewMatrix * vec4(world, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform float uDaylight;
+      varying vec3 vTone;
+      #include <fog_pars_fragment>
+      void main() {
+        gl_FragColor = vec4(vTone * mix(0.12, 0.85, uDaylight), 1.0);
+        #include <fog_fragment>
+      }`,
+  });
+  const mesh = new THREE.InstancedMesh(geo, material, MAX);
+  mesh.frustumCulled = false;
+  mesh.userData.noAO = true;
+  return { mesh, max: MAX };
 }
