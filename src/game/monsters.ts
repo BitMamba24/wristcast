@@ -37,6 +37,8 @@ export interface MonsterDeps {
   trample(at: THREE.Vector3, radius: number, dir: THREE.Vector3): void;
   /** Told of every heavy hit and every kill (for the HUD). */
   onHit?(amount: number, lethal: boolean, at: THREE.Vector3): void;
+  /** Told when the fists land: where, and whether they struck the player (for an impact frame). */
+  onSlam?(at: THREE.Vector3, struck: boolean): void;
 }
 
 /** The golem model is built about 3.5 m tall; the giant is this many times that. */
@@ -129,6 +131,8 @@ export class Monster implements SpellTarget {
   private lookYaw = new Spring(1.1, 0.85);
   private lookPitch = new Spring(1.1, 0.85);
   private armsOut = new Spring(1.6, 0.5);
+  /** Thrown: 0 while it flies with its limbs up, 1 once they have dropped to the ground (they bounce). */
+  private flop = new Spring(2.4, 0.38);
   /** Which way the last heavy hit pushed it, in its own frame (x to its side, z ahead). */
   private pushX = 0;
   private pushZ = -1;
@@ -666,6 +670,8 @@ export class Monster implements SpellTarget {
         this.thrown = 2;
         this.throwT = 0;
         this.crash(8 + Math.hypot(this.impulse.x, this.impulse.z));
+        // The whole body bounces once where it lands.
+        this.drop.v += 3.2;
       }
     } else if (this.thrown === 2) {
       this.fall = 1;
@@ -687,8 +693,10 @@ export class Monster implements SpellTarget {
       if (this.throwT >= this.plan.getUp) {
         this.thrown = 0;
         this.fall = 0;
-        // Back on its feet: one heavy step to find them.
+        // Back on its feet: one heavy step to find them, and the weight carries the head and chest on forward.
         this.footfall(this.staggerLeg ? 'footR' : 'footL', dist, 1.2);
+        this.nod.v += 1.1;
+        this.leanX.v += 0.7;
         d.sfx.monsterGrowl?.(this.kind, this.pos);
       }
     }
@@ -824,6 +832,15 @@ export class Monster implements SpellTarget {
     }
     // Lifted off the ground by a spell: the legs hang, the arms spread.
     const lifted = ramp(0.6, 2.6, this.air) * up;
+    // Thrown: the limbs fly up and thrash in the air, drop when it lands, and the arms push it up again.
+    if (this.thrown === 0) this.flop.snap(0);
+    const down = this.thrown ? this.flop.step(this.thrown >= 2 ? 1 : 0, dt) : 0;
+    const flying = fall * (1 - Math.min(1, down));
+    const lying = fall * down;
+    const prop = this.thrown === 3 ? ramp(0, 0.22, this.throwT / this.plan.getUp) : 0;
+    // Where an arm must point for its fist to rest on the ground under the shoulder, as the body comes up.
+    const tip = fall * 1.5;
+    const propAx = (tip - Math.acos(Math.min(1, (HIP_Y - 0.34 * fall * fall + 1.3 * Math.cos(tip)) / 2))) * -this.pushZ;
 
     // ---- legs
     this.walk += ((speed > 0.2 ? 1 : 0) - this.walk) * Math.min(1, dt * 4);
@@ -862,8 +879,9 @@ export class Monster implements SpellTarget {
     const hipY = HIP_Y - crouch;
     for (let i = 0; i < 2; i++) {
       const [leg, shin, foot] = legs[i];
-      const f = (i === 0 ? fwd0 : fwd1) + 0.12 * lifted - 0.25 * fall * this.pushZ;
-      const h = (i === 0 ? up0 : up1) + 0.1 * fall;
+      // In the air the legs kick; on the ground one knee stays up, the other leg lies out.
+      const f = (i === 0 ? fwd0 : fwd1) + 0.12 * lifted - 0.25 * fall * this.pushZ + 0.24 * flying * Math.sin(time * 7.5 + i * Math.PI);
+      const h = (i === 0 ? up0 : up1) + 0.1 * fall + 0.16 * flying + (i === this.staggerLeg ? 0.2 : 0.02) * lying;
       legAngles(f, LEG - crouch - h, THIGH, SHIN, _la);
       const kick = lifted * Math.sin(time * 2.1 + i * 2.4) * 0.18;
       p[leg].position.y = hipY;
@@ -899,7 +917,7 @@ export class Monster implements SpellTarget {
     this.lookPitch.step(this.thrown ? 0 : clamp(Math.atan2(headUp, Math.max(4, dist)), -0.15, 0.8), dt);
     const hx = this.headX.step(leanX + nod, dt), hz = this.headZ.step(leanZ, dt);
     p.head.rotation.set(
-      this.lookPitch.x * 0.75 - 0.22 * roar + 0.3 * high + 0.1 * strike + (hx - leanX - nod) * 1.6 + 0.3 * fall * this.pushZ,
+      this.lookPitch.x * 0.75 - 0.22 * roar + 0.3 * high + 0.1 * strike + (hx - leanX - nod) * 1.6 + 0.3 * flying * this.pushZ - 0.3 * lying * (1 - prop),
       this.lookYaw.x * 0.72,
       (hz - leanZ) * 1.6 + shake * 0.02,
     );
@@ -914,11 +932,13 @@ export class Monster implements SpellTarget {
       const swingArm = -sd * 0.3 * sw * walk + Math.sin(time * 0.9 + i) * 0.03;
       // Walking swing, then the wind-up carries them overhead and the strike brings them down in front.
       let ax = swingArm * (1 - raise) * (1 - press) + 0.25 * coil - 2.85 * high - 1.22 * strike;
-      ax += shake * 0.04 - leanX * 0.8 - 1.5 * haul - 0.5 * rise * (1 - haul) - 0.9 * lifted - 1.0 * fall * (this.thrown === 3 ? -0.6 : 1) - stag * this.pushZ * -0.5;
-      let az = sd * (0.1 + 0.26 * high + 0.02 * breathe + Math.abs(armsOut) * 0.5 + 0.45 * stag + 0.5 * lifted + 0.6 * fall + 0.12 * strike + 0.2 * haul);
+      ax += shake * 0.04 - leanX * 0.8 - 1.5 * haul - 0.5 * rise * (1 - haul) - 0.9 * lifted - stag * this.pushZ * -0.5;
+      // Thrown: up and thrashing in the air, flat on the ground beside it, then planted behind it to push.
+      ax += flying * (-1.05 + 0.4 * Math.sin(time * 8.5 + i * 2.6)) + lying * 0.1 * (1 - prop) * -this.pushZ + prop * propAx;
+      let az = sd * (0.1 + 0.26 * high + 0.02 * breathe + Math.abs(armsOut) * 0.5 + 0.45 * stag + 0.5 * lifted + 0.6 * flying + lying * (0.95 - 0.6 * prop) + 0.12 * strike + 0.2 * haul);
       az += leanZ * 0.5;
       arm.rotation.set(ax, 0, az);
-      let ex = -0.22 - 0.2 * Math.max(0, sd * sw) * walk - 0.55 * high + 0.1 * strike - 0.5 * haul - 0.4 * stag - 0.5 * lifted - 0.6 * fall;
+      let ex = -0.22 - 0.2 * Math.max(0, sd * sw) * walk - 0.55 * high + 0.1 * strike - 0.5 * haul - 0.4 * stag - 0.5 * lifted - 0.6 * flying - lying * (0.3 - 0.25 * prop);
       ex += shake * 0.03;
       forearm.rotation.x = Math.min(0, ex);
     }
@@ -927,9 +947,11 @@ export class Monster implements SpellTarget {
     const tilt = this.rig.tilt;
     if (fall > 0) {
       _axis.set(this.pushZ, 0, -this.pushX);
-      tilt.quaternion.setFromAxisAngle(_axis, fall * 1.5);
+      // (The bounce of the landing is the same spring that dips the hips at a footfall.)
+      const bounce = this.thrown >= 2 ? Math.max(0, dip) * fall : 0;
+      tilt.quaternion.setFromAxisAngle(_axis, fall * 1.5 - bounce * 0.5);
       const arc = this.thrown === 1 ? Math.sin(Math.PI * Math.min(1, this.throwT / FALL_TIME)) * this.plan.arc : 0;
-      tilt.position.set(0, HIP_Y - (0.34 - 0.45 * Math.abs(this.pushX)) * fall * fall + arc / GIANT_SCALE, 0);
+      tilt.position.set(0, HIP_Y - (0.34 - 0.45 * Math.abs(this.pushX)) * fall * fall + arc / GIANT_SCALE + bounce, 0);
     } else {
       tilt.quaternion.identity();
       tilt.position.set(0, HIP_Y - sink, 0);
@@ -1119,10 +1141,12 @@ export class Monsters {
       _v3.set((Math.random() - 0.5) * 14, 6 + Math.random() * 8, (Math.random() - 0.5) * 14);
       d.debris.spawn(_v2, _v3, 0.3 + Math.random() * 0.4, '#6f6a5e', 6);
     }
-    if (pl.pos.distanceTo(at) < SLAM_RADIUS && pl.pos.y - at.y < 5) {
+    const struck = pl.pos.distanceTo(at) < SLAM_RADIUS && pl.pos.y - at.y < 5;
+    if (struck) {
       pl.hurt(st.damage, m.pos);
       pl.knock(_v.set(((pl.pos.x - m.feet.x) / (dist || 1)) * 14, 7, ((pl.pos.z - m.feet.z) / (dist || 1)) * 14));
     }
+    d.onSlam?.(at, struck);
   }
 
   /** Removes the giant; the next one rises after a short pause (R key). */
