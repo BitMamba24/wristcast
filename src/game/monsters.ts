@@ -9,7 +9,7 @@
 
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { AI_CONFIG, THROWN_AT, newBrain, think, type AIState, type Brain, type MonsterKind } from './monsterAI';
+import { AI_CONFIG, THROWN_AT, newBrain, think, thrownBy, type AIState, type Brain, type MonsterKind } from './monsterAI';
 import { Shockwave } from './effects';
 import { Spring } from './anim';
 import { BURIED, HIP_Y, SHIN, THIGH, keepRig, takeRig, type BoneName, type RubbleAnchor, type Rig, type ShedPiece } from './giantBody';
@@ -235,7 +235,7 @@ export class Monster implements SpellTarget {
       else u.uHitDir.value.copy(_away).negate();
       this.deps.sfx.monsterHit?.(this.kind, this.pos);
     }
-    if (this.hp > 0 && Math.hypot(this.impulse.x, this.impulse.z) >= THROWN_AT) this.throwOff();
+    if (this.hp > 0 && from && thrownBy(knockback, STATS[this.kind].mass)) this.throwOff(_away.x, _away.z, knockback / STATS[this.kind].mass);
     if (hard || this.hp <= 0) this.deps.onHit?.(amount, this.hp <= 0, this.pos);
     if (this.hp <= 0) this.die(from);
   }
@@ -246,7 +246,8 @@ export class Monster implements SpellTarget {
     this.impulse.x += dv.x / m;
     this.impulse.z += dv.z / m;
     if (dv.y > 0) this.airV += dv.y / m;
-    if (Math.hypot(this.impulse.x, this.impulse.z) >= THROWN_AT) this.throwOff();
+    const shove = Math.hypot(dv.x, dv.z);
+    if (thrownBy(shove, m)) this.throwOff(dv.x / shove, dv.z / shove, shove / m);
   }
 
   /** Rocks the body away from a hit: `away` is the world direction it is pushed, `k` 0..1 how hard. */
@@ -264,13 +265,12 @@ export class Monster implements SpellTarget {
     this.staggerLeg = Math.abs(lx) > 0.25 ? (lx > 0 ? 1 : 0) : this.gait - Math.floor(this.gait) < 0.5 ? 1 : 0;
   }
 
-  /** A blast took it off its feet: it goes over the way it was pushed, lies, and gets up. */
-  private throwOff() {
+  /** A blast took it off its feet: it goes over the way it was pushed (world `wx`, `wz`, at `speed` m/s), lies, and gets up. */
+  private throwOff(wx: number, wz: number, speed: number) {
     if (this.thrown === 1) return;
-    const speed = Math.hypot(this.impulse.x, this.impulse.z);
     const c = Math.cos(this.yaw), s = Math.sin(this.yaw);
-    const lx = (this.impulse.x * c - this.impulse.z * s) / speed, lz = (this.impulse.x * s + this.impulse.z * c) / speed;
-    this.plan = throwPlan(speed, THROWN_AT);
+    const lx = wx * c - wz * s, lz = wx * s + wz * c;
+    this.plan = throwPlan(Math.max(speed, Math.hypot(this.impulse.x, this.impulse.z)), THROWN_AT);
     // Already down: it is rolled on from where it lies.
     this.throwT = this.thrown ? FALL_TIME * 0.7 : 0;
     if (!this.thrown) {

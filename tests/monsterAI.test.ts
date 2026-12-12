@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AI_CONFIG, GIANT_SPEED, THROWN_AT, newBrain, think, type Brain, type Percept } from '../src/game/monsterAI';
+import { AI_CONFIG, GIANT_SPEED, THROWN_AT, newBrain, think, thrownBy, type Brain, type Percept } from '../src/game/monsterAI';
 import { footShake, GIANT_SCALE, RESPAWN_DELAY, SPAWN_DISTANCE, spawnPoint } from '../src/game/monsters';
 
 const cfg = AI_CONFIG.golem;
@@ -99,6 +99,16 @@ describe('the giant: a slow, straight chase', () => {
     expect(26 / 12).toBeLessThan(THROWN_AT * 0.6);
     // The e2e meteor (at most 15.4) must only make it flinch.
     expect(15.4 / 12).toBeLessThan(THROWN_AT / 3);
+  });
+
+  it('is thrown by one blow of that size, never by small ones piling up', () => {
+    // Every knock-back and every single push the old spells give a target (meteor 26 and 15.4,
+    // sunfall 21.5, star 18.7, singularity 13.2, vortex 18 and a shove of 9.2, hand blast 12).
+    for (const shove of [26, 15.4, 21.5, 18.7, 13.2, 18, 9.2, 12, 9, 5]) expect(thrownBy(shove, 12)).toBe(false);
+    // Per frame the pulls are tiny (singularity 102 a second, tornado 24, sunlance 46).
+    expect(thrownBy(102 / 30, 12)).toBe(false);
+    expect(thrownBy(THROWN_AT * 12, 12)).toBe(true);
+    expect(thrownBy(200, 12)).toBe(true);
   });
 
   it('dies at zero health and stays dead', () => {
