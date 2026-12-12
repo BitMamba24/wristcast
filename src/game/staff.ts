@@ -22,6 +22,77 @@ const UP = new THREE.Vector3(0, 1, 0);
 const _q = new THREE.Quaternion();
 const _e = new THREE.Euler();
 const _v = new THREE.Vector3();
+const _p = new THREE.Vector3();
+const _d = new THREE.Vector3();
+
+/** Seconds the circle at the staff lasts: it snaps open on the release and is shut before the spell lands. */
+export const SIGIL_LIFE = 0.34;
+
+/** Size (0 to a little over 1) of the cast circle `t` seconds in: snaps open past its size, holds, falls shut. */
+export function sigilOpen(t: number, life = SIGIL_LIFE) {
+  if (!(t >= 0) || t >= life) return 0;
+  const u = t / life;
+  if (u < 0.28) {
+    const k = u / 0.28;
+    return (1 - (1 - k) * (1 - k) * (1 - k)) * (1 + 0.16 * Math.sin(k * Math.PI));
+  }
+  if (u < 0.62) return 1;
+  const k = (u - 0.62) / 0.38;
+  return 1 - k * k;
+}
+
+/** How much of the circle is written (0..1): once round in the first quarter of its life, not faded in. */
+export function sigilSweep(t: number, life = SIGIL_LIFE) {
+  return Math.min(1, Math.max(0, t / (life * 0.26)));
+}
+
+/** The circle that snaps open round the orb on a cast, with the star of the release in its middle. */
+function sigilMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    fog: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: { uSize: { value: 0 }, uSweep: { value: 0 }, uFade: { value: 0 }, uSpin: { value: 0 }, uStar: { value: 0 }, uColor: { value: new THREE.Color() }, uHot: { value: new THREE.Color() } },
+    // Always faces the eye, wherever the staff leans.
+    vertexShader: /* glsl */ `uniform float uSize; varying vec2 vUv;
+      void main() { vUv = uv; vec4 mv = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0); mv.xy += position.xy * uSize; gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: /* glsl */ `
+      uniform float uSweep, uFade, uSpin, uStar; uniform vec3 uColor, uHot; varying vec2 vUv;
+      float hash(float n) { return fract(sin(n * 91.3) * 43758.5453); }
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        float a = atan(p.y, p.x);
+        // Written round from the top, the way a pen would.
+        float around = fract(0.25 - a / 6.2832);
+        float drawn = step(around, uSweep);
+        float rim = smoothstep(0.024, 0.008, abs(r - 0.93)) + smoothstep(0.018, 0.006, abs(r - 0.66));
+        // Glyphs between the two circles: a stroke and a bar per cell, picked by a hash.
+        float k = fract(around + uSpin) * 16.0;
+        float id = floor(k), u = fract(k);
+        float v = (r - 0.66) / 0.27;
+        float h1 = hash(id + 1.0), h2 = hash(id + 9.0);
+        float stroke = step(abs(u - 0.25 - 0.5 * h1), 0.07);
+        float bar = step(abs(v - 0.3 - 0.4 * h2), 0.09) * step(0.2, u) * step(u, 0.8) * step(0.35, h2);
+        float glyph = max(stroke, bar) * step(0.16, v) * step(v, 0.84);
+        // An inner ring of ticks, turning the other way.
+        float ticks = step(fract((around - uSpin * 1.7) * 24.0), 0.5) * smoothstep(0.022, 0.008, abs(r - 0.52));
+        float ring = (rim + glyph * 0.85 + ticks * 0.7) * drawn;
+        // The star of the release: uneven spikes thrown out of the orb for a few frames,
+        // opening from the middle as it dies.
+        float sk = a / 6.2832 * 9.0 + 0.3;
+        float grow = 1.0 - uStar;
+        float len = (0.35 + 0.65 * hash(floor(sk) + 4.0)) * (0.4 + 0.6 * grow);
+        float edge = max(0.1, (1.0 - abs(fract(sk) - 0.5) * 2.0) * len);
+        float star = smoothstep(edge + 0.014, edge - 0.014, r) * smoothstep(grow * 1.1 - 0.4, grow * 1.1 - 0.3, r / edge) * step(0.001, uStar);
+        vec3 col = uColor * ring + mix(uHot, uColor, smoothstep(0.0, 0.7, r / edge)) * star;
+        if (ring + star < 0.004) discard;
+        gl_FragColor = vec4(col, uFade);
+      }`,
+  });
+}
 
 function twistedShaft(length: number, bottom: number) {
   const N = 56, R = 10;
@@ -209,6 +280,23 @@ export class Staff {
   private sunk = new THREE.Vector3();
   private axis = REST_AXIS.clone();
   private follow = 0;
+  // The cast moment: the circle that snaps open, and the pop when the charge is full.
+  private sigil: THREE.Mesh;
+  private sigilMat = sigilMaterial();
+  private sigilAge = 99;
+  private sigilLife = SIGIL_LIFE;
+  private sigilSize = 0.17;
+  private sigilStar = false;
+  /** Frames the circle is drawn unseen at the start, so its shader is built before the first cast. */
+  private primed = 0;
+  private full = 0;
+  private wasFull = false;
+  private moteAcc = 0;
+  private orbPrev = new THREE.Vector3();
+  private orbVel = new THREE.Vector3();
+  private tracked = false;
+  /** Counts for tests: releases that flashed at the staff, and charges that popped when full. */
+  readonly moments = { bursts: 0, pops: 0 };
   visible = true;
 
   constructor() {
@@ -328,6 +416,10 @@ export class Staff {
     this.flare = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true, opacity: 0 }));
     this.flare.position.y = orbY;
     head.add(this.glow, this.flare);
+    this.sigil = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.sigilMat);
+    this.sigil.position.y = orbY;
+    this.sigil.renderOrder = 33;
+    head.add(this.sigil);
     g.add(head);
     g.traverse((o) => {
       o.frustumCulled = false;
@@ -352,6 +444,12 @@ export class Staff {
     this.swipeDir = direction ? { x: direction.x, y: direction.y } : null;
     this.castPower = strength;
     this.recoiled = false;
+  }
+  private startSigil(life: number, size: number, star: boolean) {
+    this.sigilAge = 0;
+    this.sigilLife = life;
+    this.sigilSize = size;
+    this.sigilStar = star;
   }
   /** The flame round the staff while a spell is charged (uAura 0..1). */
   readonly aura = { uAura: { value: 0 }, uColor: { value: new THREE.Color() }, uTime: { value: 0 } };
@@ -388,11 +486,34 @@ export class Staff {
     this.flourish = Math.max(0, this.flourish - dt * 2.4);
     this.castAge += dt;
     const thrust = this.castAge < castDuration() ? castCurve(this.castAge) * Math.min(1.2, this.castPower) : 0;
+    const away = (f.stow ?? 0) > 0.5;
+    const eye = this.group.parent;
     if (!this.recoiled && this.castAge >= castImpactTime()) {
       this.recoiled = true;
-      this.kickV += 9 * this.castPower;
+      this.kickV += 12 * this.castPower;
       this.flare.material.opacity = Math.min(1, this.castPower);
+      // The release shows at the staff: the circle snaps open and sparks leave along the aim.
+      if (!away) {
+        this.moments.bursts++;
+        this.startSigil(SIGIL_LIFE, 0.13 + 0.05 * Math.min(1.2, this.castPower), true);
+        if (eye) {
+          const p = this.orbWorld(_p);
+          _d.set(0, 0, -1).applyQuaternion(eye.getWorldQuaternion(_q)).multiplyScalar(5).add(this.orbVel);
+          fx.sparks.emit({ count: 8 + 9 * this.castPower, pos: p, spread: 0.03, vel: _d, speed: 2.2, color: this.shownC2, color2: this.shownC1, intensity: 3, size: 0.018, life: 0.24, drag: 4 });
+        }
+      }
     }
+    // Full charge: one clear pop, then the rings burn brighter while it is held.
+    const isFull = k >= 0.995;
+    if (isFull && !this.wasFull && !away) {
+      this.moments.pops++;
+      this.startSigil(0.26, 0.12, false);
+      this.flare.material.opacity = 0.85;
+      this.kickV += 3;
+      fx.sparks.emit({ count: 14, pos: this.orbWorld(_p), spread: 0.02, vel: this.orbVel, speed: 1.5, color: this.shownC2, color2: this.shownC1, intensity: 3.2, size: 0.016, life: 0.3, drag: 3 });
+    }
+    this.wasFull = isFull || (this.wasFull && k > 0.6);
+    this.full += ((isFull ? 1 : 0) - this.full) * Math.min(1, dt * 12);
     // Recoil: a damped spring.
     this.kickV += (-this.kickX * 120 - this.kickV * 13) * dt;
     this.kickX += this.kickV * dt;
@@ -468,7 +589,7 @@ export class Staff {
     this.orbShell.rotation.y += dt * (0.6 + k * 3);
     this.orbShell.rotation.x += dt * 0.35;
     this.orbMat.uniforms.uTime.value = f.time;
-    this.orbMat.uniforms.uPower.value = k * 0.55 + this.flourish * 0.4 + this.flare.material.opacity * 0.6;
+    this.orbMat.uniforms.uPower.value = k * 0.55 + this.flourish * 0.4 + this.flare.material.opacity * 0.6 + this.full * 0.25;
     (this.orbShell.material as THREE.MeshPhysicalMaterial).emissive.copy(this.shownC1);
     this.spin += dt * (0.9 + k * 7 + this.flourish * 9);
     const open = 1 + k * 0.32 + this.flourish * 0.3 + Math.max(0, this.kickX) * 2.2;
@@ -476,12 +597,52 @@ export class Staff {
     this.ring2.scale.setScalar(open);
     this.ring1.rotation.set(0.5 + Math.sin(f.time * 0.7) * 0.15, this.spin, 0.25);
     this.ring2.rotation.set(-0.9 + this.flourish * 2, -this.spin * 1.6, 1.1 + Math.cos(f.time * 0.9) * 0.2);
-    this.ringColor.copy(this.shownC1).lerp(this.shownC2, 0.25).multiplyScalar(1.25 + k * 0.9);
+    this.ringColor.copy(this.shownC1).lerp(this.shownC2, 0.25).multiplyScalar(1.25 + k * 0.9 + this.full * (0.5 + 0.25 * Math.sin(f.time * 17)));
     this.glow.material.color.copy(this.shownC1).multiplyScalar(0.3 + k * 0.4);
     this.glow.scale.setScalar(0.15 + k * 0.16 + Math.sin(f.time * 4.3) * 0.006);
     this.flare.material.color.copy(this.shownC2).multiplyScalar(1.4);
     this.flare.material.opacity = Math.max(0, this.flare.material.opacity - dt * 5);
-    this.flare.scale.setScalar(0.2 + (1 - this.flare.material.opacity) * 0.35);
+    this.flare.scale.setScalar(0.24 + (1 - this.flare.material.opacity) * 0.5);
+
+    // The cast circle. It is drawn unseen for the first frames so its shader is ready.
+    this.sigilAge += dt;
+    const su = this.sigilMat.uniforms;
+    const snap = sigilOpen(this.sigilAge, this.sigilLife);
+    this.sigil.visible = snap > 0 || this.primed < 3;
+    if (this.primed < 3) this.primed++;
+    su.uSize.value = this.sigilSize * snap * scale;
+    su.uSweep.value = sigilSweep(this.sigilAge, this.sigilLife);
+    su.uFade.value = snap > 0 ? Math.min(1, snap * 1.4) : 0;
+    su.uSpin.value = this.sigilAge * 1.6;
+    su.uStar.value = this.sigilStar ? Math.max(0, 1 - this.sigilAge / 0.11) : 0;
+    (su.uColor.value as THREE.Color).copy(this.shownC1).lerp(this.shownC2, 0.3).multiplyScalar(1.5);
+    (su.uHot.value as THREE.Color).copy(this.shownC2).lerp(this.shownC1, 0.25).multiplyScalar(1.7);
+
+    // Where the orb is going, so motes thrown at it arrive while the caster walks or turns.
+    const at = this.orbWorld(_p);
+    if (this.tracked && dt > 1e-4) {
+      _d.copy(at).sub(this.orbPrev).divideScalar(dt);
+      if (_d.lengthSq() > 400) _d.setLength(20);
+      this.orbVel.lerp(_d, Math.min(1, dt * 14));
+    }
+    this.orbPrev.copy(at);
+    this.tracked = true;
+    // Charging draws motes in from the air in front of the caster, faster toward full.
+    if (k > 0.04 && !away && eye) {
+      this.moteAcc += dt * (12 + k * 44);
+      const n = Math.min(4, Math.floor(this.moteAcc));
+      this.moteAcc -= n;
+      if (n > 0) eye.getWorldQuaternion(_q);
+      for (let i = 0; i < n; i++) {
+        // From ahead and the sides, never from behind the eye.
+        _d.set(Math.random() - 0.5, Math.random() - 0.5, -0.05 - Math.random() * 0.6).normalize().applyQuaternion(_q);
+        const reach = (0.26 + Math.random() * 0.3 + k * 0.12) * scale;
+        const life = 0.24 + Math.random() * 0.14;
+        _v.copy(at).addScaledVector(_d, reach);
+        _d.multiplyScalar(-reach / life).add(this.orbVel);
+        fx.sparks.emit({ count: 1, pos: _v, spread: 0, vel: _d, speed: 0, drag: 0, color: this.shownC2, color2: this.shownC1, intensity: 2.6, size: (0.011 + k * 0.009) * scale, life });
+      }
+    } else this.moteAcc = 0;
 
     // Particles from the orb, more of them while charging.
     this.emitAcc += dt * (9 + k * 55);
