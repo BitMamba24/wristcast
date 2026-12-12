@@ -29,6 +29,24 @@ export interface AIConfig {
 /** The player walks at 5.2 m/s: the giant comes at well under a third of that. */
 export const GIANT_SPEED = 1.5;
 
+/**
+ * Knock-back speed (m/s) that takes the giant off its feet: it is thrown, lands on its back
+ * and has to get up. Far above what a meteor or a star gives it (about 1.3 to 2.2 m/s: those
+ * only make it flinch); a blast has to mean it. With the giant's mass of 12 this is a
+ * `damage(..., knockback)` of 54 or more, or a `push` of the same size along the ground.
+ */
+export const THROWN_AT = 4.5;
+
+/**
+ * Whether one blow or one shove of this size (a knock-back, or the ground length of a `push`)
+ * throws a body of this mass. Judged one call at a time, never on what has piled up: the old
+ * spells' pulls and knock-backs can stack (a meteor into a singularity), and stacked they
+ * must still only rock it, as they always did.
+ */
+export function thrownBy(shove: number, mass: number) {
+  return shove / mass >= THROWN_AT;
+}
+
 export const AI_CONFIG: Record<MonsterKind, AIConfig> = {
   // It knows where the player is from anywhere in the valley and never gives up.
   golem: { notice: 1e6, leash: 1e9, attackRange: 9, keepAway: 0, windup: 1.3, recover: 2.6, stagger: 0.8, speed: GIANT_SPEED, wanderSpeed: 0.6, ranged: false },
@@ -57,6 +75,8 @@ export interface Percept {
   hp: number;
   /** A hit landed since the last update (triggers a stagger). */
   hit: boolean;
+  /** The body is still off its feet (thrown, lying, getting up): the stagger lasts until it is not. */
+  held?: boolean;
   /** Uniform random 0..1, passed in so tests are deterministic. */
   rnd: number;
 }
@@ -93,14 +113,15 @@ export function think(b: Brain, p: Percept, cfg: AIConfig, dt: number): Intent {
   }
   b.t += dt;
 
-  if (p.hit && cfg.stagger > 0 && b.state !== 'stagger') {
+  // A heavy hit interrupts it; so does being thrown, for as long as it is down.
+  if ((p.hit || p.held) && cfg.stagger > 0 && b.state !== 'stagger') {
     b.resume = 'chase';
     b.alerted = true;
     go(b, 'stagger');
     return none;
   }
   if (b.state === 'stagger') {
-    if (b.t >= cfg.stagger) go(b, 'chase');
+    if (b.t >= cfg.stagger && !p.held) go(b, 'chase');
     return none;
   }
   // A hit always wakes a monster, even from far away.
