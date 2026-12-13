@@ -299,6 +299,30 @@ await page.keyboard.press('KeyG');
   await w('clearMonsters');
   await page.keyboard.press('KeyR');
   await page.keyboard.press('Digit1');
+  // Ways out of the view from outside: another spell picked in the air, R, and a fall.
+  await w('god', false);
+  const exits = [];
+  for (const how of ['spell', 'reset', 'death']) {
+    await w('teleport', 0, 28, 0);
+    await w('setHp', 100);
+    await page.keyboard.press('KeyG');
+    await page.mouse.down();
+    await sleep(2800);
+    const up = (await state()).caster;
+    if (how === 'spell') await page.keyboard.press('Digit1');
+    else if (how === 'reset') await page.keyboard.press('KeyR');
+    else await page.evaluate(() => window.__wristcast.game.player.hurt(1000));
+    await sleep(1200);
+    const after = await state();
+    await page.mouse.up();
+    exits.push({ how, up: up.shown && up.k > 0.8, back: !after.caster.shown && after.caster.k < 0.05 && !after.caster.reticleHidden && (how === 'death' || after.hands.staff || after.hands.shown > 0), aim: Math.abs(after.aim.pointNdc[0] - after.aim.x) < 0.05 && Math.abs(after.aim.pointNdc[1] - after.aim.y) < 0.05, k: after.caster.k });
+    await sleep(how === 'death' ? 4000 : 300);
+    await page.keyboard.press('KeyR');
+    await page.keyboard.press('Digit1');
+  }
+  await w('god', true);
+  check(exits.every((e) => e.up && e.back) && exits.find((e) => e.how === 'spell').aim && (await state()).errors.length === 0,
+    `picking another spell in the air, R, or falling brings the eyes back (${exits.map((e) => `${e.how}: ${e.up ? 'out' : 'not out'} then ${e.back ? 'back' : 'still out ' + e.k}`).join(', ')}; the aim lands under the reticle after a switch: ${exits[0].aim})`);
 }
 
 // A hand stroke ends over grass, but crosses the cottage. Its cap must come from the

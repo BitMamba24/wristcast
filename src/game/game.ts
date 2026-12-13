@@ -636,6 +636,8 @@ export class Game implements SpellContext {
     this.player.kills = 0;
     this.player.deaths = 0;
     this.player.respawn();
+    this.castK = 0;
+    this.caster.visible = false;
     for (const k of STAT_KEYS) this.stats[k] = 0;
   }
 
@@ -1576,15 +1578,13 @@ export class Game implements SpellContext {
     // On the ground again (or dead, or another spell): back to the eyes quickly, not over a second.
     this.castK += (want - this.castK) * Math.min(1, dt * (want > 0 ? CAST_VIEW.ease : pl.hovering ? CAST_VIEW.ease * 1.5 : 10));
     if (this.castK < 0.002) this.castK = 0;
-    if (this.castK <= 0) {
-      this.caster.visible = false;
-      return;
-    }
     const at = this.boomTmp.set(pl.pos.x, pl.pos.y + CAST_VIEW.chest, pl.pos.z);
-    const ground = this.groundHeight(this.camera.position.x, this.camera.position.z);
-    boomCamera(this.camera.position, at, this.camera.rotation.x, this.camera.rotation.y, this.castK, ground);
+    if (this.castK > 0) {
+      const ground = this.groundHeight(this.camera.position.x, this.camera.position.z);
+      boomCamera(this.camera.position, at, this.camera.rotation.x, this.camera.rotation.y, this.castK, ground);
+    }
     // Drawn only once the camera is well clear of it: never a close-up of the back of the head.
-    this.caster.visible = this.camera.position.distanceTo(at) > CAST_VIEW.showFrom;
+    this.caster.visible = this.castK > 0 && this.camera.position.distanceTo(at) > CAST_VIEW.showFrom;
     this.caster.shadows = this.qualitySettings.shadowMap > 0;
     this.caster.update(dt, { pos: pl.pos, yaw: pl.view.yaw, raise: this.castRaise, burst: this.castBursts, time: this.time });
   }

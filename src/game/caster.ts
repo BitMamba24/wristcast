@@ -19,7 +19,8 @@ const CLOTH = '#15131b';
 const RED = '#c42a2f';
 const EDGE = '#f1ece2';
 const SKIN = '#e9c7a6';
-const HAIR = '#2b2333';
+/** Slate hair: from above the head has to read against the dark collar, and not burn white under the charge light. */
+const HAIR = '#757083';
 /** Shoulder joints (x is the side), and the sleeve length. */
 const SHOULDER = new THREE.Vector3(0.28, 1.42, 0);
 const SLEEVE = 0.66;
@@ -168,7 +169,7 @@ export class Caster {
     addOutline(collar, this.ink);
     this.group.add(collar, collarIn);
 
-    // Head and hair: short dark hair swept back in a few blunt spikes.
+    // Head and hair: short slate hair swept back in a few blunt spikes.
     const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.115, 18, 14), skin);
     headMesh.scale.set(1, 1.12, 1.02);
     addOutline(headMesh, this.ink);
@@ -267,14 +268,15 @@ export class Caster {
     return this.group.localToWorld(out.set(0, 1.2, 0));
   }
 
+  /** Call every frame, shown or not: a release while hidden must not kick the cloak on the next rise. */
   update(dt: number, p: CasterPose) {
+    // A burst is a pulse: it kicks to 1 when the push leaves and falls away over about a second.
+    if (p.burst > this.lastBurst + 0.5) this.burstK = this.group.visible ? 1 : 0;
+    this.lastBurst = p.burst;
+    this.burstK = Math.max(0, this.burstK - dt * 0.9);
     if (!this.group.visible) return;
     this.group.position.copy(p.pos);
     this.group.rotation.y = p.yaw;
-    // A burst is a pulse: it kicks to 1 when the push leaves and falls away over about a second.
-    if (p.burst > this.lastBurst + 0.5) this.burstK = 1;
-    this.lastBurst = p.burst;
-    this.burstK = Math.max(0, this.burstK - dt * 0.9);
     const b = this.burstK * this.burstK;
     const r = ease(p.raise);
     const t = p.time;
