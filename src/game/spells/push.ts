@@ -19,8 +19,12 @@ import { Scar } from './pushScar';
 import { Wreck, WRECK_MAX } from './pushWreck';
 import type { Aim, Spell, SpellContext, SpellTarget } from './types';
 
-/** How far the view tips down once the caster is up (radians): the valley fills the picture, the horizon stays in it. */
-const VIEW_DOWN = 0.54;
+/**
+ * How far the view tips down once the caster is up (radians). The view is then out behind
+ * the caster (see castView.ts): steep enough that the figure hangs over the village with the
+ * ground all round it, the far edge of the ring at the top of the picture.
+ */
+const VIEW_DOWN = 0.98;
 /** Segments round each ring (the ring on the ground, the front, the wall of dust). */
 const SEG = 192;
 /** Loose rubble and broken trees within this many metres behind the front are carried along by it. */
@@ -260,6 +264,8 @@ export class AlmightyPush implements Spell {
   private ground!: Ground;
   private hold!: (height: number | null) => void;
   private landings = 0;
+  /** Releases so far: the figure seen from outside throws its arms out when this goes up. */
+  private bursts = 0;
 
   private time = 0;
   private cool = 0;
@@ -398,11 +404,20 @@ export class AlmightyPush implements Spell {
     ctx.light(_p.set(at.x - _dir.x * 6, at.y + 16, at.z - _dir.z * 6), '#eef2ff', 620 * k, 320);
   }
 
-  /** A point on the line of sight, `dist` metres out: where the screen effects are centred. */
+  /**
+   * A point on the line of sight, `dist` metres out: where the screen effects are centred.
+   * With the view steeply down the line meets the ground first: the point stops there.
+   */
   private aheadP = new THREE.Vector3();
   private ahead(ctx: SpellContext, dist: number) {
-    ctx.camera.getWorldDirection(this.aheadP);
-    return this.aheadP.multiplyScalar(dist).add(ctx.camera.position);
+    const o = ctx.camera.position;
+    const d = ctx.camera.getWorldDirection(this.aheadP);
+    let t = dist;
+    if (d.y < -0.05) {
+      const g = ctx.groundHeight(o.x + d.x * dist, o.z + d.z * dist);
+      t = Math.min(dist, Math.max(1, (o.y - g - 1) / -d.y));
+    }
+    return d.multiplyScalar(t).add(o);
   }
 
   private endGather(fade: number) {
@@ -497,10 +512,12 @@ export class AlmightyPush implements Spell {
   /** The instant the wave leaves: the flash, the frozen frame, the kick. */
   private burst(ctx: SpellContext) {
     const c = this.center;
+    this.bursts++;
     ctx.sfx.pushWave(c);
-    // White, for an instant, with the ink of the impact frame at its heart; it is gone in a few frames.
+    // White, for an instant, with the ink of the impact frame at its heart (the caster); it is gone in a few frames.
     ctx.post.flashColor(0.92, 0.94, 1.0);
-    ctx.impact(this.ahead(ctx, 34), 2, [0.9, 0.93, 1]);
+    const p = ctx.player.pos;
+    ctx.impact(_p.set(p.x, p.y + 1.2, p.z), 2, [0.9, 0.93, 1]);
     ctx.addShake(1);
     ctx.fovKick(0.8);
     this.dome.position.copy(c);
@@ -771,7 +788,14 @@ export class AlmightyPush implements Spell {
     // Nothing can have been gathered before warm-up built the pieces.
     if (!this.built) return;
     this.lift.update(dt, up, aloft, ctx.player.dead, this.hold);
-    if (this.lift.mine) ctx.viewLift(-VIEW_DOWN * this.lift.lev.share);
+    if (this.lift.mine) {
+      const share = this.lift.lev.share;
+      ctx.viewLift(-VIEW_DOWN * share);
+      // Arms come up with the charge, are wide through the wave and the watching, and fall with the descent.
+      const ph = this.phase;
+      const raise = this.gathering ? 0.25 + 0.75 * this.level : this.age >= 0 && ph !== 'settle' ? 1 : 0.6 * share;
+      ctx.castView?.(share, raise, this.bursts);
+    }
     if (this.gathering) this.gather(ctx, dt);
     if (this.age >= 0) this.run(ctx, dt);
     this.wreck.update(dt, this.ground, this.landed);

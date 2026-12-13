@@ -257,14 +257,21 @@ await page.keyboard.press('KeyG');
   await sleep(900);
   const rising = await state();
   await sleep(2600);
+  const peak = await state();
   await page.mouse.up();
   const cast = await until(st => st.pushes === 1, 3000, 50);
+  check(!before.caster.shown && before.caster.k === 0 && peak.caster.shown && peak.caster.k > 0.9 && Math.abs(peak.caster.ndc[0]) < 0.15 && Math.abs(peak.caster.ndc[1]) < 0.15 && !peak.hands.staff && peak.hands.shown === 0 && peak.caster.reticleHidden,
+    `aloft, the view pulls out behind the caster: the cloaked figure is in the middle of the picture (${peak.caster.ndc.join(', ')}), staff, hands and reticle put away`);
+  await shot('06b-push-caster.jpg');
   check(cast.spell === 'push' && rising.player.hovering && rising.player.y > before.player.y + 4 && cast.pushes === 1 && cast.cooldowns.push > 0,
     `G selects Almighty Push; holding lifts the caster (${(rising.player.y - before.player.y).toFixed(1)} m after 0.9 s) and letting go casts it once`);
   const early = await until(st => st.pushBlocks > 0, 4000, 30);
   const done = await until(st => st.pushBlocks > 100 && !st.player.hovering && st.player.grounded, 16000, 100);
   check(early.pushBlocks > 0 && early.pushBlocks < done.pushBlocks * 0.6,
     `the wave breaks the village as it travels, not all at once (${early.pushBlocks} blocks at first, ${done.pushBlocks} in the end)`);
+  await sleep(300);
+  const landed = (await state()).caster;
+  check(!landed.shown && landed.k < 0.01 && !landed.reticleHidden, `a moment after landing the view is first person again (figure ${landed.shown ? 'shown' : 'hidden'}, ${landed.k} out)`);
   check(done.pushBlocks > 100 && done.pushTrees > 0 && done.world.baked < before.world.baked && !done.player.hovering && done.player.grounded && done.player.hp === before.player.hp,
     `it flattens buildings and trees and sets the caster down unhurt (${done.pushBlocks} blocks, ${done.pushTrees} trees, ${done.player.hp} hp)`);
   await page.keyboard.press('KeyR');

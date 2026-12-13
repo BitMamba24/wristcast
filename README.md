@@ -194,6 +194,10 @@ so and the changes last until the page is closed.
   to 120 metres in about two seconds. Buildings come off the ground block by block, trees go
   down pointing away from you, the giant is thrown back, and the grass is scoured to bare
   earth with the wreckage piled at the rim. You float down unhurt. It rests for 28 seconds.
+  While you are up, the camera leaves your eyes and hangs a few metres behind and above you, so
+  you watch yourself: a figure in a black cloak with red clouds, arms thrown wide over the
+  village. The staff, the hands and the reticle go away until you land, or until you pick
+  another spell in the air.
 - **Big hits** stop the world for a few hundredths of a second. A burst of colored ink marks the
   impact while the valley stays visible around it. A charge draws speed lines, a flame round the
   staff or the hands, and dust and stones up off the ground. A release punches the view in.
@@ -237,6 +241,7 @@ Stack: Vite, TypeScript, Three.js, Rapier (physics), MediaPipe Tasks Vision Hand
 | `src/game/handPoses.ts`, `hand3d.ts` | poses of the bare hands for mouse play (pure), the rigged hand models (one per hand) |
 | `src/dev/` | hidden developer mode: override logic (pure, tested), the IndexedDB store, the panel |
 | `src/game/staff.ts`, `runes.ts` | the staff and the procedural rune shaders |
+| `src/game/caster.ts`, `castView.ts` | the cloaked caster seen during Almighty Push (shapes and cloth drawn in code), and the camera behind it (pure) |
 | `src/game/monsterAI.ts`, `monsters.ts`, `giantBody.ts`, `giantMotion.ts`, `giantTell.ts` | the giant: its state machine (pure), one-at-a-time spawning and reactions; its plated body and shader; walk, stagger, throw and get-up curves (pure); the slam warning on the ground |
 | `src/game/debris.ts` | pooled physics rubble |
 | `src/game/audio.ts`, `audioMix.ts` | sample-based sound: layering, HRTF panning, reverb, limiter; the mix numbers (pure) |
