@@ -1256,11 +1256,14 @@ check(s.world.rubble > 10 && s.world.looseAwake <= (s.world.loose + s.world.rubb
 // Nothing may sink into the ground: every piece of every building is above it.
 const sunk = await page.evaluate(() => {
   const g = window.__wristcast.game;
-  let n = 0;
-  for (const p of g.destructibles.pieces.values()) if (p.mesh.position.y < g.groundHeight(p.mesh.position.x, p.mesh.position.z) - 1.2) n++;
-  return n;
+  const out = [];
+  for (const p of g.destructibles.pieces.values()) {
+    const at = p.mesh.position, y = g.groundHeight(at.x, at.z);
+    if (at.y < y - 1.2) out.push(`${g.destructibles.buildings[p.building]?.name} at ${at.x.toFixed(1)}, ${at.y.toFixed(2)}, ${at.z.toFixed(1)} (ground ${y.toFixed(2)}, ${p.volume.toFixed(2)} m3)`);
+  }
+  return out;
 });
-check(sunk === 0, `no piece has sunk into the ground (${sunk})`);
+check(sunk.length === 0, `no piece has sunk into the ground (${sunk.length}${sunk.length ? ': ' + sunk.slice(0, 3).join('; ') : ''})`);
 if (modeBeforeTurning === 'camera') await w('enter', 'camera');
 await w('giants', true);
 await page.keyboard.press('KeyR');

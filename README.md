@@ -140,10 +140,15 @@ so and the changes last until the page is closed.
 
 - **The valley**: 640 m square. A river runs through it into a lake; hills and woods rise
   on both sides, ringed by three ranks of far hills and mountains. Paths link the starting
-  village (half-timbered houses round a tower, a bridge over the river, fences) to a castle
+  village to a castle
   with a keep, a windmill, a lakeside hamlet, stone circles, a camp and ruins. Round oaks,
   pines, pink blossom trees, birches, bushes and mossy boulders; flowers in drifts of blue,
   pink, white and yellow.
+- **The village** sits under a 26 m cliff with four great faces carved into it. Cream plaster
+  houses packed along the lanes, with red, terracotta and moss-green roofs; flat roofs carry
+  water tanks on legs. There are two round houses, a stone tower, a two-storey octagonal
+  council hall against the cliff, and a great wooden gate on the east road. Everything but
+  the cliff and its faces breaks.
 - **The look**: sunlight falls in flat bands, solid things have an ink line round them, the
   sky is a strong blue with drawn cumulus, and nothing is allowed to burn out to white.
 - **Breaking things**: about 1,600 building blocks and 1,650 trees and bushes. Buildings
@@ -246,6 +251,7 @@ Stack: Vite, TypeScript, Three.js, Rapier (physics), MediaPipe Tasks Vision Hand
 | `src/game/debris.ts` | pooled physics rubble |
 | `src/game/audio.ts`, `audioMix.ts` | sample-based sound: layering, HRTF panning, reverb, limiter; the mix numbers (pure) |
 | `src/game/destructibles.ts`, `hull.ts`, `village.ts` | breakable buildings made of convex blocks (an untouched building is one merged mesh); the village, castle, windmill, bridge and fences |
+| `src/game/carvings.ts` | the four faces carved into the cliff behind the village (scenery, merged into three draws); the cliff itself is in `world/heightmap.ts` |
 | `scripts/review.mjs`, `record.mjs` | review screenshots and short recordings of single assets and spells |
 
 To add a spell: write a module that implements `Spell`, add it in `spells/index.ts`, give
