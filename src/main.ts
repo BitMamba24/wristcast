@@ -13,6 +13,7 @@ import { hudBlocksGame, hudReduce, initialHud, loadHelpSeen, saveHelpSeen, type 
 import { SpellBar, replay } from './ui/spellbar';
 import { CombatFeedback } from './ui/combat';
 import { Vitals } from './ui/vitals';
+import { CAST_VIEW } from './game/castView';
 
 declare const __BUILD__: string;
 
@@ -536,6 +537,8 @@ function hudFrame() {
   const w = canvas.clientWidth, h = canvas.clientHeight;
   reticle.style.transform = `translate(${((game.aimNdc.x * w) / 2).toFixed(1)}px, ${((-game.aimNdc.y * h) / 2).toFixed(1)}px)`;
   reticle.classList.toggle('target', !!game.aimTarget);
+  // Seen from outside during Almighty Push, the figure is in the middle of the picture: no reticle on it.
+  reticle.classList.toggle('outside', game.castK >= CAST_VIEW.hideHeld);
   const stroke = game.skyRendSwipe;
   swipeGuide.hidden = !stroke;
   if (stroke) {
@@ -630,6 +633,7 @@ window.__wristcast = {
     arms: [game.hand, game.hand2].map((h) => ({ shown: h.arm.group.visible && h.group.visible, elbow: [round(h.arm.elbow.x, 1000), round(h.arm.elbow.y, 1000), round(h.arm.elbow.z, 1000)], shoulder: [round(h.arm.shoulder.x, 1000), round(h.arm.shoulder.y, 1000), round(h.arm.shoulder.z, 1000)], wrist: [round(h.joints[0].x, 1000), round(h.joints[0].y, 1000), round(h.joints[0].z, 1000)] })),
     hands: { bare: round(game.bare), shown: [game.hand, game.hand2].filter((h) => h.visibleTarget && !h.suppressed).length, staff: game.staff.visible, palms: game.palms.length },
     fov: round(game.camera.fov),
+    caster: (() => { const c = game.caster.chest(new THREE.Vector3()).project(game.camera); return { shown: game.caster.visible, k: round(game.castK), ndc: [round(c.x), round(c.y)], reticleHidden: reticle.classList.contains('outside') }; })(),
     juice: { frozen: game.hitStop.frozen, hitStops: game.hitStop.count, impactFrames: game.impactFrame.count, speedLines: round(game.post.speedAmount, 1000), aura: [round(game.staff.aura.uAura.value, 1000), round(game.hand.aura.uAura.value, 1000)] },
     vfx: { puffs: game.vol.alive, bolts: game.bolts.alive, fires: game.fires.count, mood: round(game.moods.total(), 1000), storm: round(game.storm, 1000), lights: game.fireLights.lights.filter((l) => l.intensity > 0.05).length },
     lod: game.env.lodCounts(),

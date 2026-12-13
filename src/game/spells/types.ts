@@ -100,6 +100,12 @@ export interface SpellContext {
   light(pos: THREE.Vector3, color: THREE.ColorRepresentation, intensity: number, distance: number): void;
   /** Tips the view up (or, negative, down) by `radians` while asked every frame (looks only: the aim stays put). Eases back by itself. */
   viewLift(radians: number): void;
+  /**
+   * Pulls the view out behind the caster, who is then drawn floating in the middle of the
+   * picture (Almighty Push). Ask every frame: `weight` 0..1 how far out, `raise` 0..1 how far
+   * the arms are up, `bursts` a count that goes up by one at each release.
+   */
+  castView?(weight: number, raise: number, bursts: number): void;
   /** How far the view is tipped right now (radians, up positive): it eases toward what viewLift asked for. */
   readonly viewTip: number;
   /** Widens the view for a moment (speed): 1 = a hard kick. Eases back by itself. */

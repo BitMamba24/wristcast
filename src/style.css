@@ -225,6 +225,7 @@ html, body {
 }
 #reticle { position: absolute; left: 50%; top: 50%; width: 0; height: 0; opacity: 0.92; transition: opacity 0.2s; will-change: transform; }
 #reticle.off { opacity: 0; }
+#reticle.outside { opacity: 0; }
 #reticle i, #reticle svg { position: absolute; display: block; }
 #reticle .ring {
   left: -15px; top: -15px; width: 30px; height: 30px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--c, #fff) 72%, #fff);

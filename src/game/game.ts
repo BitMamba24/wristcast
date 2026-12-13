@@ -23,6 +23,8 @@ import { LAYER, loadMaterialTextures, patchHeightFog, sharedUniforms } from './m
 import { AutoQuality, loadQuality, lower, saveQuality, settingsFor, type Quality, type QualitySettings } from './quality';
 import { Hand3D } from './hand3d';
 import { Staff } from './staff';
+import { Caster } from './caster';
+import { boomCamera, CAST_VIEW } from './castView';
 import { Sfx, type LoopHandle } from './audio';
 import { Player, type MoveInput } from './player';
 import { LAND_DUST, LAND_SHAKE, landImpact } from './movement';
@@ -135,6 +137,8 @@ export class Game implements SpellContext {
   /** The other hand: drawn for the two-hand spells. */
   readonly hand2 = new Hand3D();
   readonly staff = new Staff();
+  /** The caster seen from outside, while Almighty Push holds the view behind and above them (see castView.ts). */
+  readonly caster = new Caster();
   env!: Environment;
   readonly fx = {
     sparks: new Particles(3600, true),
@@ -471,8 +475,12 @@ export class Game implements SpellContext {
     this.vol.update(0, 0, this.camera, SUN_DIR, null);
     this.bolts.add(at, at.clone().add(new THREE.Vector3(1, 1, 0)));
     this.bolts.update(0.001, this.camera);
+    this.scene.add(this.caster.group);
+    this.caster.group.position.copy(at);
+    this.caster.visible = true;
     this.renderer.compile(this.scene, this.camera);
     this.post.render(0, 0);
+    this.caster.visible = false;
     for (const o of tmp) this.scene.remove(o);
     for (const b of beasts) b.dispose();
     for (const sp of this.spells) sp.reset(this);
@@ -628,6 +636,8 @@ export class Game implements SpellContext {
     this.player.kills = 0;
     this.player.deaths = 0;
     this.player.respawn();
+    this.castK = 0;
+    this.caster.visible = false;
     for (const k of STAT_KEYS) this.stats[k] = 0;
   }
 
@@ -679,6 +689,7 @@ export class Game implements SpellContext {
     this.lift += (this.liftWant - this.lift) * Math.min(1, dt * 3);
     this.liftWant = 0;
     this.camera.rotation.set(THREE.MathUtils.clamp(pl.view.pitch + this.lift, -1.45, 1.45), pl.view.yaw, this.deadTilt * 0.6 + m.roll);
+    this.placeCaster(dt);
     // Trauma squared, driven by a few fast sines: a shudder with weight, not white noise.
     const s = this.trauma.step(dt) * (this.reducedMotion ? VIEW.reducedShake : 1);
     if (s > 0) {
@@ -814,6 +825,8 @@ export class Game implements SpellContext {
       this.events.onCharge(this.charge);
     }
     this.updateBareHands(dt);
+    // Seen from outside, the first-person hands go away (the figure below shows the arms).
+    if (this.castK >= CAST_VIEW.hideHeld) for (const h of [this.hand, this.hand2]) h.suppressed = true;
     this.hand.charge = this.charging === 'hand' && !bareHands(this.spell) ? this.charge : 0;
     this.hand.casting = 0;
     this.hand.update(dt);
@@ -826,7 +839,7 @@ export class Game implements SpellContext {
       const d = 0.4, th = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
       orbTarget = new THREE.Vector3(this.aimNdc.x * d * th * this.camera.aspect, (this.aimNdc.y - 0.06) * d * th, -d);
     }
-    this.staff.visible = !pl.dead && this.bare < 0.97;
+    this.staff.visible = !pl.dead && this.bare < 0.97 && this.castK < CAST_VIEW.hideHeld;
     // What is held trails the view a little: down as the player rises, up as they fall, a bump on landing.
     // Not while the staff floats at a tracked hand: there its orb has to sit on the reticle.
     const lag = this.handLag.step(dt, this.turnRate, this.tiltRate, pl.grounded || pl.hovering || pl.dead ? 0 : pl.vel.y);
@@ -1540,6 +1553,42 @@ export class Game implements SpellContext {
     if (Math.abs(radians) > Math.abs(this.liftWant)) this.liftWant = radians;
   }
 
+  private castWant = 0;
+  private castRaise = 0;
+  private castBursts = 0;
+  /** 0..1: how far the view has pulled out behind the caster. */
+  castK = 0;
+  castView(weight: number, raise: number, bursts: number) {
+    if (weight <= this.castWant) return;
+    this.castWant = weight;
+    this.castRaise = raise;
+    this.castBursts = bursts;
+  }
+
+  private boomTmp = new THREE.Vector3();
+  /**
+   * Almighty Push: the camera slides back along the line of sight from the caster's chest,
+   * so the figure sits in the middle of the picture with the valley below and round it.
+   * Only for the push itself: another spell chosen in the air, or a fall, brings the eye back.
+   */
+  private placeCaster(dt: number) {
+    const pl = this.player;
+    const want = pl.dead || this.spell !== 'push' || !pl.hovering ? 0 : this.castWant;
+    this.castWant = 0;
+    // On the ground again (or dead, or another spell): back to the eyes quickly, not over a second.
+    this.castK += (want - this.castK) * Math.min(1, dt * (want > 0 ? CAST_VIEW.ease : pl.hovering ? CAST_VIEW.ease * 1.5 : 10));
+    if (this.castK < 0.002) this.castK = 0;
+    const at = this.boomTmp.set(pl.pos.x, pl.pos.y + CAST_VIEW.chest, pl.pos.z);
+    if (this.castK > 0) {
+      const ground = this.groundHeight(this.camera.position.x, this.camera.position.z);
+      boomCamera(this.camera.position, at, this.camera.rotation.x, this.camera.rotation.y, this.castK, ground);
+    }
+    // Drawn only once the camera is well clear of it: never a close-up of the back of the head.
+    this.caster.visible = this.castK > 0 && this.camera.position.distanceTo(at) > CAST_VIEW.showFrom;
+    this.caster.shadows = this.qualitySettings.shadowMap > 0;
+    this.caster.update(dt, { pos: pl.pos, yaw: pl.view.yaw, raise: this.castRaise, burst: this.castBursts, time: this.time });
+  }
+
   fovKick(amount: number) {
     this.fovPunch = Math.min(1, Math.max(this.fovPunch, amount));
   }
@@ -1643,6 +1692,8 @@ export class Game implements SpellContext {
 
   teleport(x: number, z: number, yaw = 0) {
     this.player.teleport(x, z, yaw);
+    this.castK = 0;
+    this.caster.visible = false;
     this.view.reset();
     this.handLag.reset();
     this.placeCamera(0);
