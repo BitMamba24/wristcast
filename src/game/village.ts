@@ -1,5 +1,6 @@
-// Everything built by hands in the valley: the village of half-timbered houses round its
-// tower, a castle with a keep, a windmill, a bridge, fences, ruins, stone circles and a camp.
+// Everything built by hands in the valley: the village under the carved cliff (plaster houses
+// with warm tiled or flat roofs and water tanks up top, round houses, a council hall, a great
+// wooden gate), a castle with a keep, a windmill, a bridge, fences, ruins, stone circles, a camp.
 // All of it is made of convex blocks, so every block can be cut, thrown and knocked down.
 
 import * as THREE from 'three';
@@ -35,7 +36,16 @@ const STYLES: HouseStyle[] = [
   { wall: '#f5ead6', wallInner: '#c2a078', roof: '#7b57c9', roofInner: '#4a3380', trim: '#523726' },
 ];
 
-function house(d: Destructibles, x: number, z: number, rot: number, w: number, depth: number, h: number, style: HouseStyle, name: string) {
+/** The village under the cliff: cream plaster, roofs in warm reds, terracotta and moss. */
+const TOWN: HouseStyle[] = [
+  { wall: '#f4ead3', wallInner: '#c4a47c', roof: '#c9412b', roofInner: '#7a2418', trim: '#6b4a32' },
+  { wall: '#efe2c8', wallInner: '#b99a72', roof: '#d8703a', roofInner: '#87411c', trim: '#5e4130' },
+  { wall: '#f6eedb', wallInner: '#c6a982', roof: '#a8432f', roofInner: '#62241a', trim: '#5a3d2b' },
+  { wall: '#ece0c4', wallInner: '#b4946b', roof: '#5f8a4a', roofInner: '#35532a', trim: '#5a4030' },
+  { wall: '#f2e6cf', wallInner: '#bea07a', roof: '#d9562f', roofInner: '#83301a', trim: '#4f3a2b' },
+];
+
+function house(d: Destructibles, x: number, z: number, rot: number, w: number, depth: number, h: number, style: HouseStyle, name: string, timber = true) {
   const b = d.addBuilding(name);
   const t = 0.35;
   const add = (pts: Pts, color: string, inner: string, layer: number = LAYER.plaster, bevel = 0.045, anchored = false) => d.addStatic(place(pts, x, z, rot), color, inner, b, layer, bevel, anchored);
@@ -104,6 +114,7 @@ function house(d: Destructibles, x: number, z: number, rot: number, w: number, d
 
   // Half-timbering: dark beams on the plaster, hung on the walls (they fall when the wall goes).
   const bt = 0.07, bw = 0.15;
+  if (timber) {
   const beam = (pts: Pts) => add(pts, style.trim, style.roofInner, LAYER.wood, 0.02, true);
   for (const side of [1, -1]) {
     const fz = side * (depth / 2 + bt / 2 + 0.004);
@@ -127,6 +138,7 @@ function house(d: Destructibles, x: number, z: number, rot: number, w: number, d
     for (const bz of zs) beam(boxPoints(bt, h - 0.06, bw, fx, h / 2, bz));
     beam(boxPoints(bt, bw * 0.8, zs[1] - zs[0] - bw - 0.02, fx, rh, 0));
     beam(boxPoints(bt, bw * 0.8, zs[1] - zs[0] - bw - 0.02, fx, h - 0.1, 0));
+  }
   }
 
   // Gable roof along x.
@@ -297,6 +309,166 @@ function camp(d: Destructibles, x: number, z: number, seed: number, name: string
     const a = (i / 6) * Math.PI * 2;
     add(boxPoints(0.5, 0.32, 0.38, 0, 0.16, 0).map((p) => p.applyAxisAngle(new THREE.Vector3(0, 1, 0), -a).add(new THREE.Vector3(Math.cos(a) * 0.95, 0, Math.sin(a) * 0.95))), '#8f887c', '#5f5a52', LAYER.stone, 0.05);
   }
+}
+
+
+/**
+ * A lit window on a building's wall, as three blocks stacked outward (frame, glass, sill).
+ * `at` is the point on the wall's outer face, `out` the angle of the wall's outward normal
+ * (0 faces +z). Every part is mortared on: it falls only when its wall does.
+ */
+function windowOn(add: (pts: Pts, c: string, inner: string, layer: number, bevel: number, anchored: boolean) => void, at: THREE.Vector3, out: number, style: HouseStyle, ww = 0.7, wh = 0.82) {
+  const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), out);
+  const fh = wh + 0.16;
+  const parts: [Pts, string, string, number, number][] = [
+    [boxPoints(ww + 0.16, fh, 0.06, 0, 0, 0.035), style.trim, style.roofInner, LAYER.wood, 0.015],
+    [boxPoints(ww, wh, 0.02, 0, 0, 0.076), '#ffd9a0', '#6b4a2f', LAYER.glass, 0],
+    [boxPoints(ww + 0.3, 0.08, 0.18, 0, -fh / 2 - 0.045, 0.1), style.trim, style.roofInner, LAYER.wood, 0.015],
+  ];
+  for (const [pts, c, inner, layer, bev] of parts) add(pts.map((p) => p.applyQuaternion(q).add(at)), c, inner, layer, bev, true);
+}
+
+/** A round water tank on four short legs, standing on a flat roof at height `y`. */
+function waterTank(add: (pts: Pts, c: string, inner: string, layer: number, bevel: number, anchored: boolean) => void, cx: number, cz: number, y: number, r = 0.72) {
+  const leg = 0.75;
+  for (const [lx, lz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) add(boxPoints(0.13, leg, 0.13, cx + lx * r * 0.62, y + leg / 2, cz + lz * r * 0.62), '#6b5442', '#3e3026', LAYER.wood, 0.01, true);
+  add(boxPoints(r * 1.9, 0.12, r * 1.9, cx, y + leg + 0.06, cz), '#7a604a', '#45362a', LAYER.wood, 0.015, true);
+  const tank = prismPoints(10, r, y + leg + 0.13, y + leg + 1.35).map((p) => p.add(new THREE.Vector3(cx, 0, cz)));
+  add(tank, '#9a8a73', '#5d5244', LAYER.wood, 0.02, true);
+  add(conePoints(10, r + 0.08, y + leg + 1.36, 0.42).map((p) => p.add(new THREE.Vector3(cx, 0, cz))), '#7d3a2a', '#4a2118', LAYER.roof, 0.015, true);
+}
+
+/**
+ * A plain two-storey town house with a flat roof: plaster walls in blocks, a door, a few lit
+ * windows, a coloured eave all round, and a water tank (or a small room) up on the roof.
+ */
+function flatHouse(d: Destructibles, x: number, z: number, rot: number, w: number, depth: number, h: number, style: HouseStyle, name: string, top: 'tank' | 'room' | 'both' = 'tank') {
+  const b = d.addBuilding(name);
+  const t = 0.35;
+  const add = (pts: Pts, c: string, inner: string, layer: number = LAYER.plaster, bevel = 0.045, anchored = false) => d.addStatic(place(pts, x, z, rot), c, inner, b, layer, bevel, anchored);
+  const rows = 2, rh = h / rows, cols = 3, cw = w / cols;
+  for (const side of [1, -1]) {
+    for (let c = 0; c < cols; c++) {
+      for (let r = 0; r < rows; r++) {
+        if (side === 1 && c === 1 && r === 0) continue;
+        if (side === 1 && r === 1) {
+          if (c === 0) add(boxPoints(w - 0.02, rh - 0.02, t, 0, rh * 1.5, depth / 2 - t / 2), style.wall, style.wallInner);
+          continue;
+        }
+        add(boxPoints(cw - 0.02, rh - 0.02, t, -w / 2 + cw * (c + 0.5), rh * (r + 0.5), side * (depth / 2 - t / 2)), style.wall, style.wallInner);
+      }
+    }
+  }
+  const inner = depth - 2 * t;
+  for (const side of [1, -1]) for (let r = 0; r < rows; r++) add(boxPoints(t, rh - 0.02, inner - 0.02, side * (w / 2 - t / 2), rh * (r + 0.5), 0), style.wall, style.wallInner);
+  // Door, step and a little tiled hood over the door.
+  add(boxPoints(cw * 0.78, rh * 0.94, 0.1, 0, rh * 0.47 + 0.02, depth / 2 - t * 0.35), style.trim, style.roofInner, LAYER.wood, 0.02);
+  add(boxPoints(cw * 0.9, 0.18, 0.5, 0, 0.09, depth / 2 + 0.2), '#b8ad9b', '#7a7064', LAYER.stone);
+  add(boxPoints(cw * 1.3, 0.14, 0.7, 0, rh * 0.98, depth / 2 + 0.36), style.roof, style.roofInner, LAYER.roof, 0.03, true);
+  // Windows: front, both storeys either side of the door, and one upstairs on each end.
+  for (const c of [0, 2]) for (const r of [0, 1]) windowOn(add, new THREE.Vector3(-w / 2 + cw * (c + 0.5), rh * (r + 0.55), depth / 2), 0, style);
+  for (const sx of [1, -1]) windowOn(add, new THREE.Vector3(sx * w / 2, rh * 1.55, 0), sx * Math.PI / 2, style);
+  // Flat roof: a slab with a coloured eave band hanging over every side.
+  add(boxPoints(w + 0.5, 0.24, depth + 0.5, 0, h + 0.12, 0), '#d8cdb7', '#9a8f7c', LAYER.stone, 0.03);
+  for (const sz of [1, -1]) add(boxPoints(w + 0.8, 0.3, 0.32, 0, h + 0.1, sz * (depth / 2 + 0.41)), style.roof, style.roofInner, LAYER.roof, 0.03, true);
+  for (const sx of [1, -1]) add(boxPoints(0.32, 0.3, depth + 0.5, sx * (w / 2 + 0.41), h + 0.1, 0), style.roof, style.roofInner, LAYER.roof, 0.03, true);
+  const roofY = h + 0.24;
+  if (top === 'room' || top === 'both') {
+    const rw = w * 0.42, rd = depth * 0.5, rhh = 1.9;
+    add(boxPoints(rw, rhh, rd, -w * 0.22, roofY + rhh / 2, -depth * 0.18), style.wall, style.wallInner);
+    add(boxPoints(rw + 0.5, 0.2, rd + 0.5, -w * 0.22, roofY + rhh + 0.1, -depth * 0.18), style.roof, style.roofInner, LAYER.roof, 0.03);
+  }
+  if (top === 'tank' || top === 'both') waterTank(add, w * 0.26, -depth * 0.12, roofY);
+}
+
+/** A round house: a ring of plaster blocks in two storeys, a flat roof disc with a red rim, a tank on top. */
+function roundHouse(d: Destructibles, x: number, z: number, rot: number, R: number, h: number, style: HouseStyle, name: string) {
+  const b = d.addBuilding(name);
+  const t = 0.4, n = 10, rows = 2, rh = h / rows;
+  const add = (pts: Pts, c: string, inner: string, layer: number = LAYER.plaster, bevel = 0.045, anchored = false) => d.addStatic(place(pts, x, z, rot), c, inner, b, layer, bevel, anchored);
+  // Segment k spans angles k..k+1; segment 0 faces +z on the ground floor and is the doorway.
+  const gap = 0.012;
+  for (let r = 0; r < rows; r++) {
+    for (let k = 0; k < n; k++) {
+      if (r === 0 && k === 0) continue;
+      const a0 = Math.PI / 2 - Math.PI / n + (k / n) * Math.PI * 2 + gap, a1 = a0 + (Math.PI * 2) / n - 2 * gap;
+      const pts: Pts = [];
+      for (const a of [a0, a1]) for (const rr of [R - t, R]) for (const y of [r * rh + 0.01, (r + 1) * rh - 0.01]) pts.push(new THREE.Vector3(Math.cos(a) * rr, y, Math.sin(a) * rr));
+      add(pts, style.wall, style.wallInner);
+    }
+  }
+  add(boxPoints(1.0, rh * 0.94, 0.1, 0, rh * 0.47 + 0.02, R - t * 0.4), style.trim, style.roofInner, LAYER.wood, 0.02);
+  // Windows on the segments either side of the door (both storeys) and on the back, upstairs.
+  for (const k of [2, 8, 5]) {
+    const a = Math.PI / 2 + (k / n) * Math.PI * 2;
+    const ro = R * Math.cos(Math.PI / n) + 0.01;
+    for (const r of k === 5 ? [1] : [0, 1]) windowOn(add, new THREE.Vector3(Math.cos(a) * ro, rh * (r + 0.55), Math.sin(a) * ro), Math.PI / 2 - a, style, 0.6, 0.78);
+  }
+  add(prismPoints(14, R + 0.35, h, h + 0.24, R + 0.35), '#d8cdb7', '#9a8f7c', LAYER.stone, 0.03);
+  add(prismPoints(14, R + 0.6, h - 0.06, h + 0.3, R + 0.5), style.roof, style.roofInner, LAYER.roof, 0.03, true);
+  waterTank(add, 0, -R * 0.2, h + 0.3, 0.8);
+}
+
+/**
+ * The council hall: two broad octagonal storeys, each under its own wide flared roof in
+ * vermilion, a gallery round the upper storey, and a pale lantern drum on top.
+ */
+function councilHall(d: Destructibles, x: number, z: number, rot: number) {
+  const b = d.addBuilding('Council hall');
+  const add = (pts: Pts, c: string, inner: string, layer: number = LAYER.plaster, bevel = 0.05, anchored = false) => d.addStatic(place(pts, x, z, rot), c, inner, b, layer, bevel, anchored);
+  const wall = '#f3e7cf', wallIn = '#bfa27c', red = '#c63b27', redIn = '#6f2015', wood = '#5b3d29';
+  const n = 8;
+  const ring = (R: number, t: number, y0: number, y1: number, skip: (k: number) => boolean) => {
+    for (let k = 0; k < n; k++) {
+      if (skip(k)) continue;
+      const a0 = Math.PI / 2 - Math.PI / n + (k / n) * Math.PI * 2 + 0.01, a1 = a0 + (Math.PI * 2) / n - 0.02;
+      const pts: Pts = [];
+      for (const a of [a0, a1]) for (const rr of [R - t, R]) for (const y of [y0 + 0.01, y1 - 0.01]) pts.push(new THREE.Vector3(Math.cos(a) * rr, y, Math.sin(a) * rr));
+      add(pts, wall, wallIn);
+    }
+  };
+  // Stone plinth, then the ground storey (doorway facing +z) in two courses.
+  add(prismPoints(n, 7.4, 0, 0.6, 7.2, Math.PI / n), '#b9ae9a', '#7b7163', LAYER.stone, 0.05);
+  ring(6.4, 0.5, 0.6, 3.1, (k) => k === 0);
+  ring(6.4, 0.5, 3.1, 5.6, () => false);
+  add(boxPoints(2.2, 2.4, 0.12, 0, 1.8, 6.4 * Math.cos(Math.PI / n) - 0.25), wood, '#3a281b', LAYER.wood, 0.02);
+  // Wide lower roof: a flared skirt over the ground storey.
+  add(prismPoints(n, 8.6, 5.6, 6.9, 5.4, Math.PI / n), red, redIn, LAYER.roof, 0.04);
+  // Upper storey and its gallery rail.
+  ring(4.6, 0.45, 6.9, 10.2, () => false);
+  add(prismPoints(n, 5.6, 6.9, 7.15, 5.6, Math.PI / n), '#d8cdb7', '#9a8f7c', LAYER.wood, 0.03);
+  // Upper roof, then the lantern drum and its cap.
+  add(prismPoints(n, 6.6, 10.2, 11.6, 2.6, Math.PI / n), red, redIn, LAYER.roof, 0.04);
+  add(prismPoints(n, 2.0, 11.6, 13.0, 2.0, Math.PI / n), '#f1e3c2', wallIn, LAYER.plaster, 0.03);
+  add(conePoints(n, 2.6, 13.0, 1.6, Math.PI / n), red, redIn, LAYER.roof, 0.03);
+  // Windows round both storeys.
+  for (let k = 1; k < n; k++) {
+    const a = Math.PI / 2 + (k / n) * Math.PI * 2;
+    const ro = 6.4 * Math.cos(Math.PI / n) + 0.01;
+    windowOn(add, new THREE.Vector3(Math.cos(a) * ro, 3.0, Math.sin(a) * ro), Math.PI / 2 - a, TOWN[0], 1.0, 1.2);
+  }
+  for (let k = 0; k < n; k += 2) {
+    const a = Math.PI / 2 + (k / n) * Math.PI * 2;
+    const ro = 4.6 * Math.cos(Math.PI / n) + 0.01;
+    windowOn(add, new THREE.Vector3(Math.cos(a) * ro, 8.7, Math.sin(a) * ro), Math.PI / 2 - a, TOWN[0], 0.9, 1.0);
+  }
+}
+
+/** The great gate: two tall posts, a double lintel under a tiled cap, and its two doors standing open. */
+function greatGate(d: Destructibles, x: number, z: number, rot: number) {
+  const b = d.addBuilding('Great gate');
+  const add = (pts: Pts, c: string, inner: string, layer: number = LAYER.wood, bevel = 0.04, anchored = false) => d.addStatic(place(pts, x, z, rot), c, inner, b, layer, bevel, anchored);
+  const wood = '#6e4a2f', woodIn = '#3f2a1a', W = 8.4, H = 8.5;
+  for (const sx of [-1, 1]) {
+    add(boxPoints(1.4, 0.8, 1.4, sx * (W / 2 + 0.6), 0.4, 0), '#b4a994', '#776d5f', LAYER.stone);
+    add(boxPoints(1.0, H, 1.0, sx * (W / 2 + 0.6), 0.8 + H / 2, 0), wood, woodIn);
+  }
+  add(boxPoints(W + 3.6, 0.7, 1.2, 0, 0.8 + H + 0.35, 0), wood, woodIn);
+  add(boxPoints(W + 2.2, 0.5, 0.9, 0, 0.8 + H - 1.3, 0), wood, woodIn);
+  // Tiled cap over the lintel, in two slabs.
+  for (const side of [1, -1] as const) add(roofSlabPoints(W + 4.4, 1.25, 0.7, 0.2, side, 0.8 + H + 0.72), '#4b5a4d', '#283028', LAYER.roof, 0.03);
+  // The doors, swung open against the inside of the posts.
+  for (const sx of [-1, 1]) add(boxPoints(0.3, H - 1.8, W / 2 - 0.3, sx * (W / 2 - 0.25), 0.8 + (H - 1.8) / 2, -(W / 4) - 0.3), '#7d5636', woodIn, LAYER.wood, 0.03);
 }
 
 /** A stone well for the hamlet square. */
@@ -533,15 +705,24 @@ function fence(d: Destructibles, name: string, line: [number, number][]) {
 export function buildVillage(d: Destructibles) {
   const y = (name: string) => SITES.find((s) => s.name === name)?.y ?? 0;
   baseY = 0;
-  tower(d, -7, -12);
-  house(d, 5, -6, -0.25, 6, 4.6, 3.2, STYLES[0], 'Cottage');
-  house(d, 15, -15, -0.55, 5.4, 4.4, 3, STYLES[1], 'Blue cottage');
-  house(d, -18, -3, 0.45, 5.8, 4.4, 3.1, STYLES[2], 'Green cottage');
-  house(d, 4, -22, 0.1, 6.4, 5, 3.4, STYLES[3], 'Long house');
-  house(d, 29, -19, -0.9, 5.4, 4.4, 3.1, STYLES[4], 'Weaver house');
-  house(d, -33, -12, 0.9, 5.6, 4.4, 3, STYLES[0], 'Miller house');
-  ruins(d, -20, -20, 0.35, 11);
-  ruins(d, 20, -2, -0.9, 23);
+  // The village under the cliff (see TOWN): plaster houses, flat roofs with water tanks,
+  // round houses, the council hall against the cliff and the great gate on the east road.
+  tower(d, -7, -12, 'Tower', 2.6, 6, '#c9412b');
+  house(d, 5, -6, -0.25, 6, 4.6, 3.2, TOWN[0], 'Cottage', false);
+  house(d, 15, -15, -0.55, 5.4, 4.4, 3, TOWN[1], 'Blue cottage', false);
+  house(d, -18, -3, 0.45, 5.8, 4.4, 3.1, TOWN[3], 'Green cottage', false);
+  house(d, 4, -22, 0.1, 6.4, 5, 3.4, TOWN[2], 'Long house', false);
+  house(d, 29, -19, -0.9, 5.4, 4.4, 3.1, TOWN[4], 'Weaver house', false);
+  house(d, -33, -12, 0.9, 5.6, 4.4, 3, TOWN[1], 'Miller house', false);
+  flatHouse(d, -20, -20, 0.35, 6, 5, 5.2, TOWN[0], 'Tank house', 'tank');
+  flatHouse(d, 20, -2, -0.5, 5.6, 5, 5, TOWN[4], 'Corner house', 'both');
+  flatHouse(d, -10, 3, 0.2, 5, 4.6, 4.8, TOWN[2], 'Lane house', 'tank');
+  flatHouse(d, 12, 4, -0.15, 5.2, 4.6, 5, TOWN[1], 'Bridge house', 'room');
+  flatHouse(d, -14, -33, 0.4, 5.6, 4.8, 5.2, TOWN[3], 'Cliff house', 'tank');
+  roundHouse(d, -27, 6, 0.6, 3, 4.6, TOWN[0], 'Round house');
+  roundHouse(d, 8, -37, -0.3, 2.8, 4.4, TOWN[4], 'Drum house');
+  councilHall(d, -4, -46, 0);
+  greatGate(d, 30, -38.3, Math.atan2(34, -14));
   bridge(d, 0.6, 10.5);
   fence(d, 'Meadow fence', [[6, 19.5], [20, 18.5], [32, 22], [36, 34], [30, 44]]);
   fence(d, 'Path fence', [[-5, 20.5], [-17, 21], [-28, 26], [-33, 38]]);

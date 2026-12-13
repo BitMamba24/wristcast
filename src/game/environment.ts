@@ -16,6 +16,7 @@ import { ShadeMap, SHADE_SIZE, type ShadeCaster } from './world/shadeMap';
 import { cloudAt, SHADE_GLSL, shadeUniforms } from './shade';
 import { groundBand } from './toon';
 import { SUN_DIR } from './sun';
+import { makeCarvings } from './carvings';
 
 export { SUN_DIR };
 
@@ -311,6 +312,8 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
   scene.add(trees.group);
   const rocks = makeRocks(world, obstacles);
   scene.add(rocks.group);
+  // The faces carved into the cliff behind the village.
+  scene.add(makeCarvings((x, z) => world.height(x, z)));
 
   // ---------------------------------------------------------------- baked shade
   // Tree shadows, contact shade and slope light for the whole valley (see world/shadeMap.ts).

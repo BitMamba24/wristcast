@@ -34,7 +34,7 @@ export interface Site {
 
 /** Flat pads. The first one is the starting village, on the valley floor at height 0. */
 export const SITES: Site[] = [
-  { name: 'Meadow village', kind: 'village', x: 0, z: -11, r: 31, y: 0 },
+  { name: 'Meadow village', kind: 'village', x: 0, z: -11, r: 44, y: 0 },
   { name: 'Lakeside hamlet', kind: 'hamlet', x: 150, z: -62, r: 24, y: 0 },
   { name: 'Golem quarry', kind: 'camp', x: -118, z: -92, r: 17, y: 0 },
   { name: 'Shaman camp', kind: 'camp', x: 92, z: -158, r: 15, y: 0 },
@@ -49,7 +49,9 @@ export const SITES: Site[] = [
 
 /** Building footprints (x, z, radius): bare earth, no grass, no trees. */
 export const FOOTPRINTS: [number, number, number][] = [
-  [-7, -12, 4], [5, -6, 4.5], [15, -15, 4.2], [-18, -3, 4.3], [4, -22, 4.8], [-20, -20, 7.5], [20, -2, 7.5], [29, -19, 4.2], [-33, -12, 4.2],
+  [-7, -12, 4], [5, -6, 4.5], [15, -15, 4.2], [-18, -3, 4.3], [4, -22, 4.8], [-20, -20, 5], [20, -2, 5], [29, -19, 4.2], [-33, -12, 4.2],
+  // The town houses, round houses, the council hall and the great gate
+  [-10, 3, 4.4], [12, 4, 4.4], [-14, -33, 4.6], [-27, 6, 4.2], [8, -37, 4], [-4, -46, 9.2], [30, -38.3, 6.5],
   // Castle yard, windmill, meadow stones
   [46, -80, 17], [-54, -30, 4.5], [-46, 54, 7.5],
   // Lakeside hamlet
@@ -123,6 +125,28 @@ export function pathDistance(x: number, z: number) {
   return d;
 }
 
+/**
+ * The cliff behind the village: a wall of rock about 26 m high across the north side, its
+ * face turned to the houses. Big faces are carved into it (see carvings.ts). It is laid over
+ * everything else, but never over another place's flat pad.
+ */
+export const CLIFF = { x0: -50, x1: 14, taper: 12, height: 26, rise: 8 };
+/** Where the foot of the cliff is, at `x` (its face runs from here back `CLIFF.rise` metres). */
+export function cliffToe(x: number) {
+  return -60 + (noise(x * 0.07 + 4.3, 1.7) - 0.5) * 5;
+}
+export function cliffHeight(x: number, z: number) {
+  const along = smooth(CLIFF.x0 - CLIFF.taper, CLIFF.x0, x) * (1 - smooth(CLIFF.x1, CLIFF.x1 + CLIFF.taper, x));
+  if (along <= 0) return 0;
+  const toe = cliffToe(x);
+  if (z > toe) return 0;
+  const across = smooth(toe, toe - CLIFF.rise, z);
+  // A few ledges and cracks in the face, and a top that rolls a little.
+  const top = CLIFF.height + 5 * (fbm(x * 0.03 + 8, z * 0.03 + 2, 3) - 0.5);
+  const ledges = across * (1 - across) * 3 * (noise(x * 0.35, z * 0.35 + 9) - 0.5);
+  return Math.max(0, top * across * along + ledges);
+}
+
 /** Height before pads, river and lake are cut in. */
 function naturalHeight(x: number, z: number) {
   // The valley: flat near the river, the lake and the starting village.
@@ -149,6 +173,13 @@ export function heightAt(x: number, z: number) {
   }
   // Small undulation everywhere except on the pads, which must be exactly flat.
   h += (noise(x * 0.12, z * 0.12) - 0.5) * 0.3 * (1 - pad);
+  // The cliff stands over the land, but stays off every flat pad except the village's own back edge.
+  const cliff = cliffHeight(x, z);
+  if (cliff > 0) {
+    let keep = 1;
+    for (const s of SITES) if (s.kind !== 'village') keep = Math.min(keep, smooth(s.r, s.r + 10, Math.hypot(x - s.x, z - s.z)));
+    h = Math.max(h, h * (1 - keep) + cliff * keep);
+  }
   const rd = riverDistance(x, z);
   h -= (1 - smooth(RIVER_HALF - 0.6, RIVER_HALF + 2.2, rd)) * 0.78;
   const ld = lakeDistance(x, z);
@@ -201,10 +232,12 @@ export function buildWorld(): World {
       const f = smooth(0.5, 0.64, fbm(x * 0.011 + 40, z * 0.011 + 7, 3)) * smooth(26, 60, Math.min(rd, ld)) * (1 - smooth(0, 1, pad * 2)) * (1 - p) * smooth(20, 60, Math.hypot(x - SPAWN.x, z - SPAWN.z + 20));
       let foot = 0;
       for (const [fx, fz, fr] of FOOTPRINTS) foot = Math.max(foot, 1 - smooth(fr - 1.5, fr + 1.2, Math.hypot(x - fx, z - fz)));
-      forest[i] = f;
-      path[i] = Math.max(p, pad * 0.8, foot * 0.85);
+      // The cliff's face is bare stone: no grass, no trees, the bare-earth colour.
+      const rock = cliffHeight(x, z) > 0 ? smooth(0.45, 1.0, Math.abs(cliffHeight(x, z + 1) - cliffHeight(x, z - 1)) / 2) : 0;
+      forest[i] = f * (1 - rock);
+      path[i] = Math.max(p, pad * 0.8, foot * 0.85, rock);
       shore[i] = 1 - smooth(0, 1.6, water);
-      grass[i] = Math.max(0, Math.min(1, smooth(0.2, 1.2, water) * (1 - Math.max(p, pad * 0.8, smooth(0.3, 0.75, foot))) * (1 - f * 0.45) * (1 - smooth(34, 52, h))));
+      grass[i] = Math.max(0, Math.min(1, smooth(0.2, 1.2, water) * (1 - Math.max(p, pad * 0.8, smooth(0.3, 0.75, foot))) * (1 - f * 0.45) * (1 - smooth(34, 52, h)))) * (1 - rock);
     }
   }
   const sample = (g: Float32Array, x: number, z: number) => {
