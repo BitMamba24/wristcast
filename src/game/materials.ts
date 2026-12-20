@@ -52,7 +52,7 @@ export function loadMaterialTextures(base: string, anisotropy = 4): Promise<void
       const off = l * SIZE * SIZE * 4;
       for (let i = 0; i < SIZE * SIZE; i += 97) {
         const k = off + i * 4;
-        const lin = (c: number) => Math.pow(c / 255, 2.2);
+        const lin = (c: number) => (c / 255) ** 2.2;
         sum += 0.2126 * lin(alb[k]) + 0.7152 * lin(alb[k + 1]) + 0.0722 * lin(alb[k + 2]);
         n++;
       }

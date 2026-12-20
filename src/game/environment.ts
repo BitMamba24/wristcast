@@ -664,7 +664,7 @@ function bladeGeometry(segments: number) {
   const idx: number[] = [];
   for (let i = 0; i <= segments; i++) {
     const v = i / segments;
-    const w = 0.5 * Math.pow(1 - v, 0.85) * 0.07 + (i === segments ? 0 : 0.004);
+    const w = 0.5 * (1 - v) ** 0.85 * 0.07 + (i === segments ? 0 : 0.004);
     const z = v * v * 0.22; // arc forward
     if (i < segments) {
       pos.push(-w, v, z, w, v, z);
@@ -969,7 +969,7 @@ function makeWater(zenith: THREE.Color, horizon: THREE.Color, sunColor: THREE.Co
       else hi = mid;
     }
     for (let r = 1; r <= RINGS; r++) {
-      const f = Math.pow(r / RINGS, 0.7);
+      const f = (r / RINGS) ** 0.7;
       lPos.push(LAKE.x + Math.cos(a) * lo * f, WATER_LEVEL + 0.02, LAKE.z + Math.sin(a) * lo * f);
       lUv.push(a * LAKE.r, 0.5 + 0.5 * f);
     }

@@ -60,7 +60,7 @@ export function castImpactTime(c: CastTiming = CAST) {
 /** A charge level 0..1 eased so it starts quickly and leans into the last stretch. */
 export function chargeEase(level: number) {
   const c = Math.min(1, Math.max(0, level));
-  return 1 - Math.pow(1 - c, 1.8);
+  return 1 - (1 - c) ** 1.8;
 }
 
 /**

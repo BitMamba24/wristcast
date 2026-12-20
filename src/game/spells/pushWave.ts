@@ -61,13 +61,13 @@ const BRAKE = 1.7;
 export function frontRadius(t: number, radius: number, travel: number) {
   if (!(t > 0) || !(travel > 0)) return 0;
   const u = Math.min(1, t / travel);
-  return radius * (1 - Math.pow(1 - u, BRAKE));
+  return radius * (1 - (1 - u) ** BRAKE);
 }
 
 /** Speed of the front at `t` (m/s). */
 export function frontSpeed(t: number, radius: number, travel: number) {
   if (!(travel > 0) || t < 0 || t >= travel) return 0;
-  return ((BRAKE * radius) / travel) * Math.pow(1 - t / travel, BRAKE - 1);
+  return ((BRAKE * radius) / travel) * (1 - t / travel) ** (BRAKE - 1);
 }
 
 /** True once the front, `t` seconds out, has reached something `dist` metres from the centre. */

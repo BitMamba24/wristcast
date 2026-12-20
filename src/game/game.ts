@@ -878,7 +878,7 @@ export class Game implements SpellContext {
     const look = this.impactFrame.step(dt);
     this.post.setImpact(look.amount, look.inverted);
     // Speed lines: while a charge builds, and through a dash (the widened view).
-    const wantLines = Math.max(this.fovPunch, this.charging && this.spell !== 'push' ? Math.pow(this.charge, 1.6) * 0.75 : 0);
+    const wantLines = Math.max(this.fovPunch, this.charging && this.spell !== 'push' ? this.charge ** 1.6 * 0.75 : 0);
     this.speedLines += (wantLines - this.speedLines) * Math.min(1, dt * (wantLines > this.speedLines ? 10 : 5));
     this.post.setSpeed(this.speedLines);
     const tRender = performance.now();

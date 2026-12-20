@@ -29,7 +29,7 @@ const WHITE = new THREE.Color(0.85, 0.92, 1.05);
 /** Radius of the visible funnel at height y (m). */
 export function funnelRadius(y: number) {
   const k = Math.min(1, Math.max(0, y / VIS_H));
-  return VIS_BASE + (VIS_TOP - VIS_BASE) * Math.pow(k, 1.55);
+  return VIS_BASE + (VIS_TOP - VIS_BASE) * k ** 1.55;
 }
 
 const FUNNEL_VERT = /* glsl */ `

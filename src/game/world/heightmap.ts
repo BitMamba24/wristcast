@@ -153,7 +153,7 @@ function naturalHeight(x: number, z: number) {
   const dv = Math.min(riverDistance(x, z), lakeDistance(x, z), Math.hypot(x, z + 8) - 34);
   const v = smooth(16, 120, dv);
   const ridge = fbm(x * 0.0052 + 3.1, z * 0.0052 + 1.7, 4);
-  const hills = 3 + 46 * Math.pow(Math.max(0, ridge - 0.18), 1.35) + 7 * fbm(x * 0.021, z * 0.021, 3);
+  const hills = 3 + 46 * Math.max(0, ridge - 0.18) ** 1.35 + 7 * fbm(x * 0.021, z * 0.021, 3);
   let h = v * hills;
   // Rim: the land climbs toward the mountains at the edge of the world.
   h += smooth(250, 330, Math.max(Math.abs(x), Math.abs(z))) * 26;

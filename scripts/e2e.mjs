@@ -148,7 +148,7 @@ await shot('02-meadow.jpg');
 
 // ------------------------------------------------------------------ the giant
 // One monster at a time: it rises far away by itself and walks straight at the player, slowly.
-let gs = await until((st) => !!st.giant, 12000, 200);
+const gs = await until((st) => !!st.giant, 12000, 200);
 check(!!gs.giant && gs.monsters.total === 1, `one giant rises by itself (${JSON.stringify(gs.giant)})`);
 check(gs.giant.dist > 70, `it rises far from the player (${gs.giant.dist} m)`);
 check(gs.giant.height > 8 && gs.giant.maxHp >= 1000, `it is several times the player's height and very tough (${gs.giant.height} m, ${gs.giant.maxHp} hp)`);
@@ -788,7 +788,7 @@ await w('clearMonsters');
 await recenter();
 const gid = await w('spawn', 'golem', 42, 0);
 await sleep(500);
-let m0 = await w('monster', gid);
+const m0 = await w('monster', gid);
 let found = null;
 for (let t = 0; t < 6 && found !== 'golem'; t++) {
   await w('aimAtMonster', gid);

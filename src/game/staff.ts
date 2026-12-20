@@ -107,7 +107,7 @@ function twistedShaft(length: number, bottom: number) {
     // A gentle S-bend, knots, and a taper toward the top.
     const cx = Math.sin(t * 5.2) * 0.012 + Math.sin(t * 13) * 0.003;
     const cz = Math.cos(t * 3.4) * 0.01;
-    const knot = Math.pow(Math.max(0, Math.sin(t * 17 + 1)), 6) * 0.006;
+    const knot = Math.max(0, Math.sin(t * 17 + 1)) ** 6 * 0.006;
     const r = 0.024 - t * 0.007 + knot;
     const twist = t * Math.PI * 5.5;
     for (let j = 0; j < R; j++) {
@@ -116,7 +116,7 @@ function twistedShaft(length: number, bottom: number) {
       const lobes = 1 + 0.2 * Math.cos(3 * (a - twist));
       pos.push(cx + Math.cos(a) * r * lobes, y, cz + Math.sin(a) * r * lobes);
       const groove = 0.5 + 0.5 * Math.cos(3 * (a - twist));
-      c.copy(dark).lerp(wood, groove).lerp(pale, Math.pow(groove, 4) * 0.5);
+      c.copy(dark).lerp(wood, groove).lerp(pale, groove ** 4 * 0.5);
       col.push(c.r, c.g, c.b);
     }
     if (i < N) {

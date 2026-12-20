@@ -24,6 +24,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run lint
       - run: npm test
       # Recordings that may not be kept in a public repository: fetched from Sonniss's own
       # mirror, cut, and kept in this workflow's cache. No deploy without them.

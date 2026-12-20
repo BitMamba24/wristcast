@@ -1,0 +1,24 @@
+# Biome lint (biome.json) and the type check on pull requests. The Pages deploy (pages.yml) runs lint too.
+# Public repo: GitHub-hosted minutes are free here, and a self-hosted runner would let fork PRs run code on the
+# VPS, so this stays on ubuntu-latest.
+name: lint
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
