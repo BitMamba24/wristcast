@@ -91,7 +91,7 @@ export function chargeFromRate(rate: number) {
 /** The shimmer over a charge: quiet and low at first, brighter and higher as it fills. */
 export function shimmerMix(charge: number): { gain: number; cents: number } {
   const c = clamp01(charge);
-  return { gain: 0.15 + 0.85 * Math.pow(c, 1.6), cents: 1200 * c };
+  return { gain: 0.15 + 0.85 * c ** 1.6, cents: 1200 * c };
 }
 
 /** A charge counts as full from here: the confirmation sounds once when it is crossed. */
@@ -139,12 +139,12 @@ export function ambienceMix(i: AmbienceInput): AmbienceMix {
   return {
     wind: 0.24 + 0.3 * high + 0.05 * clamp01(i.speed / 5.2) + 0.12 * fast + 0.1 * dark,
     windRate: 1 + 0.12 * high + 0.1 * fast,
-    howl: 0.5 * Math.pow(high, 1.5) + 0.16 * fast,
+    howl: 0.5 * high ** 1.5 + 0.16 * fast,
     // Birds go quiet when things explode, stay away while the sky is wrong, and thin as the giant nears.
     birds: 0.16 * (1 - 0.92 * fear) * (1 - 0.85 * dark) * (1 - 0.5 * clamp01(i.burning)) * (1 - 0.6 * clamp01(i.giant)),
     water: 0.5 * i.water * i.water,
     crackle: 0.55 * clamp01(i.burning),
-    rumble: 0.6 * Math.pow(clamp01(i.giant), 1.4),
+    rumble: 0.6 * clamp01(i.giant) ** 1.4,
     bed: 1 - 0.65 * dark,
   };
 }
@@ -161,7 +161,7 @@ export function giantFresh(sinceStep: number) {
 
 /** Fear left `dt` seconds later: birds are back to half voice about ten seconds after a blast. */
 export function fearDecay(fear: number, dt: number) {
-  return clamp01(fear) * Math.pow(0.5, Math.max(0, dt) / 10);
+  return clamp01(fear) * 0.5 ** (Math.max(0, dt) / 10);
 }
 
 /** Fear after a blast of `size` (1 = a fireball, 2+ = a meteor) at `nearness` 0..1. */
@@ -184,7 +184,7 @@ export function selectRate(index: number | undefined) {
   if (index === undefined || index < 0) return 1;
   const steps = [0, 2, 4, 5, 7, 9, 11];
   const i = Math.floor(index);
-  return Math.pow(2, (steps[i % 7] + 12 * Math.floor(i / 7) - 7) / 12);
+  return 2 ** ((steps[i % 7] + 12 * Math.floor(i / 7) - 7) / 12);
 }
 
 // ------------------------------------------------------------------ master

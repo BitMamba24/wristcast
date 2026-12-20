@@ -956,7 +956,7 @@ export class Sfx {
       const g = ctx.createGain();
       g.gain.value = gain * (0.3 + 0.7 * Math.random());
       src.connect(f).connect(g).connect(this.dry);
-      src.start(ctx.currentTime + delay + span * Math.pow(Math.random(), 1.5));
+      src.start(ctx.currentTime + delay + span * Math.random() ** 1.5);
     }
   }
 
@@ -1009,7 +1009,7 @@ export class Sfx {
     if (rise > 0) {
       // Slow at first, then steep: the last third carries most of the climb.
       const steps = 24;
-      const curve = (pow: number, a: number, b: number) => Float32Array.from({ length: steps }, (_, i) => a + (b - a) * Math.pow(i / (steps - 1), pow));
+      const curve = (pow: number, a: number, b: number) => Float32Array.from({ length: steps }, (_, i) => a + (b - a) * (i / (steps - 1)) ** pow);
       out.gain.setValueCurveAtTime(curve(1.8, gain * 0.06, gain), t, rise);
       f.frequency.setValueCurveAtTime(curve(2, lowpass, toHz), t, rise);
       for (const o of oscs) o.detune.setValueCurveAtTime(curve(1.6, 0, cents), t, rise);
@@ -1392,7 +1392,7 @@ export class Sfx {
     const at = 0.13;
     this.gap(at);
     this.scare(2.5, pos, at);
-    this.deafen(20000 * Math.pow(0.12, Math.min(1, n * 1.1)), at, 0.8, 3.6);
+    this.deafen(20000 * 0.12 ** Math.min(1, n * 1.1), at, 0.8, 3.6);
     const rv = { rateVar: 0.02 };
     this.play('sn_boom', { ...blast, ...rv, delay: at, gain: 1.25, rate: 0.8, reverb: 0.5, echo: 0.5, bass: 9 });
     this.play('sn_deep', { ...blast, ...rv, delay: at, gain: 1.2, rate: 0.66, reverb: 0.3, echo: 0.4, bass: 9 });
@@ -1472,7 +1472,7 @@ export class Sfx {
     ];
     const loops = specs.map(([name, o]) => this.loop(name, { pos, refDistance: 11, ...o }));
     const drone = this.drone([['sine', 29.1, 1], ['sine', 29.9, 1], ['sawtooth', 58.3, 0.4], ['sawtooth', 87.3, 0.25]], 130, 0.3 * d);
-    this.muffleTo(20000 * Math.pow(0.1, Math.min(1, n * 0.9)), 0.5);
+    this.muffleTo(20000 * 0.1 ** Math.min(1, n * 0.9), 0.5);
     return this.darken(this.layers(loops, specs.map(([, o]) => o.gain ?? 1), specs.map(([, o]) => o.rate ?? 1), [drone], {}, () => this.muffleTo(20000, 0.15)));
   }
 

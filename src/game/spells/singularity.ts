@@ -195,7 +195,7 @@ export class Singularity implements Spell {
       const c = h.center;
       const forming = Math.min(1, h.t / FORM);
       const closing = THREE.MathUtils.clamp((h.t - h.life) / COLLAPSE, 0, 1);
-      const size = (1 - Math.pow(1 - forming, 3)) * (1 + Math.sin(h.t * 2.2) * 0.04) * (1 - closing * closing * 0.97);
+      const size = (1 - (1 - forming) ** 3) * (1 + Math.sin(h.t * 2.2) * 0.04) * (1 - closing * closing * 0.97);
       h.group.scale.setScalar(Math.max(0.01, size * VIS));
       const ru = (h.rune.material as THREE.ShaderMaterial).uniforms;
       ru.uReveal.value = Math.min(1, h.t / 0.9);

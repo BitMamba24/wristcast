@@ -214,7 +214,7 @@ function slab(seed: number, round = 4, seg = 3, taper = 0) {
     const gp = g.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < gp.count; i++) {
       const x = gp.getX(i), y = gp.getY(i), z = gp.getZ(i);
-      const l = Math.pow(Math.abs(x) ** round + Math.abs(y) ** round + Math.abs(z) ** round, 1 / round);
+      const l = (Math.abs(x) ** round + Math.abs(y) ** round + Math.abs(z) ** round) ** (1 / round);
       const qx = x / l, qy = y / l, qz = z / l;
       const k = lump(qx, qy, qz, seed);
       const t = 1 - taper * (qy + 1) * 0.5;

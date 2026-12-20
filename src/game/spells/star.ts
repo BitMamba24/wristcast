@@ -493,9 +493,9 @@ export class GatheringStar implements Spell {
     if (this.domeT >= 0) {
       this.domeT += dt / DOME_LIFE;
       const k = Math.min(1, this.domeT);
-      this.dome.scale.setScalar(this.domeR * DOME_REACH * (1 - Math.pow(1 - k, 3)));
+      this.dome.scale.setScalar(this.domeR * DOME_REACH * (1 - (1 - k) ** 3));
       this.domeMat.uniforms.uAge.value = k;
-      this.domeMat.uniforms.uFade.value = Math.pow(1 - k, 1.5);
+      this.domeMat.uniforms.uFade.value = (1 - k) ** 1.5;
       if (k >= 1) {
         this.domeT = -1;
         this.dome.visible = false;

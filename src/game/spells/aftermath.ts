@@ -12,7 +12,7 @@ import type { SpellContext } from './types';
 /** Radius of a shock ring `t` (0..1) of the way through its life: out fast, then it creeps. */
 export function ringRadius(t: number, maxR: number) {
   const k = Math.min(1, Math.max(0, t));
-  return maxR * (1 - Math.pow(1 - k, 2.2));
+  return maxR * (1 - (1 - k) ** 2.2);
 }
 
 /** Height (m) of the standing front of a ring that reaches `maxR` metres. */

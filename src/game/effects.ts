@@ -354,10 +354,10 @@ export class Shockwave {
   update(dt: number) {
     this.age += dt;
     const t = Math.min(1, this.age / this.life);
-    this.mat.uniforms.uT.value = 1 - Math.pow(1 - t, 2.2);
+    this.mat.uniforms.uT.value = 1 - (1 - t) ** 2.2;
     // The smoke trails the light and lingers.
     const ts = Math.min(1, this.age / (this.life * 1.9));
-    this.smoke.uniforms.uT.value = 1 - Math.pow(1 - ts, 2.0);
+    this.smoke.uniforms.uT.value = 1 - (1 - ts) ** 2.0;
     return ts < 1;
   }
   dispose() {
@@ -429,7 +429,7 @@ export class Flashball {
     const t = Math.min(1, this.age / this.life);
     this.mat.uniforms.uT.value = t;
     // Out fast, then it only creeps.
-    this.mesh.scale.setScalar(this.size * (0.15 + 0.85 * (1 - Math.pow(1 - Math.min(1, t / 0.6), 3))) * (1 + 0.08 * t));
+    this.mesh.scale.setScalar(this.size * (0.15 + 0.85 * (1 - (1 - Math.min(1, t / 0.6)) ** 3)) * (1 + 0.08 * t));
     return t < 1;
   }
   dispose() {

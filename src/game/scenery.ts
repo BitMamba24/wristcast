@@ -88,7 +88,7 @@ function trunk(h: number, r0: number, r1: number, color: THREE.Color, seed: numb
   for (let i = 0; i < p.count; i++) {
     const y = p.getY(i);
     // A gentle lean, and roots that flare.
-    const flare = 1 + 0.5 * Math.pow(1 - Math.min(1, y / (h * 0.3)), 2);
+    const flare = 1 + 0.5 * (1 - Math.min(1, y / (h * 0.3))) ** 2;
     p.setXYZ(i, p.getX(i) * flare + Math.sin(y * 0.8 + seed) * 0.09 * (y / h), y, p.getZ(i) * flare);
     const k = 0.8 + 0.3 * (y / h);
     col.set([color.r * k, color.g * k, color.b * k], i * 3);
@@ -494,12 +494,12 @@ export function makeHills(sunDir: THREE.Vector3) {
       const ca = Math.cos(a), sa = Math.sin(a);
       // The crest line wanders in and out and up and down; big soft shapes, small ones on top.
       const big = fbm(ca * ring.freq + ring.seed, sa * ring.freq + ring.seed * 0.7, 3);
-      const peak = Math.pow(smooth(0.3, 0.75, fbm(ca * ring.freq * 2.2 + 9 + ring.seed, sa * ring.freq * 2.2 + 4, 3)), 1.4);
+      const peak = smooth(0.3, 0.75, fbm(ca * ring.freq * 2.2 + 9 + ring.seed, sa * ring.freq * 2.2 + 4, 3)) ** 1.4;
       const small = fbm(ca * ring.freq * 6 + 31, sa * ring.freq * 6 + t * 1.5 + ring.seed, 2) - 0.5;
       const crest = 0.42 + (big - 0.5) * 0.25;
       // A rounded hump across the ring, peaking at the crest.
       const u = t < crest ? t / crest : 1 - (t - crest) / (1 - crest);
-      const dome = Math.pow(Math.sin(Math.min(1, Math.max(0, u)) * Math.PI * 0.5), 1.15);
+      const dome = Math.sin(Math.min(1, Math.max(0, u)) * Math.PI * 0.5) ** 1.15;
       return ring.base * Math.min(1, t * 6) + dome * ring.h * (0.38 + big * 0.5 + peak * 0.75) * (1 + small * 0.22 * dome);
     };
     for (let i = 0; i <= SEG; i++) for (let j = 0; j <= ROWS; j++) hgt[i * (ROWS + 1) + j] = H(i % SEG, j);

@@ -708,7 +708,7 @@ export class AlmightyPush implements Spell {
     if (this.dome.visible) {
       this.dome.scale.setScalar(Math.max(0.01, r));
       this.domeMat.uniforms.uAge.value = t;
-      this.domeMat.uniforms.uFade.value = Math.pow(1 - domeK, 1.3);
+      this.domeMat.uniforms.uFade.value = (1 - domeK) ** 1.3;
     }
     if (moved <= 0 || dt <= 0) return;
     // Dust and rock thrown up along the front, on the side the caster is looking at.

@@ -33,7 +33,7 @@ function makeComet() {
   const wake = spellRibbons(3, 32, '#ff7828', (strand, t) => {
     const angle = strand * Math.PI * 2 / 3 + t * (4.1 + strand * 0.55);
     const radius = 0.32 + Math.sin(t * Math.PI) * 0.64 + t * 0.32;
-    const spread = 0.48 * Math.pow(Math.sin(Math.PI * t), 0.65);
+    const spread = 0.48 * Math.sin(Math.PI * t) ** 0.65;
     const z = 0.24 - (4.1 + strand * 1.25) * t;
     return [
       [Math.cos(angle - spread) * radius, Math.sin(angle - spread) * radius, z],

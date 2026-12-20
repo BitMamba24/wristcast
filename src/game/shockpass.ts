@@ -17,7 +17,7 @@ export function waveRadius(t: number, radius: number) {
 /** How hard it bends at `t` of its life: in at once, then dying with the front. */
 export function waveStrength(t: number, power: number) {
   if (t <= 0 || t >= 1) return 0;
-  return power * Math.min(1, t / 0.06) * Math.pow(1 - t, 1.4);
+  return power * Math.min(1, t / 0.06) * (1 - t) ** 1.4;
 }
 
 /**

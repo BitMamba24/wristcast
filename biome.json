@@ -1,0 +1,64 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    "includes": [
+      "**",
+      "!public",
+      "!assets-src",
+      "!**/*.json",
+      "!**/*.css",
+      "!**/*.html"
+    ]
+  },
+  "formatter": {
+    "enabled": false
+  },
+  "assist": {
+    "enabled": false
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "style": {
+        "useImportType": "off",
+        "useExportType": "off",
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "paths": {
+              "openai": "Paid AI API SDK. Bots and jobs run on Aurimas's subscriptions, never a paid API key; images go through the codex-image skill (~/.claude/CLAUDE.md).",
+              "@anthropic-ai/sdk": "Paid AI API SDK. Bots and jobs run on Aurimas's subscriptions, never a paid API key; images go through the codex-image skill (~/.claude/CLAUDE.md).",
+              "@google/genai": "Paid AI API SDK. Bots and jobs run on Aurimas's subscriptions, never a paid API key; images go through the codex-image skill (~/.claude/CLAUDE.md).",
+              "@google/generative-ai": "Paid AI API SDK. Bots and jobs run on Aurimas's subscriptions, never a paid API key; images go through the codex-image skill (~/.claude/CLAUDE.md).",
+              "replicate": "Paid AI API SDK. Bots and jobs run on Aurimas's subscriptions, never a paid API key; images go through the codex-image skill (~/.claude/CLAUDE.md).",
+              "@fal-ai/client": "Paid AI API SDK. Bots and jobs run on Aurimas's subscriptions, never a paid API key; images go through the codex-image skill (~/.claude/CLAUDE.md).",
+              "@fal-ai/serverless-client": "Paid AI API SDK. Bots and jobs run on Aurimas's subscriptions, never a paid API key; images go through the codex-image skill (~/.claude/CLAUDE.md)."
+            },
+            "patterns": [
+              {
+                "group": [
+                  "@fal-ai/*",
+                  "openai/*",
+                  "@anthropic-ai/sdk/*"
+                ],
+                "message": "Paid AI API SDK. Bots and jobs run on Aurimas's subscriptions, never a paid API key; images go through the codex-image skill (~/.claude/CLAUDE.md)."
+              }
+            ]
+          }
+        }
+      },
+      "suspicious": {
+        "noAssignInExpressions": "warn",
+        "noControlCharactersInRegex": "warn",
+        "noImplicitAnyLet": "warn",
+        "useIterableCallbackReturn": "warn"
+      }
+    }
+  }
+}

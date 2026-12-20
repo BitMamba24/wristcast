@@ -363,7 +363,7 @@ export class VortexOrb implements Spell {
       w.coil.position.copy(w.at);
       w.coil.scale.set(wide, w.R * (0.7 + 1.5 * k), wide);
       w.coil.rotation.y -= dt * 15 * (1 - 0.55 * k);
-      w.coil.material.uniforms.uFade.value = Math.min(1, k * 14) * Math.pow(1 - k, 1.3);
+      w.coil.material.uniforms.uFade.value = Math.min(1, k * 14) * (1 - k) ** 1.3;
       w.coil.material.uniforms.uTime.value = w.t;
       const rr = w.R * (1 - 0.6 * k);
       for (let i = 0; i < 2; i++) {

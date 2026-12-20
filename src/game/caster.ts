@@ -309,7 +309,7 @@ export class Caster {
     const top = PROFILE[PROFILE.length - 1][0];
     for (let i = 0; i < pos.count; i++) {
       const x0 = rest[i * 3], y0 = rest[i * 3 + 1], z0 = rest[i * 3 + 2];
-      const free = Math.pow(Math.max(0, 1 - y0 / 1.3), 1.6);
+      const free = Math.max(0, 1 - y0 / 1.3) ** 1.6;
       const a = Math.atan2(x0, z0);
       const ripple = Math.sin(a * 3 + t * 2.6) * 0.5 + Math.sin(a * 5 - t * 3.4) * 0.3;
       const out = 1 + free * (0.08 * ripple * (0.4 + r) + 0.65 * b + 0.1 * r);

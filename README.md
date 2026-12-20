@@ -215,6 +215,7 @@ so and the changes last until the page is closed.
 npm install
 npm run dev        # http://localhost:5173/
 npm test           # unit tests
+npm run lint       # Biome (biome.json), also run by CI before every deploy
 npm run build      # typecheck + production build
 npm run e2e        # Chromium run of the whole game (build first)
 ```
